@@ -1,0 +1,59 @@
+# Convenience targets. Everything runs in the local virtualenv created by
+# `make venv`; nothing here needs Docker.
+.DEFAULT_GOAL := help
+
+VENV   := .venv
+PY     := $(VENV)/bin/python
+PIP    := $(VENV)/bin/pip
+# demisto-sdk supports Python <= 3.11. Point this at any 3.11 interpreter you
+# have (pyenv, Homebrew, python.org) if `python3.11` is not on PATH.
+PYTHON ?= python3.11
+
+.PHONY: help venv bootstrap whoami test pytest lint format check validate sdk-lint lock clean
+
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
+		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+
+venv: ## Create the virtualenv and install dependencies
+	$(PYTHON) -m venv $(VENV)
+	$(PIP) install --upgrade pip
+	$(PIP) install -r requirements.txt
+	$(PIP) install -e .
+
+bootstrap: ## Create ~/.xsoar/credentials.yaml (run once)
+	@bash scripts/bootstrap.sh
+
+whoami: ## Show the loaded profile (secrets masked)
+	$(PY) -m xsoar_dev.cli whoami
+
+test: ## Live auth probe against the tenant
+	$(PY) -m xsoar_dev.cli test
+
+pytest: ## Run the local unit tests
+	$(VENV)/bin/pytest -q
+
+lint: ## Ruff: lint Python code (naming, unused imports, bugs) — non-mutating
+	$(VENV)/bin/ruff check .
+
+format: ## Ruff: auto-fix lint issues AND reformat Python code in place
+	$(VENV)/bin/ruff check --fix .
+	$(VENV)/bin/ruff format .
+
+check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift)
+	$(VENV)/bin/ruff check .
+	$(VENV)/bin/ruff format --check .
+	$(VENV)/bin/pytest -q
+
+validate: ## demisto-sdk validate over ./content packs
+	$(VENV)/bin/demisto-sdk validate -i content
+
+sdk-lint: ## demisto-sdk lint over ./content packs (spins up its own containers)
+	$(VENV)/bin/demisto-sdk lint -i content
+
+lock: ## Freeze exact dependency versions to requirements.lock.txt
+	$(PIP) freeze > requirements.lock.txt
+
+clean: ## Remove the virtualenv and caches
+	rm -rf $(VENV) .pytest_cache .ruff_cache .mypy_cache
+	find . -name '__pycache__' -type d -prune -exec rm -rf {} +

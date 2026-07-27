@@ -1,0 +1,13 @@
+# Git for Windows defaults to core.autocrlf=true, which rewrites shell scripts
+# to CRLF and makes them fail to execute on POSIX hosts and in containers.
+*.sh    text eol=lf
+*.ps1   text eol=crlf
+
+*.py    text
+*.md    text
+*.yaml  text
+*.yml   text
+Makefile text eol=lf
+
+*.png   binary
+*.whl   binary

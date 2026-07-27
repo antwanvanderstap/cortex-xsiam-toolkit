@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cortex-xsiam-toolkit"
+version = "0.1.0"
+description = "Cortex XSIAM / XSOAR 8 toolkit — rule intake, REST client, redacting OCR-to-LLM pipeline"
+# demisto-sdk supports <=3.11, but nothing in this repo's own code does. Install
+# into a 3.11 venv if you need the SDK; any 3.11+ works for the rest.
+requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "MIT" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests", "xql_creator"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+# Rules are grouped into families, each a letter prefix. `ruff linter` lists them.
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors  — indentation, whitespace, syntax-ish issues
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes            — unused imports/vars, undefined names (real bugs)
+    "I",   # isort               — import ordering
+    "N",   # pep8-naming
+    "UP",  # pyupgrade           — modernize to the target Python version
+    "B",   # flake8-bugbear      — likely bugs & footguns
+    "SIM", # flake8-simplify     — simpler equivalents
+    "C4",  # flake8-comprehensions
+]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+# The detector tables are one regex per line. Wrapping them to 100 columns
+# makes the patterns harder to read and review, which is the wrong trade for
+# the file where a mistake means an identifier leaks.
+# N818 wants an "Error" suffix. `RedactionFailure` and `OCRUnavailable` read
+# better at the call site and are referenced by name in the READMEs.
+"xql_creator/scrub.py" = ["E501", "N818"]
+"xql_creator/ocr.py" = ["N818"]
+"xql_creator/agent.py" = ["N818"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+# Ruff also formats (Black-compatible). Kept separate from lint checks.
+quote-style = "double"

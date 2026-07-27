@@ -1,0 +1,23 @@
+# Core dev environment for Palo Alto Cortex XSIAM / XSOAR 8.
+#
+# Pinned loosely (compatible-release) so installs stay reproducible-ish without
+# going stale immediately. Regenerate a fully-locked set with `make lock`.
+#
+# NOTE: demisto-sdk supports Python <= 3.11. If you only want the REST client
+# or xql_creator, drop that line and any Python >= 3.11 will work.
+
+# --- Content development ---
+demisto-sdk~=1.33          # build / lint / validate / upload content packs
+
+# --- REST API automation ---
+demisto-py~=3.2            # official XSOAR/XSIAM Python API client (supports auth_id)
+requests~=2.32             # raw Cortex public_api calls
+
+# --- Config / plumbing ---
+PyYAML~=6.0
+
+# --- Dev tooling ---
+pytest~=8.3
+ruff~=0.6
+
+# xql_creator has its own dependencies — see xql_creator/requirements.txt

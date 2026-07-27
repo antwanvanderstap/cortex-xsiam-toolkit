@@ -1,0 +1,18 @@
+# xql_creator standalone dependencies. The component does not need anything
+# from the rest of the repo.
+
+# --- Required ---
+PyYAML~=6.0          # policy.yaml
+anthropic~=0.40      # Claude API client
+
+# --- OCR: pick one ---
+# macOS on-device Apple Vision (no network, best quality):
+#   pip install pyobjc-framework-Vision pyobjc-framework-Quartz
+# Cross-platform Tesseract (also install the tesseract binary):
+#   pip install pytesseract Pillow
+
+# --- Optional local NER layer (set use_ner: true in policy.yaml) ---
+#   pip install spacy && python -m spacy download en_core_web_lg
+
+# --- Dev ---
+pytest~=8.3

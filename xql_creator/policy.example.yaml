@@ -1,0 +1,49 @@
+# xql_creator policy TEMPLATE — the real one is LOCAL ONLY. Never commit it.
+#
+#   cp policy.example.yaml ~/.xql_creator/policy.yaml
+#
+# Everything listed under `denylist` is destroyed or tokenized before anything
+# is transmitted. Every value below is a placeholder — replace all of them.
+
+token_mode: hmac        # "hmac" (stable tokens) or "counter" (zero-information)
+persist_vault: false    # true = tokens stable across runs; writes 0600 map to state dir
+use_ner: false          # true = extra local spaCy PERSON/ORG pass (pip install spacy + en_core_web_lg)
+
+denylist:
+  # Your employer, its trading names, and any abbreviation that appears in text.
+  ORG:
+    - "Acme Financial"
+    - "Acme"
+    - "AcmeCorp"
+    - "Northwind Consulting"
+  # Colleagues, managers, and anyone who shows up in ticket assignee fields.
+  PERSON:
+    - "Jane Doe"
+    - "John Smith"
+  # Internal application and platform names — including ones only visible in
+  # browser tab titles and bookmark bars.
+  APP:
+    - "Acme Intranet"
+    - "MyApps Dashboard"
+    - "TimeTrack"
+  # Internal project, program and team codenames, plus their abbreviations.
+  PROJECT:
+    - "Detection Content"
+    - "DCP"
+  HOST:
+    - "acme.atlassian.net"
+    - "acmecorp.service-now.com"
+    - "corp.acme.local"
+
+# Terms that must survive, or the question stops making sense.
+allowlist:
+  - "cortex"
+  - "xsiam"
+  - "xsoar"
+  - "tenable"
+  - "servicenow"
+  - "ollama"
+  - "gemma"
+  - "deepseek"
+  - "sccm"
+  - "jamf"

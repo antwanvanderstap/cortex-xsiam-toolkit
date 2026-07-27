@@ -1,0 +1,150 @@
+# Cortex XSIAM / XSOAR 8 Toolkit
+
+Three things that make provisioning XSIAM correlation rules reviewable instead
+of click-and-hope:
+
+| Component | What it is |
+|---|---|
+| [`rule_creator/`](rule_creator/) | An intake template that forces dedup key, field mapping, exclusion expiry and acceptance criteria to be written down *before* a rule is built. Plain markdown, no runtime, no dependencies. |
+| [`src/xsoar_dev/`](src/xsoar_dev/) | A thin client over the Cortex `public_api` plus `demisto-py`, so rule state is readable and assertable rather than screenshot-verified. |
+| [`xql_creator/`](xql_creator/) | Local OCR → local redaction → Claude API → local rehydration, so you can ask an LLM about a console screenshot without the screenshot or its identifiers leaving the machine. |
+
+The three are independent. The intake template is useful on its own with nothing
+installed; see [docs/DESIGN_RATIONALE.md](docs/DESIGN_RATIONALE.md) for why it
+carries most of the value.
+
+**Credentials never live in the repo.** They sit in `~/.xsoar/credentials.yaml`,
+outside the source tree, loaded at runtime by [`config.py`](src/xsoar_dev/config.py).
+
+---
+
+## A note on Python versions
+
+`demisto-sdk` officially supports **Python ≤ 3.11**. If your system Python is
+newer, create the virtualenv with an explicit 3.11 interpreter rather than
+upgrading the SDK past what it supports:
+
+```bash
+make venv PYTHON=/opt/homebrew/bin/python3.11    # or any 3.11 you have
+```
+
+Everything except `demisto-sdk` runs fine on 3.11+. If you only want the REST
+client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
+`demisto-sdk` from [requirements.txt](requirements.txt).
+
+---
+
+## Layout
+
+```
+.
+├── config/credentials.example.yaml   # TEMPLATE only — copy to ~/.xsoar/
+├── src/xsoar_dev/
+│   ├── config.py     # loads a profile from ~/.xsoar/credentials.yaml
+│   ├── auth.py       # Cortex advanced/standard auth headers
+│   ├── client.py     # CortexClient (public_api) + xsoar_client() (demisto-py)
+│   └── cli.py        # `whoami` / `test` connectivity commands
+├── xql_creator/      # redacting OCR→LLM pipeline (see its own README)
+├── rule_creator/     # intake template + failure-mode guide
+├── scripts/
+│   ├── bootstrap.sh / bootstrap.ps1   # one-time credential setup
+│   └── example_list_alerts.py         # copy-me sample
+├── content/          # demisto-sdk content packs live here
+├── tests/            # offline unit tests
+└── docs/DESIGN_RATIONALE.md
+```
+
+---
+
+## Quick start
+
+### macOS / Linux
+
+```bash
+make bootstrap                      # creates ~/.xsoar/credentials.yaml (chmod 600)
+$EDITOR ~/.xsoar/credentials.yaml   # paste base_url, api_key, api_key_id
+make venv                           # virtualenv + dependencies
+make test                           # live auth probe against your tenant
+```
+
+### Windows (PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
+notepad $HOME\.xsoar\credentials.yaml
+py -3.11 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt -e .
+.venv\Scripts\python -m xsoar_dev.cli test
+```
+
+Run `make help` for the full target list.
+
+---
+
+## Credentials
+
+Get them from the tenant: **Settings → Configurations → API Keys**.
+
+| Field        | Where it comes from                                              |
+|--------------|-----------------------------------------------------------------|
+| `base_url`   | "Copy URL" on the API Keys page (`https://api-<tenant>.xdr.<region>.paloaltonetworks.com`) |
+| `api_key`    | the generated key                                               |
+| `api_key_id` | the numeric ID beside the key                                   |
+| `auth_type`  | `advanced` (recommended) or `standard` — match how you created the key |
+
+Multiple tenants → multiple named profiles in one file. Select with
+`--profile <name>` or `XSOAR_PROFILE=<name>`.
+
+**How secrets stay out of the repo:**
+- [`.gitignore`](.gitignore) blocks `credentials.*`, `.env`, `*.key`, `*.pem`.
+- The real file lives in `~/.xsoar/`, which is never read from the source tree.
+- Bootstrap sets `chmod 600` (POSIX) / restrictive ACLs (Windows).
+- Nothing in `src/` writes a credential to disk or logs one; `cli whoami` masks.
+
+---
+
+## Everyday use
+
+```bash
+make whoami       # show the active profile (secrets masked)
+make pytest       # offline unit tests
+make check        # lint + format-check + tests (CI gate)
+make validate     # demisto-sdk validate ./content
+```
+
+Automation from Python:
+
+```python
+from xsoar_dev import CortexClient, xsoar_client
+
+cortex = CortexClient.from_profile()                 # public_api surface
+cortex.post("/public_api/v1/incidents/get_incidents", {"filters": []})
+
+xsoar = xsoar_client()                               # demisto-py surface
+xsoar.generic_request("/health", "GET")
+```
+
+---
+
+## Scope — what this does not do
+
+- **No correlation-rule CRUD.** [`client.py`](src/xsoar_dev/client.py) exposes
+  generic `post()` / `get()` against `public_api`. Creating a rule through it is
+  possible but is not implemented, wrapped, or tested.
+- **No CI pipeline.** `make check` and `make validate` exist as targets; nothing
+  runs them automatically.
+- **Thin test coverage** — [`tests/test_config.py`](tests/test_config.py) covers
+  config loading, and [`xql_creator/test_scrub.py`](xql_creator/test_scrub.py)
+  covers redaction. There are no tests for [`auth.py`](src/xsoar_dev/auth.py),
+  which is the component most likely to break silently against a live tenant.
+- **The only worked example is a read path**
+  ([`scripts/example_list_alerts.py`](scripts/example_list_alerts.py)).
+
+This is process discipline plus a foundation for automation, not the automation
+itself.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).

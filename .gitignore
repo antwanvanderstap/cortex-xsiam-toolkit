@@ -1,0 +1,60 @@
+# ---- Secrets / credentials (NEVER commit) ----
+# Real credentials live in ~/.xsoar/ and ~/.xql_creator/, never in the repo.
+# These patterns are a belt-and-suspenders safety net.
+*.env
+.env
+.env.*
+!.env.example
+credentials.yaml
+credentials.yml
+credentials.json
+*_credentials.*
+*.key
+*.pem
+*.p12
+.xsoar/
+.xql_creator/
+
+# The scrubber's local policy and vault. policy.example.yaml IS committed;
+# the real policy.yaml is a denylist of your employer's identifiers, so it is
+# itself sensitive, and vault.json is the plaintext token map.
+policy.yaml
+vault.json
+audit.jsonl
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- demisto-sdk artifacts ----
+.demisto-sdk-conf
+content/**/output/
+*_unified.yml
+CommonServerPython/
+CommonServerUserPython.py
+demistomock*.py
+
+# ---- Captures (may contain unredacted screenshots) ----
+*.png
+*.jpg
+*.jpeg
+!docs/**/*.png
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
