@@ -8,6 +8,11 @@ PIP    := $(VENV)/bin/pip
 # demisto-sdk supports Python <= 3.11. Point this at any 3.11 interpreter you
 # have (pyenv, Homebrew, python.org) if `python3.11` is not on PATH.
 PYTHON ?= python3.11
+# Extra flags for `make test`, e.g.
+#   make test ARGS=--insecure                    # expired/self-signed dev cert
+#   make test ARGS="--ca-bundle /path/ca.pem"    # trust a specific CA instead
+#   make test ARGS="--proxy http://127.0.0.1:8080"
+ARGS ?=
 
 .PHONY: help venv bootstrap whoami test pytest lint format check validate sdk-lint lock clean
 
@@ -27,8 +32,8 @@ bootstrap: ## Create ~/.xsoar/credentials.yaml (run once)
 whoami: ## Show the loaded profile (secrets masked)
 	$(PY) -m xsoar_dev.cli whoami
 
-test: ## Live auth probe against the tenant
-	$(PY) -m xsoar_dev.cli test
+test: ## Live auth probe against the tenant (pass flags via ARGS=…)
+	$(PY) -m xsoar_dev.cli test $(ARGS)
 
 pytest: ## Run the local unit tests
 	$(VENV)/bin/pytest -q

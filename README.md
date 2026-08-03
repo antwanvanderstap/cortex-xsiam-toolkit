@@ -79,6 +79,24 @@ py -3.11 -m venv .venv
 
 Run `make help` for the full target list.
 
+### TLS and proxies
+
+If the tenant's certificate fails to validate (expired or self-signed dev
+instances), or you need to route through a proxy:
+
+```bash
+make test ARGS="--ca-bundle /path/to/ca.pem"     # trust a specific CA — preferred
+make test ARGS="--proxy http://127.0.0.1:8080"   # route through a proxy
+make test ARGS=--insecure                        # skip verification entirely
+```
+
+`--insecure` (`-k`) sends your API key over a connection that cannot be
+authenticated, so anything on the path can read or alter it. Use it only
+against a dev tenant you control, and never in CI or against production.
+Verification stays on by default and `--ca-bundle` overrides `--insecure`.
+Behind an intercepting proxy, point `--ca-bundle` at that proxy's CA instead
+of disabling verification.
+
 ---
 
 ## Credentials

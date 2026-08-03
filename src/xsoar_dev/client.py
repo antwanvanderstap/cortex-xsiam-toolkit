@@ -13,12 +13,18 @@ home-folder profile.
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import requests
+import urllib3
 
 from .auth import auth_headers
 from .config import Profile, load_profile
+
+
+class InsecureConnection(UserWarning):
+    """Emitted when TLS verification is turned off for a client."""
 
 
 class CortexApiError(RuntimeError):
@@ -40,10 +46,43 @@ class CortexClient:
         alerts = client.post("/public_api/v1/alerts/get_alerts_multi_events", {})
     """
 
-    def __init__(self, profile: Profile, *, timeout: int = 30) -> None:
+    def __init__(
+        self,
+        profile: Profile,
+        *,
+        timeout: int = 30,
+        verify: bool | str = True,
+        proxy: str | None = None,
+    ) -> None:
+        """Args:
+        profile: tenant connection details.
+        timeout: per-request timeout in seconds.
+        verify: TLS verification. ``True`` (default) uses the system trust
+            store; a path to a CA bundle trusts that instead; ``False``
+            disables verification entirely. Only pass ``False`` against a
+            dev tenant you control — it defeats MITM protection, so the API
+            key travels over a connection you cannot vouch for.
+        proxy: proxy URL for both http and https, e.g.
+            ``http://127.0.0.1:8080``. When ``None`` (default) requests
+            still honours the standard HTTPS_PROXY/NO_PROXY env vars.
+            An intercepting proxy presents its own cert — prefer pointing
+            ``verify`` at that proxy's CA bundle over disabling it.
+        """
         self.profile = profile
         self.timeout = timeout
         self._session = requests.Session()
+        self._session.verify = verify
+        if proxy:
+            self._session.proxies = {"http": proxy, "https": proxy}
+        if verify is False:
+            # We warn once here rather than letting urllib3 warn per request.
+            warnings.warn(
+                f"TLS verification is DISABLED for {profile.public_api_url}. "
+                "Credentials are sent over an unverified connection.",
+                InsecureConnection,
+                stacklevel=2,
+            )
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
     @classmethod
     def from_profile(cls, name: str | None = None, **kwargs: Any) -> CortexClient:
@@ -91,18 +130,30 @@ class CortexClient:
         return True
 
 
-def xsoar_client(name: str | None = None):
+def xsoar_client(name: str | None = None, *, verify: bool = True):
     """Return a configured demisto-py client for the XSOAR API surface.
 
     demisto-py is imported lazily so that the lightweight CortexClient path has
     no hard dependency on the (heavier) demisto ecosystem.
+
+    ``verify=False`` disables TLS verification — same caveat as CortexClient:
+    dev tenants you control only.
     """
     import demisto_client  # type: ignore
 
     profile = load_profile(name)
+    if not verify:
+        warnings.warn(
+            f"TLS verification is DISABLED for {profile.public_api_url}. "
+            "Credentials are sent over an unverified connection.",
+            InsecureConnection,
+            stacklevel=2,
+        )
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     # For XSOAR 8 / XSIAM, auth_id maps to the x-xdr-auth-id header.
     return demisto_client.configure(
         base_url=profile.public_api_url,
         api_key=profile.api_key,
         auth_id=profile.api_key_id,
+        verify_ssl=verify,
     )
