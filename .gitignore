@@ -52,6 +52,17 @@ demistomock*.py
 *.jpeg
 !docs/**/*.png
 
+# ---- Tenant exports (real alert/issue data — NEVER commit) ----
+# An export carries live hostnames, usernames and asset names. The synthetic
+# sample is the one deliberate exception; everything else is denied by default
+# so a stray `git add -A` cannot pull a tenant export into the history.
+*.csv
+*.tsv
+*.xlsx
+*.json.gz
+!alert_analyzer/sample_alerts.tsv
+!config/*.example.*
+
 # ---- OS / editor ----
 .DS_Store
 Thumbs.db

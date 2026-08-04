@@ -63,11 +63,17 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ### macOS / Linux
 
 ```bash
+make hooks                          # enable the pre-commit guard (once per clone)
 make bootstrap                      # creates ~/.xsoar/credentials.yaml (chmod 600)
 $EDITOR ~/.xsoar/credentials.yaml   # paste base_url, api_key, api_key_id
 make venv                           # virtualenv + dependencies
 make test                           # live auth probe against your tenant
 ```
+
+`make hooks` is first for a reason: git does not clone hooks, so until you run
+it the guard in [.githooks/pre-commit](.githooks/pre-commit) is inert and
+nothing stops a tenant export from being committed. See
+[Handling tenant exports](#handling-tenant-exports).
 
 ### Windows (PowerShell)
 
@@ -99,6 +105,39 @@ Verification stays on by default and `--ca-bundle` overrides `--insecure`.
 Behind an intercepting proxy, point `--ca-bundle` at that proxy's CA instead
 of disabling verification.
 
+### Corporate proxies and macOS PAC files
+
+On a managed Mac the proxy is usually a **PAC file** — JavaScript the OS
+evaluates per request. `requests` never sees it, so it connects direct, egress
+drops the connection, and the failure looks exactly like an unreachable tenant.
+
+Two things that surprise people, both of which this diagnoses rather than
+guesses at:
+
+- **`.env` is not read.** Nothing in this toolkit loads it. `ALL_PROXY=…` in
+  `.env` is inert; `requests` reads the process environment.
+- **PAC settings are not environment variables.** Nothing exports them for you.
+
+```bash
+make proxy                    # what macOS is configured to do, and for this tenant
+make proxy ARGS=--probe       # open a real connection through each PAC candidate
+eval "$(.venv/bin/python -m xsoar_dev.cli proxy --export)"   # put it in the shell
+make test                     # now with the proxy actually applied
+```
+
+`make proxy` needs no credentials — a proxy fails long before the API key is
+used — and takes `--url` to diagnose any host. Resolution order is: explicit
+`--proxy` → environment variables → PAC → static system proxy → direct.
+
+A PAC file is code, so reading it is not the same as evaluating it. Without a
+JS engine the candidates are extracted from the source and reported as
+**`pac-guess`**, never as settled. `--probe` resolves that empirically by
+connecting through each one. For true evaluation, `pip install pypac` and the
+result is reported as `pac`.
+
+`make test --auto-proxy` applies the detection inline. If TLS then fails, the
+proxy is intercepting: export its CA and use `--ca-bundle`, not `--insecure`.
+
 ---
 
 ## Credentials
@@ -120,6 +159,32 @@ Multiple tenants → multiple named profiles in one file. Select with
 - The real file lives in `~/.xsoar/`, which is never read from the source tree.
 - Bootstrap sets `chmod 600` (POSIX) / restrictive ACLs (Windows).
 - Nothing in `src/` writes a credential to disk or logs one; `cli whoami` masks.
+- `make hooks` adds a pre-commit guard that catches what `.gitignore` cannot —
+  a deliberate `git add -f`, or a key pasted into a source file.
+
+---
+
+## Handling tenant exports
+
+An export is not test data. A real `.csv` from the console carries live
+hostnames, internal domains, usernames and asset names, and it is the single
+most likely thing in this workflow to end up somewhere it should not be.
+
+- `.gitignore` denies `*.csv`, `*.tsv`, `*.xlsx` and `*.json.gz` by default, so
+  `git add -A` cannot sweep one in. The synthetic
+  [`alert_analyzer/sample_alerts.tsv`](alert_analyzer/sample_alerts.tsv) is the
+  one deliberate exception.
+- [`.githooks/pre-commit`](.githooks/pre-commit) blocks a force-added export, a
+  credential file, and secret-shaped strings in staged diffs. Enable it per
+  clone with `make hooks`; bypass a false positive with `git commit --no-verify`.
+- Keep exports outside the repo when you can — `make analyze FILE=~/exports/x.csv`
+  works fine and removes the question entirely.
+
+This repository is private. If that ever changes, audit the history first:
+
+```bash
+git log --all --pretty=format: --name-only --diff-filter=A | sort -u
+```
 
 ---
 

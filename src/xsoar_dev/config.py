@@ -110,3 +110,26 @@ def load_profile(name: str | None = None) -> Profile:
         api_key_id=str(entry["api_key_id"]),
         auth_type=entry.get("auth_type", "advanced"),
     )
+
+
+def load_base_url(name: str | None = None) -> str | None:
+    """Read just a profile's ``base_url``, skipping credential validation.
+
+    Network diagnostics need somewhere to connect to, not the ability to
+    authenticate once they get there — and the moment you most need to diagnose
+    egress is usually *before* the API key has been filled in. Returns None if
+    the file, profile, or key is absent, so callers can fall back to a flag.
+    """
+    name = name or os.environ.get("XSOAR_PROFILE") or "default"
+    path = credentials_path()
+    if not path.exists():
+        return None
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+        url = (data.get(name) or {}).get("base_url")
+    except (yaml.YAMLError, OSError, AttributeError):
+        return None
+    if not url or str(url).startswith("REPLACE"):
+        return None
+    return str(url).rstrip("/")

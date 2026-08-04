@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Last line of defence before tenant data enters the history.
+#
+# .gitignore stops the accidental `git add -A`; it does NOT stop a deliberate
+# `git add -f`, and it does nothing about a credential pasted into a source
+# file. This hook checks what is actually staged.
+#
+# Enabled per-clone (hooks are not themselves cloned) via:
+#   git config core.hooksPath .githooks
+# which `make hooks` does for you. Bypass for a known-good commit with
+# `git commit --no-verify`.
+set -uo pipefail
+
+fail=0
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+[[ -z "${staged}" ]] && exit 0
+
+# --- 1. Tenant exports -------------------------------------------------------
+# sample_alerts.tsv is the one committed export and is synthetic.
+while IFS= read -r file; do
+  [[ -z "${file}" ]] && continue
+  case "${file}" in
+    alert_analyzer/sample_alerts.tsv) continue ;;
+    *.csv|*.tsv|*.xlsx|*.json.gz)
+      echo "✗ BLOCKED: ${file} looks like a tenant export."
+      echo "  Exports carry live hostnames, usernames and asset names."
+      fail=1
+      ;;
+  esac
+done <<< "${staged}"
+
+# --- 2. Credential files -----------------------------------------------------
+while IFS= read -r file; do
+  [[ -z "${file}" ]] && continue
+  case "${file}" in
+    *.example.*|*example*) continue ;;
+    *credentials.y*ml|*credentials.json|*.pem|*.key|*.p12|policy.yaml|vault.json)
+      echo "✗ BLOCKED: ${file} is a credential/secret file — it belongs in ~/.xsoar or ~/.xql_creator."
+      fail=1
+      ;;
+  esac
+done <<< "${staged}"
+
+# --- 3. Secret-shaped content in staged diffs --------------------------------
+# Matched against added lines only, so pre-existing text cannot block a commit.
+added=$(git diff --cached -U0 --diff-filter=ACM | grep '^+' | grep -v '^+++')
+patterns=(
+  'sk-ant-[A-Za-z0-9_-]{20,}'                 # Anthropic API key
+  '-----BEGIN [A-Z ]*PRIVATE KEY-----'        # PEM private key
+  '\bghp_[A-Za-z0-9]{30,}'                    # GitHub PAT
+  'api_key["'\'']?[[:space:]]*[:=][[:space:]]*["'\''][A-Za-z0-9+/_-]{20,}'
+)
+for pattern in "${patterns[@]}"; do
+  # `-e` is required: BSD grep reads a pattern starting with "-" (the PEM
+  # header) as a flag and bails with a usage error, which silently disables
+  # the rule rather than failing loudly.
+  if hits=$(printf '%s\n' "${added}" | grep -nE -e "${pattern}" \
+            | grep -viE -e 'replace_with|your_|example|placeholder|abcdefghijkl'); then
+    echo "✗ BLOCKED: staged change contains a secret-shaped string:"
+    printf '%s\n' "${hits}" | head -3 | sed 's/^/    /'
+    fail=1
+  fi
+done
+
+if (( fail )); then
+  echo
+  echo "Commit aborted. If this is a false positive: git commit --no-verify"
+  exit 1
+fi
+exit 0
