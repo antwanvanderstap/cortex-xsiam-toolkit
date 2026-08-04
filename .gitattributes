@@ -5,6 +5,11 @@
 
 *.py    text
 *.md    text
+
+# Alert exports. Without this, Git for Windows rewrites the sample export to
+# CRLF and the parser sees stray \r on the last field of every row.
+*.tsv   text eol=lf
+*.csv   text eol=lf
 *.yaml  text
 *.yml   text
 Makefile text eol=lf

@@ -1,0 +1,10 @@
+# alert_analyzer standalone dependencies. The component reads files off disk and
+# needs nothing else from the repo — no tenant, no credentials, no network.
+
+# Works on pandas 2 and 3. They differ in how string columns are typed (object
+# vs. the dedicated str dtype), which loader.is_textlike papers over; the test
+# suite is run against both.
+pandas>=2.1,<4
+
+# --- Dev ---
+pytest~=8.3

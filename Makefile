@@ -14,7 +14,10 @@ PYTHON ?= python3.11
 #   make test ARGS="--proxy http://127.0.0.1:8080"
 ARGS ?=
 
-.PHONY: help venv bootstrap whoami test pytest lint format check validate sdk-lint lock clean
+# The export to profile with `make analyze`.
+FILE ?= alert_analyzer/sample_alerts.tsv
+
+.PHONY: help venv bootstrap whoami test analyze pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -34,6 +37,9 @@ whoami: ## Show the loaded profile (secrets masked)
 
 test: ## Live auth probe against the tenant (pass flags via ARGS=…)
 	$(PY) -m xsoar_dev.cli test $(ARGS)
+
+analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
+	$(PY) -m alert_analyzer $(FILE) $(ARGS)
 
 pytest: ## Run the local unit tests
 	$(VENV)/bin/pytest -q
