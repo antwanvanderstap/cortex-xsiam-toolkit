@@ -63,11 +63,17 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ### macOS / Linux
 
 ```bash
+make hooks                          # enable the pre-commit guard (once per clone)
 make bootstrap                      # creates ~/.xsoar/credentials.yaml (chmod 600)
 $EDITOR ~/.xsoar/credentials.yaml   # paste base_url, api_key, api_key_id
 make venv                           # virtualenv + dependencies
 make test                           # live auth probe against your tenant
 ```
+
+`make hooks` is first for a reason: git does not clone hooks, so until you run
+it the guard in [.githooks/pre-commit](.githooks/pre-commit) is inert and
+nothing stops a tenant export from being committed. See
+[Handling tenant exports](#handling-tenant-exports).
 
 ### Windows (PowerShell)
 
@@ -120,6 +126,32 @@ Multiple tenants → multiple named profiles in one file. Select with
 - The real file lives in `~/.xsoar/`, which is never read from the source tree.
 - Bootstrap sets `chmod 600` (POSIX) / restrictive ACLs (Windows).
 - Nothing in `src/` writes a credential to disk or logs one; `cli whoami` masks.
+- `make hooks` adds a pre-commit guard that catches what `.gitignore` cannot —
+  a deliberate `git add -f`, or a key pasted into a source file.
+
+---
+
+## Handling tenant exports
+
+An export is not test data. A real `.csv` from the console carries live
+hostnames, internal domains, usernames and asset names, and it is the single
+most likely thing in this workflow to end up somewhere it should not be.
+
+- `.gitignore` denies `*.csv`, `*.tsv`, `*.xlsx` and `*.json.gz` by default, so
+  `git add -A` cannot sweep one in. The synthetic
+  [`alert_analyzer/sample_alerts.tsv`](alert_analyzer/sample_alerts.tsv) is the
+  one deliberate exception.
+- [`.githooks/pre-commit`](.githooks/pre-commit) blocks a force-added export, a
+  credential file, and secret-shaped strings in staged diffs. Enable it per
+  clone with `make hooks`; bypass a false positive with `git commit --no-verify`.
+- Keep exports outside the repo when you can — `make analyze FILE=~/exports/x.csv`
+  works fine and removes the question entirely.
+
+This repository is private. If that ever changes, audit the history first:
+
+```bash
+git log --all --pretty=format: --name-only --diff-filter=A | sort -u
+```
 
 ---
 
