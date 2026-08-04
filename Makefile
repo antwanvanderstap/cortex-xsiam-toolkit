@@ -17,7 +17,7 @@ ARGS ?=
 # The export to profile with `make analyze`.
 FILE ?= alert_analyzer/sample_alerts.tsv
 
-.PHONY: help venv bootstrap hooks whoami test analyze pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test proxy analyze pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -44,6 +44,11 @@ whoami: ## Show the loaded profile (secrets masked)
 
 test: ## Live auth probe against the tenant (pass flags via ARGS=…)
 	$(PY) -m xsoar_dev.cli test $(ARGS)
+
+# Run this BEFORE `make test` on a corporate network. macOS PAC settings are
+# invisible to `requests`, so blocked egress looks identical to a dead tenant.
+proxy: ## Diagnose macOS proxy/PAC egress: make proxy ARGS=--probe
+	$(PY) -m xsoar_dev.cli proxy $(ARGS)
 
 analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
 	$(PY) -m alert_analyzer $(FILE) $(ARGS)

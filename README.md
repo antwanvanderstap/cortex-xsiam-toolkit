@@ -105,6 +105,39 @@ Verification stays on by default and `--ca-bundle` overrides `--insecure`.
 Behind an intercepting proxy, point `--ca-bundle` at that proxy's CA instead
 of disabling verification.
 
+### Corporate proxies and macOS PAC files
+
+On a managed Mac the proxy is usually a **PAC file** — JavaScript the OS
+evaluates per request. `requests` never sees it, so it connects direct, egress
+drops the connection, and the failure looks exactly like an unreachable tenant.
+
+Two things that surprise people, both of which this diagnoses rather than
+guesses at:
+
+- **`.env` is not read.** Nothing in this toolkit loads it. `ALL_PROXY=…` in
+  `.env` is inert; `requests` reads the process environment.
+- **PAC settings are not environment variables.** Nothing exports them for you.
+
+```bash
+make proxy                    # what macOS is configured to do, and for this tenant
+make proxy ARGS=--probe       # open a real connection through each PAC candidate
+eval "$(.venv/bin/python -m xsoar_dev.cli proxy --export)"   # put it in the shell
+make test                     # now with the proxy actually applied
+```
+
+`make proxy` needs no credentials — a proxy fails long before the API key is
+used — and takes `--url` to diagnose any host. Resolution order is: explicit
+`--proxy` → environment variables → PAC → static system proxy → direct.
+
+A PAC file is code, so reading it is not the same as evaluating it. Without a
+JS engine the candidates are extracted from the source and reported as
+**`pac-guess`**, never as settled. `--probe` resolves that empirically by
+connecting through each one. For true evaluation, `pip install pypac` and the
+result is reported as `pac`.
+
+`make test --auto-proxy` applies the detection inline. If TLS then fails, the
+proxy is intercepting: export its CA and use `--ca-bundle`, not `--insecure`.
+
 ---
 
 ## Credentials
