@@ -17,7 +17,7 @@ ARGS ?=
 # The export to profile with `make analyze`.
 FILE ?= alert_analyzer/sample_alerts.tsv
 
-.PHONY: help venv bootstrap whoami test analyze pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test analyze pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -31,6 +31,13 @@ venv: ## Create the virtualenv and install dependencies
 
 bootstrap: ## Create ~/.xsoar/credentials.yaml (run once)
 	@bash scripts/bootstrap.sh
+
+# Git does not clone hooks, so every clone must opt in once. Without this the
+# .githooks/pre-commit guard against committing tenant exports is inert.
+hooks: ## Enable the pre-commit guard against committing exports/secrets
+	@git config core.hooksPath .githooks
+	@chmod +x .githooks/pre-commit
+	@echo "▸ pre-commit guard enabled (bypass a false positive with --no-verify)"
 
 whoami: ## Show the loaded profile (secrets masked)
 	$(PY) -m xsoar_dev.cli whoami
