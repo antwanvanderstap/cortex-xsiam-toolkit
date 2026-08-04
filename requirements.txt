@@ -13,6 +13,11 @@ demisto-sdk~=1.33          # build / lint / validate / upload content packs
 demisto-py~=3.2            # official XSOAR/XSIAM Python API client (supports auth_id)
 requests~=2.32             # raw Cortex public_api calls
 
+# --- Offline alert analysis ---
+# Kept here (not only in alert_analyzer/requirements.txt) so `make analyze`
+# works straight out of `make venv`. Drop it if you never touch exports.
+pandas>=2.1,<4
+
 # --- Config / plumbing ---
 PyYAML~=6.0
 

@@ -1,15 +1,16 @@
 # Cortex XSIAM / XSOAR 8 Toolkit
 
-Three things that make provisioning XSIAM correlation rules reviewable instead
+Four things that make provisioning XSIAM correlation rules reviewable instead
 of click-and-hope:
 
 | Component | What it is |
 |---|---|
 | [`rule_creator/`](rule_creator/) | An intake template that forces dedup key, field mapping, exclusion expiry and acceptance criteria to be written down *before* a rule is built. Plain markdown, no runtime, no dependencies. |
 | [`src/xsoar_dev/`](src/xsoar_dev/) | A thin client over the Cortex `public_api` plus `demisto-py`, so rule state is readable and assertable rather than screenshot-verified. |
+| [`alert_analyzer/`](alert_analyzer/) | Offline profiling of an alert export: `.tsv` in, normalised table plus counts, groupings and time distribution out. Answers "what is actually in this queue?" before a rule gets written. |
 | [`xql_creator/`](xql_creator/) | Local OCR → local redaction → Claude API → local rehydration, so you can ask an LLM about a console screenshot without the screenshot or its identifiers leaving the machine. |
 
-The three are independent. The intake template is useful on its own with nothing
+The four are independent. The intake template is useful on its own with nothing
 installed; see [docs/DESIGN_RATIONALE.md](docs/DESIGN_RATIONALE.md) for why it
 carries most of the value.
 
@@ -44,6 +45,7 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 │   ├── auth.py       # Cortex advanced/standard auth headers
 │   ├── client.py     # CortexClient (public_api) + xsoar_client() (demisto-py)
 │   └── cli.py        # `whoami` / `test` connectivity commands
+├── alert_analyzer/   # offline .tsv export profiler (see its own README)
 ├── xql_creator/      # redacting OCR→LLM pipeline (see its own README)
 ├── rule_creator/     # intake template + failure-mode guide
 ├── scripts/
@@ -128,7 +130,24 @@ make whoami       # show the active profile (secrets masked)
 make pytest       # offline unit tests
 make check        # lint + format-check + tests (CI gate)
 make validate     # demisto-sdk validate ./content
+make analyze FILE=alerts.tsv    # profile an alert export offline
 ```
+
+### Profiling an alert export
+
+Before writing a rule, find out what the queue actually contains. This needs no
+tenant and no credentials — it reads the `.tsv` the console exported:
+
+```bash
+make analyze FILE=alerts.tsv
+make analyze FILE=alerts.tsv ARGS="--group-by severity,alert_name --csv alerts.csv"
+python -m alert_analyzer alert_analyzer/sample_alerts.tsv    # bundled synthetic example
+```
+
+It reports column types and fill rates, value counts per dimension, MITRE
+tactic/technique tallies, volume over time, and a short summary of what stands
+out — typically that a couple of alert names are carrying most of the volume.
+Full flag list in [alert_analyzer/README.md](alert_analyzer/README.md).
 
 Automation from Python:
 
@@ -152,9 +171,15 @@ xsoar.generic_request("/health", "GET")
 - **No CI pipeline.** `make check` and `make validate` exist as targets; nothing
   runs them automatically.
 - **Thin test coverage** — [`tests/test_config.py`](tests/test_config.py) covers
-  config loading, and [`xql_creator/test_scrub.py`](xql_creator/test_scrub.py)
-  covers redaction. There are no tests for [`auth.py`](src/xsoar_dev/auth.py),
-  which is the component most likely to break silently against a live tenant.
+  config loading, [`xql_creator/test_scrub.py`](xql_creator/test_scrub.py)
+  covers redaction, and
+  [`alert_analyzer/test_analyzer.py`](alert_analyzer/test_analyzer.py) covers
+  parsing and analysis. There are no tests for
+  [`auth.py`](src/xsoar_dev/auth.py), which is the component most likely to
+  break silently against a live tenant.
+- **The analyzer measures, it does not advise.** It will tell you three alert
+  names carry 71% of the volume; whether that is noise or the point is yours to
+  decide.
 - **The only worked example is a read path**
   ([`scripts/example_list_alerts.py`](scripts/example_list_alerts.py)).
 
