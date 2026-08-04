@@ -26,6 +26,11 @@ while IFS= read -r file; do
       echo "  Exports carry live hostnames, usernames and asset names."
       fail=1
       ;;
+    *.pdf)
+      echo "✗ BLOCKED: ${file} looks like a rendered export report."
+      echo "  A PDF profile lists the same hostnames the export does."
+      fail=1
+      ;;
   esac
 done <<< "${staged}"
 

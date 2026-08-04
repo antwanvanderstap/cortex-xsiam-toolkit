@@ -2,10 +2,14 @@
 
     python -m alert_analyzer alerts.tsv                       # full report
     python -m alert_analyzer alerts.tsv --csv alerts.csv      # also write the CSV
+    python -m alert_analyzer alerts.tsv --pdf report.pdf      # also write a PDF
     python -m alert_analyzer alerts.tsv --group-by severity,alert_name
     python -m alert_analyzer alerts.tsv --group-by host --group-by mitre_tactic
     python -m alert_analyzer alerts.tsv --top 30 --no-time
     python -m alert_analyzer alerts.tsv --json > profile.json
+
+A PDF of an export is a list of live hostnames and asset names, so `*.pdf` is
+git-ignored and blocked by the pre-commit guard. Treat it like the export.
 
 `--group-by` takes either canonical roles (`severity`, `host`, `alert_name`) or
 real column names; roles are resolved against whatever the export happens to
@@ -76,6 +80,34 @@ def cmd_analyze(args: argparse.Namespace) -> int:
         if not args.json:
             print(f"→ wrote {load.rows:,} rows to {written}")
 
+    if args.pdf:
+        # Imported here, not at module scope: reportlab is only needed for this
+        # one flag, and the analyzer is meant to run from a bare pandas install.
+        try:
+            from .pdf import PdfOptions, render_pdf
+        except ImportError:
+            print(
+                "✗ --pdf needs reportlab, which is not installed:\n"
+                "    pip install 'reportlab>=4.0,<5'",
+                file=sys.stderr,
+            )
+            return 1
+        written = render_pdf(
+            result,
+            args.pdf,
+            load,
+            PdfOptions(
+                page_size=args.page_size,
+                landscape_mode=args.landscape,
+                top=args.top,
+                show_columns=not args.no_columns,
+                show_time=not args.no_time,
+                title=args.title,
+            ),
+        )
+        if not args.json:
+            print(f"→ wrote PDF to {written}")
+
     if args.json:
         print(render_json(result, load))
     else:
@@ -120,6 +152,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-columns", action="store_true", help="skip the per-column profile")
     parser.add_argument("--no-time", action="store_true", help="skip the time distribution")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of the text report")
+    parser.add_argument(
+        "--pdf",
+        metavar="PATH",
+        default=None,
+        help="also write the report as a PDF (needs reportlab)",
+    )
+    parser.add_argument(
+        "--page-size",
+        choices=("a4", "letter"),
+        default="a4",
+        help="PDF page size (default: a4)",
+    )
+    parser.add_argument(
+        "--landscape", action="store_true", help="PDF in landscape, for wide groupings"
+    )
+    parser.add_argument("--title", metavar="TEXT", default=None, help="override the PDF title line")
     return parser
 
 

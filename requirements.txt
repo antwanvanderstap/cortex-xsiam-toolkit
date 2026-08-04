@@ -18,6 +18,11 @@ requests~=2.32             # raw Cortex public_api calls
 # works straight out of `make venv`. Drop it if you never touch exports.
 pandas>=2.1,<4
 
+# PDF reports (`make analyze ARGS="--pdf report.pdf"`). Pure Python — no cairo,
+# no pango, no headless browser. Only imported when --pdf is passed, so the
+# analyzer still runs if you drop this line.
+reportlab>=4.0,<5
+
 # --- Config / plumbing ---
 PyYAML~=6.0
 
