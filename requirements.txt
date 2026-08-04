@@ -28,6 +28,10 @@ PyYAML~=6.0
 
 # --- Dev tooling ---
 pytest~=8.3
-ruff~=0.6
+# Pinned to a minor, unlike everything else here. A formatter is a gate, not a
+# library: `ruff~=0.6` floats to any 0.x, and a formatter that changes its mind
+# between minors turns `make check` red on untouched files. 0.16 is where
+# Markdown code blocks started being formatted, which is exactly how that bit.
+ruff>=0.16,<0.17
 
 # xql_creator has its own dependencies — see xql_creator/requirements.txt

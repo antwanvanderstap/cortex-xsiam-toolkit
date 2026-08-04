@@ -244,10 +244,10 @@ Automation from Python:
 ```python
 from xsoar_dev import CortexClient, xsoar_client
 
-cortex = CortexClient.from_profile()                 # public_api surface
+cortex = CortexClient.from_profile()  # public_api surface
 cortex.post("/public_api/v1/incidents/get_incidents", {"filters": []})
 
-xsoar = xsoar_client()                               # demisto-py surface
+xsoar = xsoar_client()  # demisto-py surface
 xsoar.generic_request("/health", "GET")
 ```
 

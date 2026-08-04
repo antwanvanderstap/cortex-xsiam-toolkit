@@ -65,6 +65,7 @@ def call_claude(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = 1638
 
     try:
         import anthropic
+
         client = anthropic.Anthropic(api_key=api_key)
         msg = client.messages.create(
             model=MODEL,
@@ -77,14 +78,18 @@ def call_claude(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = 1638
         pass
 
     import urllib.request
-    payload = json.dumps({
-        "model": MODEL,
-        "max_tokens": max_tokens,
-        "system": system,
-        "messages": [{"role": "user", "content": prompt}],
-    }).encode()
+
+    payload = json.dumps(
+        {
+            "model": MODEL,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+    ).encode()
     req = urllib.request.Request(
-        API_URL, data=payload,
+        API_URL,
+        data=payload,
         headers={
             "content-type": "application/json",
             "x-api-key": api_key,
@@ -197,16 +202,19 @@ def run(args: argparse.Namespace) -> int:
     # ---- 4. transmit -----------------------------------------------------
     reply = call_claude(prompt, max_tokens=args.max_tokens)
 
-    audit(state_dir, {
-        "ts": datetime.now(UTC).isoformat(),
-        "source": source,
-        "model": MODEL,
-        "payload_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
-        "chars_sent": len(prompt),
-        "redactions": report.counts,
-        "secrets_destroyed": report.secrets_destroyed,
-        "residual_flags": len(residual),
-    })
+    audit(
+        state_dir,
+        {
+            "ts": datetime.now(UTC).isoformat(),
+            "source": source,
+            "model": MODEL,
+            "payload_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "chars_sent": len(prompt),
+            "redactions": report.counts,
+            "secrets_destroyed": report.secrets_destroyed,
+            "residual_flags": len(residual),
+        },
+    )
 
     # ---- 5. rehydrate locally --------------------------------------------
     print(vault.rehydrate(reply) if not args.no_rehydrate else reply)

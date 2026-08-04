@@ -87,12 +87,12 @@ when you want to go past the report.
 from alert_analyzer import load_table, analyse
 from alert_analyzer.analyze import group_by
 
-load = load_table("alerts.tsv")     # .frame, plus every parse decision made
-df = load.frame                     # a normal DataFrame — do whatever you like
+load = load_table("alerts.tsv")  # .frame, plus every parse decision made
+df = load.frame  # a normal DataFrame — do whatever you like
 result = analyse(df, roles=load.roles, group_specs=[["host_name", "alert_name"]])
 
 group_by(df, ["severity", "alert_name"], top=10)
-df[df["severity"] >= "high"].groupby("host_name").size()   # ordered severity
+df[df["severity"] >= "high"].groupby("host_name").size()  # ordered severity
 ```
 
 ## Install

@@ -54,7 +54,8 @@ def _ocr_vision(path: Path, accurate: bool = True) -> str:
 
     req = Vision.VNRecognizeTextRequest.alloc().initWithCompletionHandler_(handler)
     req.setRecognitionLevel_(
-        Vision.VNRequestTextRecognitionLevelAccurate if accurate
+        Vision.VNRequestTextRecognitionLevelAccurate
+        if accurate
         else Vision.VNRequestTextRecognitionLevelFast
     )
     req.setUsesLanguageCorrection_(True)
@@ -117,14 +118,14 @@ def clipboard_image() -> Path | None:
     tmp = Path(tempfile.mkdtemp(prefix="xql-creator-")) / "clip.png"
     script = (
         f'set f to (POSIX file "{tmp}")\n'
-        'try\n'
-        '  set d to the clipboard as «class PNGf»\n'
-        '  set fh to open for access f with write permission\n'
-        '  write d to fh\n'
-        '  close access fh\n'
-        'on error\n'
+        "try\n"
+        "  set d to the clipboard as «class PNGf»\n"
+        "  set fh to open for access f with write permission\n"
+        "  write d to fh\n"
+        "  close access fh\n"
+        "on error\n"
         '  return "none"\n'
-        'end try'
+        "end try"
     )
     out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     return tmp if tmp.exists() and "none" not in out.stdout else None
