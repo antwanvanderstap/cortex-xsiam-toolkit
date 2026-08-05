@@ -28,6 +28,13 @@ class RedactionFailure(Exception):
     """Raised when the scrubbed text still contains identifying material."""
 
 
+# fmt: off
+# The detector tables below are deliberately one regex per line, with the label
+# column aligned. `ruff format` would explode each entry into a nested-paren
+# block, turning a 7-line table you can scan for a gap into 25 lines you cannot
+# — the same trade pyproject.toml already refuses for E501 on this file, and for
+# the same reason: this is where a mistake means an identifier leaks. Formatting
+# resumes at the `# fmt: on` after CLEANUP_PATTERNS.
 # --------------------------------------------------------------------------
 # Layer 0 — credentials. Destroyed, not tokenized.
 # --------------------------------------------------------------------------
@@ -85,21 +92,40 @@ CLEANUP_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("HOST", re.compile(r"(?<=>)\.([A-Za-z0-9\-]{2,32})\b")),
     ("HOST", re.compile(r"\b([A-Za-z0-9\-]{2,32})\.(?=<)")),
 ]
+# fmt: on
 
 # Public/vendor terms that must survive scrubbing or the question stops making
 # sense. Anything here is exempt from the HOST and ORG detectors.
 DEFAULT_ALLOWLIST = {
-    "github.com", "microsoft.com", "google.com", "python.org", "docs.python.org",
-    "stackoverflow.com", "anthropic.com", "docs.claude.com", "npmjs.com",
-    "ollama.com", "ollama.ai", "registry.ollama.ai", "huggingface.co",
-    "paloaltonetworks.com", "tenable.com", "servicenow.com", "atlassian.com",
-    "localhost", "example.com", "127.0.0.1", "0.0.0.0", "8.8.8.8",
+    "github.com",
+    "microsoft.com",
+    "google.com",
+    "python.org",
+    "docs.python.org",
+    "stackoverflow.com",
+    "anthropic.com",
+    "docs.claude.com",
+    "npmjs.com",
+    "ollama.com",
+    "ollama.ai",
+    "registry.ollama.ai",
+    "huggingface.co",
+    "paloaltonetworks.com",
+    "tenable.com",
+    "servicenow.com",
+    "atlassian.com",
+    "localhost",
+    "example.com",
+    "127.0.0.1",
+    "0.0.0.0",
+    "8.8.8.8",
 }
 
 
 @dataclass
 class ScrubReport:
     """What was removed. Safe to log — contains counts and tokens, no plaintext."""
+
     counts: dict[str, int] = field(default_factory=dict)
     tokens_issued: list[str] = field(default_factory=list)
     secrets_destroyed: int = 0
@@ -111,8 +137,10 @@ class ScrubReport:
         self.counts[kind] = self.counts.get(kind, 0) + 1
 
     def render(self) -> str:
-        lines = [f"redacted {sum(self.counts.values())} entities "
-                 f"({self.chars_in} -> {self.chars_out} chars)"]
+        lines = [
+            f"redacted {sum(self.counts.values())} entities "
+            f"({self.chars_in} -> {self.chars_out} chars)"
+        ]
         for kind, n in sorted(self.counts.items(), key=lambda kv: -kv[1]):
             lines.append(f"  {kind:<10} {n}")
         if self.secrets_destroyed:
@@ -146,8 +174,7 @@ class Scrubber:
                    "HOST": [...], "PROJECT": [...]}
         """
         self.vault = vault
-        self.denylist = {k: [v for v in vals if v.strip()]
-                         for k, vals in (denylist or {}).items()}
+        self.denylist = {k: [v for v in vals if v.strip()] for k, vals in (denylist or {}).items()}
         self.allowlist = {a.lower() for a in (allowlist or set()) | DEFAULT_ALLOWLIST}
         self.use_ner = use_ner
         self._nlp = None
@@ -168,6 +195,7 @@ class Scrubber:
             return self._nlp
         try:
             import spacy
+
             self._nlp = spacy.load("en_core_web_lg")
         except Exception:
             self._nlp = False
@@ -175,9 +203,7 @@ class Scrubber:
 
     def _allowed(self, value: str) -> bool:
         v = value.lower().strip()
-        return v in self.allowlist or any(
-            v.endswith("." + a) or v == a for a in self.allowlist
-        )
+        return v in self.allowlist or any(v.endswith("." + a) or v == a for a in self.allowlist)
 
     # ------------------------------------------------------------------
     def scrub(self, text: str) -> tuple[str, ScrubReport]:
@@ -186,15 +212,18 @@ class Scrubber:
 
         # ---- Layer 0: destroy credentials --------------------------------
         for label, pat in SECRET_PATTERNS:
+
             def _kill(m, _l=label):
                 report.secrets_destroyed += 1
                 return f"[{_l}_DESTROYED]"
+
             out, n = pat.subn(_kill, out)
 
         # ---- Layer 1a: whole-unit identifiers, BEFORE the denylist ---------
         # An email or URL containing the company name must be tokenized as one
         # unit, or the denylist splits it into "<ORG_X>@<ORG_X>.com" garbage.
         for kind, pat in PRE_PATTERNS:
+
             def _pre(m, _k=kind):
                 raw = m.group(0)
                 if self._allowed(raw):
@@ -203,19 +232,23 @@ class Scrubber:
                 tok = self.vault.tokenize(_k, raw)
                 report.tokens_issued.append(tok)
                 return f"<{tok}>"
+
             out = pat.sub(_pre, out)
 
         # ---- Layer 1b: org denylist ---------------------------------------
         for kind, pat, literal in self._deny_compiled:
+
             def _sub(m, _k=kind, _lit=literal):
                 report.bump(_k)
                 tok = self.vault.tokenize(_k, _lit)
                 report.tokens_issued.append(tok)
                 return f"<{tok}>"
+
             out = pat.sub(_sub, out)
 
         # ---- Layer 2: structured identifiers ------------------------------
         for kind, pat in STRUCTURED_PATTERNS:
+
             def _sub(m, _k=kind):
                 raw = m.group(0)
                 if self._allowed(raw):
@@ -227,6 +260,7 @@ class Scrubber:
                 tok = self.vault.tokenize(_k, raw)
                 report.tokens_issued.append(tok)
                 return f"<{tok}>"
+
             out = pat.sub(_sub, out)
 
         # ---- Layer 3: optional local NER ----------------------------------
@@ -248,6 +282,7 @@ class Scrubber:
 
         # ---- Layer 3b: compound-identifier residue -------------------------
         for kind, pat in CLEANUP_PATTERNS:
+
             def _clean(m, _k=kind):
                 val = m.group(1)
                 if self._allowed(val):
@@ -256,6 +291,7 @@ class Scrubber:
                 tok = self.vault.tokenize(_k, val)
                 report.tokens_issued.append(tok)
                 return m.group(0).replace(val, f"<{tok}>")
+
             out = pat.sub(_clean, out)
 
         # ---- Layer 4: verify, fail closed ---------------------------------
@@ -302,13 +338,44 @@ class Scrubber:
         stripped = re.sub(r"<[A-Z0-9]+_[A-Z0-9]{2,}>", " ", scrubbed)
         stripped = re.sub(r"\[[A-Z_]+_DESTROYED\]", " ", stripped)
         candidates = re.findall(
-            r"(?<![.!?]\s)(?<!^)\b[A-Z][a-zA-Z]{2,}(?:\s[A-Z][a-zA-Z]{2,})*", stripped)
+            r"(?<![.!?]\s)(?<!^)\b[A-Z][a-zA-Z]{2,}(?:\s[A-Z][a-zA-Z]{2,})*", stripped
+        )
         common = {
-            "The", "This", "That", "Then", "When", "Cortex", "Tenable", "ServiceNow",
-            "Ollama", "Gemma", "DeepSeek", "Windows", "Linux", "MacOS", "Python",
-            "Jira", "Description", "Acceptance", "Criteria", "Design", "Notes",
-            "Create", "Build", "Using", "Execute", "Validate", "Close", "Ingest",
-            "Join", "Whitelist", "Partner", "Type", "Content", "Search", "Add",
+            "The",
+            "This",
+            "That",
+            "Then",
+            "When",
+            "Cortex",
+            "Tenable",
+            "ServiceNow",
+            "Ollama",
+            "Gemma",
+            "DeepSeek",
+            "Windows",
+            "Linux",
+            "MacOS",
+            "Python",
+            "Jira",
+            "Description",
+            "Acceptance",
+            "Criteria",
+            "Design",
+            "Notes",
+            "Create",
+            "Build",
+            "Using",
+            "Execute",
+            "Validate",
+            "Close",
+            "Ingest",
+            "Join",
+            "Whitelist",
+            "Partner",
+            "Type",
+            "Content",
+            "Search",
+            "Add",
         }
         seen, flags = set(), []
         for c in candidates:

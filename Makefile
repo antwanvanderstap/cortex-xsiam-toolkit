@@ -16,8 +16,10 @@ ARGS ?=
 
 # The export to profile with `make analyze`.
 FILE ?= alert_analyzer/sample_alerts.tsv
+# Where `make report` writes its PDF.
+PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test proxy analyze pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test proxy analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -52,6 +54,11 @@ proxy: ## Diagnose macOS proxy/PAC egress: make proxy ARGS=--probe
 
 analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
 	$(PY) -m alert_analyzer $(FILE) $(ARGS)
+
+# The PDF carries the same hostnames the export does, so PDF is git-ignored and
+# blocked by the pre-commit guard. Treat the output like the input.
+report: ## Profile to PDF: make report FILE=alerts.csv PDF=report.pdf
+	$(PY) -m alert_analyzer $(FILE) --pdf $(PDF) $(ARGS)
 
 pytest: ## Run the local unit tests
 	$(VENV)/bin/pytest -q

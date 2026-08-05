@@ -6,5 +6,10 @@
 # suite is run against both.
 pandas>=2.1,<4
 
+# --- Optional: PDF output (--pdf) ---
+# Pure Python, no system libraries. Imported only when --pdf is passed; without
+# it every other output format still works and the CLI says what is missing.
+reportlab>=4.0,<5
+
 # --- Dev ---
 pytest~=8.3

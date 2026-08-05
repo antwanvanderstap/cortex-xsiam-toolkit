@@ -56,10 +56,15 @@ demistomock*.py
 # An export carries live hostnames, usernames and asset names. The synthetic
 # sample is the one deliberate exception; everything else is denied by default
 # so a stray `git add -A` cannot pull a tenant export into the history.
+#
+# A rendered report is the same data with a cover page — `make analyze
+# ARGS="--pdf report.pdf"` produces a file that is trivially emailable, so the
+# derived formats are denied alongside the source.
 *.csv
 *.tsv
 *.xlsx
 *.json.gz
+*.pdf
 !alert_analyzer/sample_alerts.tsv
 !config/*.example.*
 

@@ -48,7 +48,9 @@ def _keychain_get() -> bytes | None:
     try:
         out = subprocess.run(
             ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         if out.returncode == 0 and out.stdout.strip():
             return base64.b64decode(out.stdout.strip())
@@ -60,9 +62,20 @@ def _keychain_get() -> bytes | None:
 def _keychain_put(key: bytes) -> bool:
     try:
         out = subprocess.run(
-            ["security", "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE,
-             "-a", os.getlogin(), "-w", base64.b64encode(key).decode()],
-            capture_output=True, text=True, timeout=10,
+            [
+                "security",
+                "add-generic-password",
+                "-U",
+                "-s",
+                KEYCHAIN_SERVICE,
+                "-a",
+                os.getlogin(),
+                "-w",
+                base64.b64encode(key).decode(),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         return out.returncode == 0
     except (FileNotFoundError, subprocess.SubprocessError, OSError):
@@ -82,8 +95,7 @@ def load_or_create_key(state_dir: Path = DEFAULT_STATE_DIR) -> bytes:
         mode = stat.S_IMODE(keyfile.stat().st_mode)
         if mode & 0o077:
             raise PermissionError(
-                f"{keyfile} is group/world readable (mode {mode:o}). "
-                f"Run: chmod 600 {keyfile}"
+                f"{keyfile} is group/world readable (mode {mode:o}). Run: chmod 600 {keyfile}"
             )
         return keyfile.read_bytes()
 
@@ -143,8 +155,7 @@ class Vault:
             raise PermissionError(f"{self._mapfile} has unsafe permissions {mode:o}")
         data = json.loads(self._mapfile.read_text())
         self._reverse = data.get("reverse", {})
-        self._forward = {tuple(k.split("\x00", 1)): v
-                         for k, v in data.get("forward", {}).items()}
+        self._forward = {tuple(k.split("\x00", 1)): v for k, v in data.get("forward", {}).items()}
         self._counters = data.get("counters", {})
 
     def _save(self) -> None:

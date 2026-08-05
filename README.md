@@ -214,15 +214,40 @@ tactic/technique tallies, volume over time, and a short summary of what stands
 out — typically that a couple of alert names are carrying most of the volume.
 Full flag list in [alert_analyzer/README.md](alert_analyzer/README.md).
 
+### PDF reports
+
+For something you can hand to someone who will not run a CLI:
+
+```bash
+make report FILE=alerts.csv PDF=profile.pdf
+make report FILE=alerts.csv PDF=profile.pdf ARGS="--landscape --top 30"
+python -m alert_analyzer alerts.csv --pdf profile.pdf --title "Q3 posture review"
+```
+
+Same facts as the text report, laid out with real geometry — drawn bars instead
+of block characters, tables that paginate with repeating headers, severity
+coloured by rank. Every page carries the source filename, a page number, and a
+sensitivity footer, because a printed page of counts with no provenance is not
+evidence of anything.
+
+`reportlab` is pure Python (no cairo, no headless browser) and is imported only
+when `--pdf` is passed — drop it from
+[requirements.txt](requirements.txt) and every other output still works.
+
+**The PDF is as sensitive as the export.** It lists the same hostnames and asset
+names, in a format that is trivially emailable. `*.pdf` is git-ignored and
+blocked by the pre-commit guard for that reason — see
+[Handling tenant exports](#handling-tenant-exports).
+
 Automation from Python:
 
 ```python
 from xsoar_dev import CortexClient, xsoar_client
 
-cortex = CortexClient.from_profile()                 # public_api surface
+cortex = CortexClient.from_profile()  # public_api surface
 cortex.post("/public_api/v1/incidents/get_incidents", {"filters": []})
 
-xsoar = xsoar_client()                               # demisto-py surface
+xsoar = xsoar_client()  # demisto-py surface
 xsoar.generic_request("/health", "GET")
 ```
 

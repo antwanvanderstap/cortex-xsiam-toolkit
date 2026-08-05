@@ -18,11 +18,20 @@ requests~=2.32             # raw Cortex public_api calls
 # works straight out of `make venv`. Drop it if you never touch exports.
 pandas>=2.1,<4
 
+# PDF reports (`make analyze ARGS="--pdf report.pdf"`). Pure Python — no cairo,
+# no pango, no headless browser. Only imported when --pdf is passed, so the
+# analyzer still runs if you drop this line.
+reportlab>=4.0,<5
+
 # --- Config / plumbing ---
 PyYAML~=6.0
 
 # --- Dev tooling ---
 pytest~=8.3
-ruff~=0.6
+# Pinned to a minor, unlike everything else here. A formatter is a gate, not a
+# library: `ruff~=0.6` floats to any 0.x, and a formatter that changes its mind
+# between minors turns `make check` red on untouched files. 0.16 is where
+# Markdown code blocks started being formatted, which is exactly how that bit.
+ruff>=0.16,<0.17
 
 # xql_creator has its own dependencies — see xql_creator/requirements.txt
