@@ -1,5 +1,15 @@
-"""Discover the proxy macOS is actually using, including PAC, and turn it into
-environment variables `requests` understands.
+"""Optional diagnostic: discover the proxy macOS is actually using, including
+PAC, and report a value you can put in your profile.
+
+    python scripts/diagnose_proxy.py                # what macOS is configured to do
+    python scripts/diagnose_proxy.py --probe        # test every candidate for real
+    python scripts/diagnose_proxy.py --url https://api-acme.xdr.us.paloaltonetworks.com
+
+**Nothing in `xsoar_dev` imports this file.** The client reads its proxy from
+`~/.xsoar/credentials.yaml` and does nothing clever. This is the tool you reach
+for when you do not yet know what to put in that field, or when a connection
+fails in a way that looks like the network rather than the tenant. Reviewing the
+client does not require reading any of it.
 
 The problem this solves
 -----------------------
@@ -10,13 +20,12 @@ OS. None of that is exposed as an environment variable, so a toolchain built on
 `requests` sees "no proxy configured" and connects direct, which a corporate
 egress filter drops. The symptom is a hang or a TCP reset, not a proxy error.
 
-Resolution order (first hit wins), matching how the CLI flags are layered:
+Resolution order (first hit wins):
 
-1. an explicit ``--proxy`` flag
-2. proxy environment variables already exported
-3. the system PAC file, resolved for the specific target URL
-4. the static system proxy from System Settings
-5. direct
+1. proxy environment variables already exported
+2. the system PAC file, resolved for the specific target URL
+3. the static system proxy from System Settings
+4. direct
 
 What "resolved" means
 ---------------------
@@ -38,15 +47,25 @@ config. `render_exports()` emits the lines; running them stays the user's call.
 
 from __future__ import annotations
 
+import argparse
 import ipaddress
 import os
 import re
 import shutil
 import socket
 import subprocess
+import sys
+import textwrap
 import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlparse
+
+# Runnable straight from a clone, installed package or not. The dependency runs
+# one way only — this script reads the package; the package never reads this.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from xsoar_dev.config import load_base_url, tenant_url_warning  # noqa: E402
 
 # `PROXY host:port`, `HTTPS host:port`, `SOCKS5 host:port` — the return literals
 # of FindProxyForURL. `DIRECT` is meaningful too but carries no address.
@@ -291,20 +310,65 @@ class Resolution:
         return self.source in {"env", "pac", "system", "bypass", "none"}
 
 
-def resolve(target_url: str, system: SystemProxy | None = None) -> Resolution:
-    """Work out which proxy should be used to reach `target_url`."""
+def pac_candidates(system: SystemProxy, target_url: str) -> list[str]:
+    """Every proxy the system PAC could hand back for `target_url`.
+
+    Best-effort by design: it never raises. An unreachable or malformed PAC is
+    a fact for the diagnostic to report, not an exception to propagate out of
+    the code that is itself trying to explain why the network is broken.
+    """
+    if not system.uses_pac:
+        return []
+    native = resolve_pac_native(system.pac_url or "", target_url)
+    if native:
+        return native
+    try:
+        return extract_pac_candidates(fetch_pac(system.pac_url or ""))
+    except Exception:
+        return []
+
+
+def resolve(
+    target_url: str,
+    system: SystemProxy | None = None,
+    *,
+    discover_candidates: bool = False,
+) -> Resolution:
+    """Work out which proxy should be used to reach `target_url`.
+
+    ``discover_candidates`` widens ``Resolution.candidates`` to everything worth
+    probing, rather than only what the winning source produced. It costs a PAC
+    fetch even when the answer is already settled, so it is opt-in and callers
+    that only want the effective proxy (``test --auto-proxy``) leave it off.
+
+    It matters for the ``env`` case in particular: an exported ``HTTPS_PROXY``
+    short-circuits everything, so without this the PAC is never read and
+    ``--probe`` has nothing to compare the environment's answer against —
+    including the case where the exported proxy is the broken one.
+    """
     system = system if system is not None else read_system_proxy()
     no_proxy = _no_proxy_from(system.exceptions)
 
     existing = env_proxy_for(target_url)
     if existing:
+        note = "already set in the environment; nothing to change"
+        candidates = [existing]
+        if discover_candidates:
+            others = [p for p in pac_candidates(system, target_url) if p != existing]
+            candidates += others
+            if others:
+                note = (
+                    "set in the environment, but the system PAC offers "
+                    f"{len(others)} other candidate(s) — probe to see which work"
+                )
         return Resolution(
             target_url,
             "env",
             existing,
-            pac_url=system.pac_url,
-            no_proxy=no_proxy,
-            note="already set in the environment; nothing to change",
+            candidates,
+            system.pac_url,
+            no_proxy,
+            note,
         )
 
     if bypasses_proxy(target_url, system.exceptions):
@@ -357,13 +421,21 @@ def resolve(target_url: str, system: SystemProxy | None = None) -> Resolution:
 
     static = system.https or system.http or system.socks
     if static:
+        # Every distinct static endpoint is probeable, not just the preferred
+        # one — an HTTPS proxy that refuses CONNECT while the HTTP one relays
+        # fine is a real and otherwise baffling corporate configuration.
+        statics: list[str] = []
+        for value in (system.https, system.http, system.socks):
+            if value and value not in statics:
+                statics.append(value)
         return Resolution(
             target_url,
             "system",
             static,
-            pac_url=None,
-            no_proxy=no_proxy,
-            note="static proxy from System Settings",
+            statics,
+            None,
+            no_proxy,
+            "static proxy from System Settings",
         )
 
     return Resolution(
@@ -490,3 +562,140 @@ def resolve_hostname(target_url: str) -> str:
         return socket.gethostbyname(host)
     except OSError as exc:
         return f"DNS failed: {_brief(exc, 60)}"
+
+
+# --------------------------------------------------------------------------
+# Command line
+# --------------------------------------------------------------------------
+
+
+def _wrap(text: str, indent: str = "  ", hang: str = "") -> str:
+    return textwrap.fill(text, width=78, initial_indent=indent, subsequent_indent=indent + hang)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Diagnose egress: what macOS is configured to do, and what actually works.
+
+    Deliberately needs no working credentials — only a target URL — because a
+    proxy problem presents long before an API key is ever exercised.
+    """
+    parser = argparse.ArgumentParser(
+        prog="diagnose_proxy",
+        description="Report the proxy macOS would use for a Cortex tenant, and prove it.",
+        epilog="Put the working value into `proxy:` in ~/.xsoar/credentials.yaml.",
+    )
+    parser.add_argument(
+        "--probe",
+        action="store_true",
+        help=(
+            "open a real connection through every candidate — the proxy in use, the "
+            "static system ones, and the PAC's — to find which actually work"
+        ),
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=8, metavar="SECS", help="per-candidate probe timeout"
+    )
+    parser.add_argument(
+        "--url", metavar="URL", default=None, help="diagnose against this URL instead of base_url"
+    )
+    parser.add_argument("-p", "--profile", default=None, help="profile to read base_url from")
+    args = parser.parse_args(argv)
+
+    target = args.url or load_base_url(args.profile)
+    if not target:
+        print(
+            "✗ no target URL: set base_url in ~/.xsoar/credentials.yaml or pass "
+            "--url https://api-<tenant>.xdr.<region>.paloaltonetworks.com",
+            file=sys.stderr,
+        )
+        return 1
+
+    system = read_system_proxy()
+    # Probing is the only mode that benefits from knowing about proxies other
+    # than the winning one, and the only one that can afford the PAC fetch.
+    res = resolve(target, system, discover_candidates=args.probe)
+
+    print(f"target        : {target}")
+    dns = resolve_hostname(target)
+    print(f"dns           : {dns}")
+
+    # A wrong base_url and a blocked egress path produce the same symptoms, so
+    # rule the cheap one out before probing proxies that were never going to
+    # reach a hostname that does not exist.
+    warning = tenant_url_warning(target)
+    if warning:
+        print(_wrap(f"⚠️  {warning}", hang="   "))
+    elif dns.startswith("DNS failed"):
+        print(
+            _wrap(
+                "note: the hostname does not resolve from here. That is normal "
+                "on a split-horizon corporate network — the proxy resolves on "
+                "your behalf — so probe before concluding the tenant is wrong."
+            )
+        )
+
+    print("── macOS system configuration ──")
+    if not system.configured:
+        print("  no proxy configured (System Settings → Network → Proxies)")
+    if system.pac_url:
+        print(f"  PAC file    : {system.pac_url}")
+    for label, value in (("HTTP", system.http), ("HTTPS", system.https), ("SOCKS", system.socks)):
+        if value:
+            print(f"  {label:<11} : {value}")
+    if system.exceptions:
+        print(f"  bypass      : {', '.join(system.exceptions)}")
+
+    print("── resolution ──")
+    print(f"  source      : {res.source}")
+    print(f"  proxy       : {res.proxy or 'DIRECT'}")
+    if res.note:
+        print(f"  note        : {res.note}")
+    if len(res.candidates) > 1:
+        print(f"  candidates  : {', '.join(res.candidates)}")
+
+    chosen = res.proxy
+    if args.probe and res.candidates:
+        print("── probing candidates ──")
+        chosen = None
+        for candidate, ok, detail in probe_candidates(target, res.candidates, args.timeout):
+            in_use = "  ← in use" if candidate == res.proxy else ""
+            print(f"  {'✓' if ok else '✗'} {candidate:<34} {detail}{in_use}")
+            if ok and chosen is None:
+                chosen = candidate
+        if chosen:
+            print(f"  → working proxy: {chosen}")
+        else:
+            print("  → no candidate reached the tenant")
+            print(
+                _wrap(
+                    "Every proxy failing the same way points at the target "
+                    "rather than at proxy selection — re-check the dns line above.",
+                    indent="    ",
+                )
+            )
+    elif args.probe:
+        print("── probing ──")
+        print(
+            _wrap(
+                "nothing to probe: no proxy is configured for this target and "
+                "the PAC, if any, offers no candidates. Connecting direct is "
+                "the resolution, so a failure here is not about proxy selection."
+            )
+        )
+
+    print("── what to do ──")
+    if chosen:
+        print(
+            f'  Put this in ~/.xsoar/credentials.yaml under the profile:\n\n    proxy: "{chosen}"\n'
+        )
+        if not args.probe:
+            print(
+                _wrap("Re-run with --probe if you want that value measured rather than inferred.")
+            )
+    else:
+        print("  No proxy needed for this target — leave `proxy:` unset.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

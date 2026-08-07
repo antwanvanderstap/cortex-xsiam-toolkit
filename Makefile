@@ -8,10 +8,9 @@ PIP    := $(VENV)/bin/pip
 # demisto-sdk supports Python <= 3.11. Point this at any 3.11 interpreter you
 # have (pyenv, Homebrew, python.org) if `python3.11` is not on PATH.
 PYTHON ?= python3.11
-# Extra flags for `make test`, e.g.
-#   make test ARGS=--insecure                    # expired/self-signed dev cert
-#   make test ARGS="--ca-bundle /path/ca.pem"    # trust a specific CA instead
-#   make test ARGS="--proxy http://127.0.0.1:8080"
+# `make test` takes no connection flags — proxy and TLS settings live in
+# ~/.xsoar/credentials.yaml. To use a different tenant:
+#   XSOAR_PROFILE=prod make test
 ARGS ?=
 
 # The export to profile with `make analyze`.
@@ -19,7 +18,7 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test proxy analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -44,13 +43,14 @@ hooks: ## Enable the pre-commit guard against committing exports/secrets
 whoami: ## Show the loaded profile (secrets masked)
 	$(PY) -m xsoar_dev.cli whoami
 
-test: ## Live auth probe against the tenant (pass flags via ARGS=…)
-	$(PY) -m xsoar_dev.cli test $(ARGS)
+test: ## Live auth probe against the tenant (settings come from the profile)
+	$(PY) -m xsoar_dev.cli test
 
-# Run this BEFORE `make test` on a corporate network. macOS PAC settings are
-# invisible to `requests`, so blocked egress looks identical to a dead tenant.
-proxy: ## Diagnose macOS proxy/PAC egress: make proxy ARGS=--probe
-	$(PY) -m xsoar_dev.cli proxy $(ARGS)
+# Optional, and separate from the client on purpose. Reach for it when you do
+# not know what to put in `proxy:` — macOS PAC settings are invisible to
+# `requests`, so blocked egress looks identical to a dead tenant.
+diagnose-proxy: ## Find the proxy to put in credentials.yaml: make diagnose-proxy ARGS=--probe
+	$(PY) scripts/diagnose_proxy.py $(ARGS)
 
 analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
 	$(PY) -m alert_analyzer $(FILE) $(ARGS)

@@ -40,7 +40,7 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ```
 .
 ├── config/credentials.example.yaml   # TEMPLATE only — copy to ~/.xsoar/
-├── src/xsoar_dev/
+├── src/xsoar_dev/    # the client — 557 lines, four files, heavily commented
 │   ├── config.py     # loads a profile from ~/.xsoar/credentials.yaml
 │   ├── auth.py       # Cortex advanced/standard auth headers
 │   ├── client.py     # CortexClient (public_api) + xsoar_client() (demisto-py)
@@ -50,6 +50,8 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ├── rule_creator/     # intake template + failure-mode guide
 ├── scripts/
 │   ├── bootstrap.sh / bootstrap.ps1   # one-time credential setup
+│   ├── diagnose_proxy.py              # OPTIONAL macOS proxy/PAC diagnostic;
+│   │                                  #   nothing in xsoar_dev imports it
 │   └── example_list_alerts.py         # copy-me sample
 ├── content/          # demisto-sdk content packs live here
 ├── tests/            # offline unit tests
@@ -89,54 +91,71 @@ Run `make help` for the full target list.
 
 ### TLS and proxies
 
-If the tenant's certificate fails to validate (expired or self-signed dev
-instances), or you need to route through a proxy:
+There are no connection flags. Proxy and TLS settings live in the profile
+alongside the credentials, so what a run will do is answered by reading one
+file rather than by working out how flags, environment variables and macOS
+system settings rank against each other:
 
-```bash
-make test ARGS="--ca-bundle /path/to/ca.pem"     # trust a specific CA — preferred
-make test ARGS="--proxy http://127.0.0.1:8080"   # route through a proxy
-make test ARGS=--insecure                        # skip verification entirely
+```yaml
+default:
+  base_url: "https://api-YOURTENANT.xdr.us.paloaltonetworks.com"
+  api_key: "..."
+  api_key_id: "..."
+  auth_type: "advanced"
+
+  proxy: "http://zproxy.example.com:80"     # optional; needs a scheme
+  ca_bundle: "/Users/you/certs/corp-ca.pem" # optional; trust this CA
+  # insecure: true                          # optional; skip verification
 ```
 
-`--insecure` (`-k`) sends your API key over a connection that cannot be
-authenticated, so anything on the path can read or alter it. Use it only
-against a dev tenant you control, and never in CI or against production.
-Verification stays on by default and `--ca-bundle` overrides `--insecure`.
-Behind an intercepting proxy, point `--ca-bundle` at that proxy's CA instead
-of disabling verification.
+```bash
+make test                     # uses whatever the profile says
+make whoami                   # shows the proxy and TLS state it will use
+XSOAR_PROFILE=prod make test  # a different tenant
+```
 
-### Corporate proxies and macOS PAC files
+`insecure: true` sends your API key over a connection that cannot be
+authenticated, so anything on the path can read or alter it. Use it against a
+dev tenant you control and for first-contact debugging, never in CI or against
+production. Verification is on by default, and `ca_bundle` wins if both are set.
+
+Behind an intercepting proxy the certificate you are shown is the proxy's, not
+the tenant's — that is what a TLS failure there means. Export the proxy's CA
+from Keychain Access and set `ca_bundle`, rather than turning verification off.
+
+### When you do not know what to put in `proxy:`
 
 On a managed Mac the proxy is usually a **PAC file** — JavaScript the OS
 evaluates per request. `requests` never sees it, so it connects direct, egress
 drops the connection, and the failure looks exactly like an unreachable tenant.
+Two things surprise people: **`.env` is not read** (nothing here loads it, so
+`ALL_PROXY=…` in it is inert), and **PAC settings are not environment
+variables** (nothing exports them for you).
 
-Two things that surprise people, both of which this diagnoses rather than
-guesses at:
-
-- **`.env` is not read.** Nothing in this toolkit loads it. `ALL_PROXY=…` in
-  `.env` is inert; `requests` reads the process environment.
-- **PAC settings are not environment variables.** Nothing exports them for you.
+[`scripts/diagnose_proxy.py`](scripts/diagnose_proxy.py) works out what macOS
+would actually do and prints a value to paste into the profile:
 
 ```bash
-make proxy                    # what macOS is configured to do, and for this tenant
-make proxy ARGS=--probe       # open a real connection through each PAC candidate
-eval "$(.venv/bin/python -m xsoar_dev.cli proxy --export)"   # put it in the shell
-make test                     # now with the proxy actually applied
+make diagnose-proxy                  # what macOS is configured to do
+make diagnose-proxy ARGS=--probe     # open a real connection through every candidate
 ```
 
-`make proxy` needs no credentials — a proxy fails long before the API key is
-used — and takes `--url` to diagnose any host. Resolution order is: explicit
-`--proxy` → environment variables → PAC → static system proxy → direct.
+It is **not part of the client** — nothing in `src/xsoar_dev/` imports it, and
+you can review the client without reading a line of it. It needs no
+credentials, only a target, and takes `--url` to diagnose any host.
 
 A PAC file is code, so reading it is not the same as evaluating it. Without a
 JS engine the candidates are extracted from the source and reported as
-**`pac-guess`**, never as settled. `--probe` resolves that empirically by
-connecting through each one. For true evaluation, `pip install pypac` and the
-result is reported as `pac`.
+**`pac-guess`**, never as settled. `--probe` settles it empirically by
+connecting through each one — including the proxy already in force, marked
+`← in use`, since an exported `HTTPS_PROXY` outranks the PAC and would
+otherwise be the one value you could not check. For true evaluation,
+`pip install pypac` and the result is reported as `pac`.
 
-`make test --auto-proxy` applies the detection inline. If TLS then fails, the
-proxy is intercepting: export its CA and use `--ca-bundle`, not `--insecure`.
+It also checks the shape of the target URL. A Cortex tenant host is
+`api-<tenant>.xdr.<region>.paloaltonetworks.com`; drop the `-<tenant>` segment
+and the hostname does not exist, which a proxy reports as `502 Bad Gateway` on
+CONNECT — a broken proxy, apparently, rather than a typo.
 
 ---
 
