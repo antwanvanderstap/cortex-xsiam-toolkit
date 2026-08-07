@@ -15,6 +15,7 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import yaml
 
@@ -35,13 +36,22 @@ def credentials_path() -> Path:
 
 @dataclass(frozen=True)
 class Profile:
-    """A single tenant's connection details."""
+    """A single tenant's connection details.
+
+    Everything needed to reach a tenant lives here, including how to get out of
+    the network. That is a deliberate choice: one file to read, and the answer
+    to "what will this connect to, and how" is the profile rather than a
+    precedence rule spread across flags, environment and system configuration.
+    """
 
     name: str
     base_url: str
     api_key: str
     api_key_id: str
     auth_type: str = "advanced"  # "advanced" | "standard"
+    proxy: str | None = None
+    insecure: bool = False
+    ca_bundle: str | None = None
 
     def __post_init__(self) -> None:
         if self.auth_type not in ("advanced", "standard"):
@@ -59,11 +69,33 @@ class Profile:
                 f"profile '{self.name}' is missing/placeholder values for: "
                 f"{', '.join(missing)}. Edit {credentials_path()}."
             )
+        if not isinstance(self.insecure, bool):
+            raise ValueError(
+                f"profile '{self.name}': insecure must be true or false, "
+                f"got {self.insecure!r}. YAML needs it unquoted."
+            )
+        if self.proxy and "://" not in self.proxy:
+            raise ValueError(
+                f"profile '{self.name}': proxy needs a scheme, e.g. "
+                f"http://host:port — got {self.proxy!r}"
+            )
 
     @property
     def public_api_url(self) -> str:
         """Base URL for Cortex public_api calls, without a trailing slash."""
         return self.base_url.rstrip("/")
+
+    @property
+    def verify(self) -> bool | str:
+        """What to pass to `requests` as its TLS verification setting.
+
+        A CA bundle outranks `insecure`: naming a CA is a statement that you
+        want certificates checked, against that CA. Setting both is a
+        contradiction, and resolving it towards checking is the safe reading.
+        """
+        if self.ca_bundle:
+            return self.ca_bundle
+        return not self.insecure
 
 
 def _warn_on_loose_permissions(path: Path) -> None:
@@ -109,6 +141,39 @@ def load_profile(name: str | None = None) -> Profile:
         api_key=entry["api_key"],
         api_key_id=str(entry["api_key_id"]),
         auth_type=entry.get("auth_type", "advanced"),
+        proxy=entry.get("proxy") or None,
+        insecure=entry.get("insecure", False),
+        ca_bundle=entry.get("ca_bundle") or None,
+    )
+
+
+def tenant_url_warning(base_url: str) -> str | None:
+    """Flag a Cortex URL that cannot be a tenant API host, before blaming egress.
+
+    Cortex tenant API hosts carry the tenant name in the first label:
+    ``api-<tenant>.xdr.<region>.paloaltonetworks.com`` (``.crtx.`` on XSOAR 8).
+    Drop the ``-<tenant>`` part and the hostname does not exist —
+    ``api.xdr.us.paloaltonetworks.com`` is NXDOMAIN.
+
+    Worth checking because the failure wears someone else's clothes: direct it
+    looks like broken DNS, and through a proxy it arrives as ``502 Bad Gateway``
+    on CONNECT, which reads as a broken proxy. Either way you go and debug the
+    network instead of the typo.
+
+    Only the ``api-`` prefix is asserted. Product and region labels vary across
+    XSIAM, XDR and XSOAR 8, and guessing at those would fire on correct URLs.
+    """
+    host = (urlparse(base_url).hostname or "").lower()
+    if not host.endswith(".paloaltonetworks.com"):
+        return None  # self-hosted or non-Cortex: nothing to assert
+    first = host.split(".", 1)[0]
+    if first.startswith("api-") and len(first) > 4:
+        return None
+    return (
+        f"{host} is not a Cortex tenant API host — the tenant name is missing "
+        "from it. Expected api-<tenant>.xdr.<region>.paloaltonetworks.com "
+        "(.crtx. on XSOAR 8). Copy it from Settings → Configurations → "
+        "API Keys → Copy URL."
     )
 
 

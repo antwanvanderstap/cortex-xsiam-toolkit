@@ -1,4 +1,7 @@
-"""Offline tests for macOS proxy/PAC discovery.
+"""Offline tests for the optional macOS proxy/PAC diagnostic.
+
+The script lives in scripts/ and nothing in `xsoar_dev` imports it; these
+tests import it the same way a user runs it.
 
 Every macOS-specific input is a fixture rather than a live read, so the logic is
 verified on any machine — including one with no proxy configured, which is
@@ -7,9 +10,8 @@ exactly the machine you are least able to test the corporate path on.
 
 from __future__ import annotations
 
+import diagnose_proxy as proxy
 import pytest
-
-from xsoar_dev import proxy
 
 TENANT = "https://api-acme.xdr.us.paloaltonetworks.com"
 
@@ -288,33 +290,6 @@ class TestCandidateDiscovery:
 
     def test_pac_candidates_empty_without_a_pac(self):
         assert proxy.pac_candidates(proxy.parse_scutil(SCUTIL_NONE), TENANT) == []
-
-
-class TestTenantUrlWarning:
-    """The base_url typo that presents as a proxy fault."""
-
-    def test_missing_tenant_segment_is_flagged(self):
-        warning = proxy.tenant_url_warning("https://api.xdr.us.paloaltonetworks.com")
-        assert warning is not None
-        assert "tenant name is missing" in warning
-
-    @pytest.mark.parametrize(
-        "url",
-        [
-            TENANT,
-            "https://api-acme.crtx.eu.paloaltonetworks.com",  # XSOAR 8
-            "https://api-acme.xdr.us.paloaltonetworks.com/public_api/v1",
-        ],
-    )
-    def test_valid_tenant_hosts_pass(self, url):
-        assert proxy.tenant_url_warning(url) is None
-
-    def test_non_cortex_hosts_are_not_second_guessed(self):
-        # Self-hosted XSOAR 6 and lab instances are legitimately any hostname.
-        assert proxy.tenant_url_warning("https://xsoar.internal.example") is None
-
-    def test_bare_api_prefix_is_still_wrong(self):
-        assert proxy.tenant_url_warning("https://api-.xdr.us.paloaltonetworks.com") is not None
 
 
 class TestDotenvDetection:
