@@ -291,20 +291,65 @@ class Resolution:
         return self.source in {"env", "pac", "system", "bypass", "none"}
 
 
-def resolve(target_url: str, system: SystemProxy | None = None) -> Resolution:
-    """Work out which proxy should be used to reach `target_url`."""
+def pac_candidates(system: SystemProxy, target_url: str) -> list[str]:
+    """Every proxy the system PAC could hand back for `target_url`.
+
+    Best-effort by design: it never raises. An unreachable or malformed PAC is
+    a fact for the diagnostic to report, not an exception to propagate out of
+    the code that is itself trying to explain why the network is broken.
+    """
+    if not system.uses_pac:
+        return []
+    native = resolve_pac_native(system.pac_url or "", target_url)
+    if native:
+        return native
+    try:
+        return extract_pac_candidates(fetch_pac(system.pac_url or ""))
+    except Exception:
+        return []
+
+
+def resolve(
+    target_url: str,
+    system: SystemProxy | None = None,
+    *,
+    discover_candidates: bool = False,
+) -> Resolution:
+    """Work out which proxy should be used to reach `target_url`.
+
+    ``discover_candidates`` widens ``Resolution.candidates`` to everything worth
+    probing, rather than only what the winning source produced. It costs a PAC
+    fetch even when the answer is already settled, so it is opt-in and callers
+    that only want the effective proxy (``test --auto-proxy``) leave it off.
+
+    It matters for the ``env`` case in particular: an exported ``HTTPS_PROXY``
+    short-circuits everything, so without this the PAC is never read and
+    ``--probe`` has nothing to compare the environment's answer against —
+    including the case where the exported proxy is the broken one.
+    """
     system = system if system is not None else read_system_proxy()
     no_proxy = _no_proxy_from(system.exceptions)
 
     existing = env_proxy_for(target_url)
     if existing:
+        note = "already set in the environment; nothing to change"
+        candidates = [existing]
+        if discover_candidates:
+            others = [p for p in pac_candidates(system, target_url) if p != existing]
+            candidates += others
+            if others:
+                note = (
+                    "set in the environment, but the system PAC offers "
+                    f"{len(others)} other candidate(s) — probe to see which work"
+                )
         return Resolution(
             target_url,
             "env",
             existing,
-            pac_url=system.pac_url,
-            no_proxy=no_proxy,
-            note="already set in the environment; nothing to change",
+            candidates,
+            system.pac_url,
+            no_proxy,
+            note,
         )
 
     if bypasses_proxy(target_url, system.exceptions):
@@ -357,13 +402,21 @@ def resolve(target_url: str, system: SystemProxy | None = None) -> Resolution:
 
     static = system.https or system.http or system.socks
     if static:
+        # Every distinct static endpoint is probeable, not just the preferred
+        # one — an HTTPS proxy that refuses CONNECT while the HTTP one relays
+        # fine is a real and otherwise baffling corporate configuration.
+        statics: list[str] = []
+        for value in (system.https, system.http, system.socks):
+            if value and value not in statics:
+                statics.append(value)
         return Resolution(
             target_url,
             "system",
             static,
-            pac_url=None,
-            no_proxy=no_proxy,
-            note="static proxy from System Settings",
+            statics,
+            None,
+            no_proxy,
+            "static proxy from System Settings",
         )
 
     return Resolution(
@@ -474,6 +527,38 @@ def dotenv_proxy_vars(path: str = ".env") -> dict[str, str]:
             continue  # already exported; nothing to warn about
         found[key] = value.strip().strip("\"'")
     return found
+
+
+def tenant_url_warning(target_url: str) -> str | None:
+    """Flag a Cortex URL that cannot be a tenant API host, before blaming egress.
+
+    Cortex tenant API hosts carry the tenant name in the first label:
+    ``api-<tenant>.xdr.<region>.paloaltonetworks.com`` (``.crtx.`` on XSOAR 8).
+    Drop the ``-<tenant>`` part and you get a hostname that does not exist —
+    ``api.xdr.us.paloaltonetworks.com`` is NXDOMAIN.
+
+    That failure wears someone else's clothes. Direct, it surfaces as a DNS
+    error, indistinguishable from the split-horizon DNS that
+    :func:`resolve_hostname` warns about. Through a proxy it surfaces as
+    ``502 Bad Gateway`` on CONNECT, which reads as a broken proxy — so the user
+    goes and debugs an egress path that was never the problem.
+
+    Only the ``api-`` prefix is asserted. The product and region labels vary
+    across XSIAM, XDR and XSOAR 8, and a check that guesses at those would fire
+    on URLs that are perfectly correct.
+    """
+    host = (urlparse(target_url).hostname or "").lower()
+    if not host.endswith(".paloaltonetworks.com"):
+        return None  # self-hosted or non-Cortex: nothing to assert
+    first = host.split(".", 1)[0]
+    if first.startswith("api-") and len(first) > 4:
+        return None
+    return (
+        f"{host} is not a Cortex tenant API host — the tenant name is missing "
+        "from it. Expected api-<tenant>.xdr.<region>.paloaltonetworks.com "
+        "(.crtx. on XSOAR 8). Copy it from Settings → Configurations → "
+        "API Keys → Copy URL."
+    )
 
 
 def resolve_hostname(target_url: str) -> str:

@@ -11,8 +11,8 @@ Behind a corporate proxy, start with the proxy diagnostic — macOS PAC settings
 are invisible to `requests`, so a misconfigured egress looks like a dead tenant:
 
     python -m xsoar_dev.cli proxy             # what macOS is really doing
-    python -m xsoar_dev.cli proxy --probe     # test each PAC candidate for real
-    eval "$(python -m xsoar_dev.cli proxy --export)"   # put it in the environment
+    python -m xsoar_dev.cli proxy --probe     # test every candidate proxy for real
+    eval "$(python -m xsoar_dev.cli proxy --probe --export)"   # export what worked
     python -m xsoar_dev.cli test --auto-proxy          # or resolve it inline
 
 Use this as the first thing you run after creating ~/.xsoar/credentials.yaml.
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import textwrap
 
 import requests
 
@@ -63,14 +64,39 @@ def cmd_proxy(args: argparse.Namespace) -> int:
         )
         return 1
     system = proxymod.read_system_proxy()
-    res = proxymod.resolve(target, system)
+    # Probing is the only mode that benefits from knowing about proxies other
+    # than the winning one, and it is the only mode that can afford the PAC
+    # fetch that discovering them costs.
+    res = proxymod.resolve(target, system, discover_candidates=args.probe)
 
     # --export is meant for `eval "$(...)"`, so stdout must carry nothing but
     # shell. Every human-readable line goes to stderr.
     out = sys.stderr if args.export else sys.stdout
 
     print(f"target        : {target}", file=out)
-    print(f"dns           : {proxymod.resolve_hostname(target)}", file=out)
+    dns = proxymod.resolve_hostname(target)
+    print(f"dns           : {dns}", file=out)
+
+    # A wrong base_url and a blocked egress path produce the same symptoms, so
+    # rule the cheap one out first rather than letting the user probe proxies
+    # that were never going to reach a hostname that does not exist.
+    url_warning = proxymod.tenant_url_warning(target)
+    if url_warning:
+        # Wrapped here rather than in proxy.py: the warning is also a return
+        # value, and callers other than this one should get it unformatted.
+        print(
+            textwrap.fill(
+                f"⚠️  {url_warning}", width=78, initial_indent="  ", subsequent_indent="     "
+            ),
+            file=out,
+        )
+    elif dns.startswith("DNS failed"):
+        print(
+            "  note: the hostname does not resolve from here. That is normal on\n"
+            "  a split-horizon corporate network — the proxy resolves on your\n"
+            "  behalf — so probe before concluding the tenant is wrong.",
+            file=out,
+        )
 
     # The single most common self-inflicted proxy failure: the setting exists,
     # in a file nothing reads.
@@ -111,16 +137,38 @@ def cmd_proxy(args: argparse.Namespace) -> int:
         results = proxymod.probe_candidates(target, res.candidates, timeout=args.timeout)
         chosen = None
         for candidate, ok, detail in results:
-            print(f"  {'✓' if ok else '✗'} {candidate:<34} {detail}", file=out)
+            marker = "✓" if ok else "✗"
+            in_use = "  ← in use" if candidate == res.proxy else ""
+            print(f"  {marker} {candidate:<34} {detail}{in_use}", file=out)
             if ok and chosen is None:
                 chosen = candidate
         if chosen:
             print(f"  → working proxy: {chosen}", file=out)
+            # The whole point of probing past the winner: the proxy already in
+            # force can be the broken one, and nothing else would say so.
+            if res.proxy and chosen != res.proxy:
+                print(
+                    f"  ⚠️  the proxy in use ({res.proxy}, source: {res.source}) failed.\n"
+                    "      Override it, keeping --probe so the export is the proxy that\n"
+                    "      just worked rather than the one that just failed:\n"
+                    '        eval "$(python -m xsoar_dev.cli proxy --probe --export)"',
+                    file=out,
+                )
         else:
             print("  → no candidate reached the tenant", file=out)
+            print(
+                "      Every proxy failing the same way points at the target "
+                "rather than at proxy selection — re-check the dns line above.",
+                file=out,
+            )
     elif args.probe:
         print("── probing ──", file=out)
-        print("  nothing to probe: no PAC candidates were found", file=out)
+        print(
+            "  nothing to probe: no proxy is configured for this target and the\n"
+            "  PAC, if any, offers no candidates. Connecting direct is the\n"
+            "  resolution, so a failure here is not about proxy selection.",
+            file=out,
+        )
 
     if args.export:
         lines = proxymod.render_exports(chosen, res.no_proxy)
@@ -247,7 +295,10 @@ def build_parser() -> argparse.ArgumentParser:
     prox.add_argument(
         "--probe",
         action="store_true",
-        help="open a real connection through each PAC candidate to find the one that works",
+        help=(
+            "open a real connection through every candidate — the proxy in use, the "
+            "static system ones, and the PAC's — to find which actually work"
+        ),
     )
     prox.add_argument(
         "--export",

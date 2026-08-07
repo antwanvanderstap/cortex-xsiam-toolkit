@@ -120,10 +120,16 @@ guesses at:
 
 ```bash
 make proxy                    # what macOS is configured to do, and for this tenant
-make proxy ARGS=--probe       # open a real connection through each PAC candidate
-eval "$(.venv/bin/python -m xsoar_dev.cli proxy --export)"   # put it in the shell
+make proxy ARGS=--probe       # open a real connection through every candidate
+eval "$(.venv/bin/python -m xsoar_dev.cli proxy --probe --export)"   # export what worked
 make test                     # now with the proxy actually applied
 ```
+
+Keep `--probe` on the `--export` run. Without it the export is whatever the
+resolution order picked, which is the value you were probing *because* you
+doubted it; with it, the exported proxy is the one that just completed a
+connection. Diagnostics go to stderr and only shell goes to stdout, so the
+`eval` stays safe to run.
 
 `make proxy` needs no credentials — a proxy fails long before the API key is
 used — and takes `--url` to diagnose any host. Resolution order is: explicit
@@ -134,6 +140,19 @@ JS engine the candidates are extracted from the source and reported as
 **`pac-guess`**, never as settled. `--probe` resolves that empirically by
 connecting through each one. For true evaluation, `pip install pypac` and the
 result is reported as `pac`.
+
+`--probe` tests **every** candidate, including the proxy already in force and
+the PAC alternatives that the resolution order skipped over. An exported
+`HTTPS_PROXY` wins outright, so without this the PAC would never be read and
+the one proxy you could not check would be the one actually in use. Candidates
+are tried in resolution order, the active one is marked `← in use`, and if a
+different candidate is the one that works, the diagnostic says so.
+
+It also checks the shape of the target URL first. A Cortex tenant host is
+`api-<tenant>.xdr.<region>.paloaltonetworks.com`; drop the `-<tenant>` segment
+and the hostname does not exist, which a proxy reports as `502 Bad Gateway` on
+CONNECT — a broken proxy, apparently, rather than a typo. That gets named
+before you spend an afternoon probing an egress path that was never at fault.
 
 `make test --auto-proxy` applies the detection inline. If TLS then fails, the
 proxy is intercepting: export its CA and use `--ca-bundle`, not `--insecure`.

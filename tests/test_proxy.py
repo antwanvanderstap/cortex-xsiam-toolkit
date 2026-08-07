@@ -160,6 +160,19 @@ class TestResolve:
         assert res.source == "env"
         assert res.proxy == "http://from-env:8080"
         assert res.certain
+        # Probeable even though no PAC was read: the env proxy is itself a
+        # candidate, and it is the one most likely to be broken.
+        assert res.candidates == ["http://from-env:8080"]
+
+    def test_env_does_not_fetch_the_pac_by_default(self, monkeypatch):
+        monkeypatch.setenv("HTTPS_PROXY", "http://from-env:8080")
+
+        def boom(*a, **k):
+            raise AssertionError("the PAC must not be fetched unless asked for")
+
+        monkeypatch.setattr(proxy, "fetch_pac", boom)
+        monkeypatch.setattr(proxy, "resolve_pac_native", boom)
+        assert proxy.resolve(TENANT, proxy.parse_scutil(SCUTIL_PAC)).source == "env"
 
     def test_all_proxy_is_honoured(self, monkeypatch):
         # The variable the user set in .env — proving it works once exported.
@@ -178,6 +191,11 @@ class TestResolve:
         assert res.source == "system"
         assert res.proxy == "http://sproxy.corp.example:8443"  # https preferred
         assert res.certain
+        # Both endpoints are worth probing; the preferred one leads.
+        assert res.candidates == [
+            "http://sproxy.corp.example:8443",
+            "http://proxy.corp.example:8080",
+        ]
 
     def test_nothing_configured(self):
         res = proxy.resolve(TENANT, proxy.parse_scutil(SCUTIL_NONE))
@@ -208,6 +226,95 @@ class TestResolve:
         res = proxy.resolve(TENANT, proxy.parse_scutil(SCUTIL_PAC))
         assert res.source == "none"
         assert "could not be fetched" in res.note
+
+
+class TestCandidateDiscovery:
+    """`--probe` must be able to test proxies other than the winning one.
+
+    The failure this exists for: an exported HTTPS_PROXY short-circuits
+    resolution, so the PAC is never read, so probing has nothing to compare
+    against — including when the exported proxy is the one that is broken.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _clear_proxy_env(self, monkeypatch):
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+            monkeypatch.delenv(name.lower(), raising=False)
+
+    @pytest.fixture
+    def _pac_available(self, monkeypatch):
+        monkeypatch.setattr(proxy, "resolve_pac_native", lambda *a: [])
+        monkeypatch.setattr(proxy, "fetch_pac", lambda *a, **k: PAC_TEXT)
+
+    def test_env_gains_pac_alternatives_when_asked(self, monkeypatch, _pac_available):
+        monkeypatch.setenv("HTTPS_PROXY", "http://from-env:8080")
+        res = proxy.resolve(TENANT, proxy.parse_scutil(SCUTIL_PAC), discover_candidates=True)
+        assert res.source == "env"  # still what the environment will actually use
+        assert res.proxy == "http://from-env:8080"
+        assert res.candidates[0] == "http://from-env:8080"  # probed first
+        assert "http://egress.corp.example:8080" in res.candidates
+        assert "other candidate" in res.note
+
+    def test_env_proxy_is_not_duplicated_when_the_pac_also_names_it(
+        self, monkeypatch, _pac_available
+    ):
+        monkeypatch.setenv("HTTPS_PROXY", "http://egress.corp.example:8080")
+        res = proxy.resolve(TENANT, proxy.parse_scutil(SCUTIL_PAC), discover_candidates=True)
+        assert res.candidates.count("http://egress.corp.example:8080") == 1
+
+    def test_note_stays_quiet_when_the_pac_adds_nothing(self, monkeypatch):
+        monkeypatch.setenv("HTTPS_PROXY", "http://from-env:8080")
+        res = proxy.resolve(TENANT, proxy.parse_scutil(SCUTIL_NONE), discover_candidates=True)
+        assert res.candidates == ["http://from-env:8080"]
+        assert res.note == "already set in the environment; nothing to change"
+
+    def test_unfetchable_pac_leaves_the_env_answer_intact(self, monkeypatch):
+        monkeypatch.setenv("HTTPS_PROXY", "http://from-env:8080")
+        monkeypatch.setattr(proxy, "resolve_pac_native", lambda *a: [])
+
+        def boom(*a, **k):
+            raise OSError("wpad.corp.example not resolvable")
+
+        monkeypatch.setattr(proxy, "fetch_pac", boom)
+        res = proxy.resolve(TENANT, proxy.parse_scutil(SCUTIL_PAC), discover_candidates=True)
+        assert res.proxy == "http://from-env:8080"
+        assert res.candidates == ["http://from-env:8080"]
+
+    def test_pac_candidates_prefers_real_evaluation(self, monkeypatch):
+        monkeypatch.setattr(proxy, "resolve_pac_native", lambda *a: ["http://real:8080"])
+        got = proxy.pac_candidates(proxy.parse_scutil(SCUTIL_PAC), TENANT)
+        assert got == ["http://real:8080"]
+
+    def test_pac_candidates_empty_without_a_pac(self):
+        assert proxy.pac_candidates(proxy.parse_scutil(SCUTIL_NONE), TENANT) == []
+
+
+class TestTenantUrlWarning:
+    """The base_url typo that presents as a proxy fault."""
+
+    def test_missing_tenant_segment_is_flagged(self):
+        warning = proxy.tenant_url_warning("https://api.xdr.us.paloaltonetworks.com")
+        assert warning is not None
+        assert "tenant name is missing" in warning
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            TENANT,
+            "https://api-acme.crtx.eu.paloaltonetworks.com",  # XSOAR 8
+            "https://api-acme.xdr.us.paloaltonetworks.com/public_api/v1",
+        ],
+    )
+    def test_valid_tenant_hosts_pass(self, url):
+        assert proxy.tenant_url_warning(url) is None
+
+    def test_non_cortex_hosts_are_not_second_guessed(self):
+        # Self-hosted XSOAR 6 and lab instances are legitimately any hostname.
+        assert proxy.tenant_url_warning("https://xsoar.internal.example") is None
+
+    def test_bare_api_prefix_is_still_wrong(self):
+        assert proxy.tenant_url_warning("https://api-.xdr.us.paloaltonetworks.com") is not None
 
 
 class TestDotenvDetection:
