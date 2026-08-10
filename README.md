@@ -48,11 +48,14 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ├── alert_analyzer/   # offline .tsv export profiler (see its own README)
 ├── xql_creator/      # redacting OCR→LLM pipeline (see its own README)
 ├── rule_creator/     # intake template + failure-mode guide
-├── scripts/
+├── scripts/          # OPTIONAL tools; nothing in xsoar_dev imports any of them
 │   ├── bootstrap.sh / bootstrap.ps1   # one-time credential setup
-│   ├── diagnose_proxy.py              # OPTIONAL macOS proxy/PAC diagnostic;
-│   │                                  #   nothing in xsoar_dev imports it
+│   ├── diagnose_proxy.py              # macOS proxy/PAC discovery
+│   ├── trace_request.py               # print CONNECT + TLS + request + reply
 │   └── example_list_alerts.py         # copy-me sample
+├── lab/              # a stand-in tenant for testing the connection path
+│   ├── mock_xsiam.py                  # same endpoints, auth and error shapes
+│   └── make_certs.sh                  # lab CA, so ca_bundle is testable
 ├── content/          # demisto-sdk content packs live here
 ├── tests/            # offline unit tests
 └── docs/DESIGN_RATIONALE.md
@@ -156,6 +159,42 @@ It also checks the shape of the target URL. A Cortex tenant host is
 `api-<tenant>.xdr.<region>.paloaltonetworks.com`; drop the `-<tenant>` segment
 and the hostname does not exist, which a proxy reports as `502 Bad Gateway` on
 CONNECT — a broken proxy, apparently, rather than a typo.
+
+### Seeing the call itself
+
+```bash
+.venv/bin/python scripts/trace_request.py -p lab
+```
+
+Prints all three layers of an HTTPS call, because they fail differently and
+only one of them appears in a packet capture you could read:
+
+1. the **proxy `CONNECT`** — plaintext, its own request/response before any
+   tunnel exists. `502` and `407` live here, and nothing in the HTTP request
+   shows them
+2. the **TLS handshake** — subject and issuer of what was actually presented,
+   inspected without validating, since the moment you most need to see a
+   certificate is the moment validation is failing
+3. the **HTTP request** as `requests` finally assembled it, plus the reply
+
+This is the answer to "can I tcpdump it?" — the traffic is TLS, so a capture is
+ciphertext, and everything worth reading is plaintext in the process a moment
+before encryption. Credentials are masked by default, since the output is meant
+to be pasted into a ticket.
+
+### Testing all of it without a tenant
+
+[`lab/`](lab/) is a stand-in Cortex `public_api` — same endpoints, same auth
+scheme, same error envelopes — that will produce any failure on demand:
+401, 403, 500, a hang that outlasts the client timeout, TLS you have no CA for.
+Runs in a Proxmox CT on the standard library alone. See
+[lab/README.md](lab/README.md).
+
+```bash
+./lab/make_certs.sh 127.0.0.1        # once
+make lab                             # serve it
+XSOAR_PROFILE=lab make test          # from another shell
+```
 
 ---
 

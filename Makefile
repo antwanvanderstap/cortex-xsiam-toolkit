@@ -18,7 +18,7 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy lab analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -51,6 +51,16 @@ test: ## Live auth probe against the tenant (settings come from the profile)
 # `requests`, so blocked egress looks identical to a dead tenant.
 diagnose-proxy: ## Find the proxy to put in credentials.yaml: make diagnose-proxy ARGS=--probe
 	$(PY) scripts/diagnose_proxy.py $(ARGS)
+
+# A stand-in tenant for testing the connection path, including its failure
+# modes. See lab/README.md; certificates come from lab/make_certs.sh.
+lab: ## Run the lab XSIAM tenant (TLS if lab/certs exists)
+	@if [ -f lab/certs/server.pem ]; then \
+		$(PY) lab/mock_xsiam.py --cert lab/certs/server.pem --key lab/certs/server.key $(ARGS); \
+	else \
+		echo "no certs — run ./lab/make_certs.sh <host> first, or serving plain HTTP"; \
+		$(PY) lab/mock_xsiam.py $(ARGS); \
+	fi
 
 analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
 	$(PY) -m alert_analyzer $(FILE) $(ARGS)
