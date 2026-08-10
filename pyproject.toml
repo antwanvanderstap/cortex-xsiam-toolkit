@@ -16,9 +16,9 @@ license = { text = "MIT" }
 where = ["src"]
 
 [tool.pytest.ini_options]
-# "scripts" is on the path only so the optional proxy diagnostic stays tested.
-# The package itself never imports from there.
-pythonpath = ["src", ".", "scripts"]
+# "scripts" and "lab" are on the path only so the optional diagnostic and the
+# lab tenant stay tested. The package itself never imports from either.
+pythonpath = ["src", ".", "scripts", "lab"]
 testpaths = ["tests", "xql_creator", "alert_analyzer"]
 
 [tool.ruff]
