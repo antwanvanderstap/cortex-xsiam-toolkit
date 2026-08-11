@@ -18,7 +18,7 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy lab analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lab analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -51,6 +51,10 @@ test: ## Live auth probe against the tenant (settings come from the profile)
 # `requests`, so blocked egress looks identical to a dead tenant.
 diagnose-proxy: ## Find the proxy to put in credentials.yaml: make diagnose-proxy ARGS=--probe
 	$(PY) scripts/diagnose_proxy.py $(ARGS)
+
+# "this host works and that one doesn't" — probe both identically and diff.
+compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.example b.example"
+	$(PY) scripts/compare_hosts.py $(ARGS)
 
 # A stand-in tenant for testing the connection path, including its failure
 # modes. See lab/README.md; certificates come from lab/make_certs.sh.
