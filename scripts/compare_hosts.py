@@ -17,6 +17,11 @@ What is checked, and why each earns its own row
 * **PAC verdict** — a PAC is code, and `FindProxyForURL` routinely returns
   different proxies for different hosts. This is the likeliest answer to the
   question, and it needs `pypac` to answer properly; see below.
+* **interface** — which interface the kernel routes the destination through.
+  A VPN split tunnel carries some destinations and not others, and a request
+  can succeed while leaving by an interface you did not intend. Computed for
+  the address actually dialled: with a proxy configured that is the *proxy*,
+  since the tenant's own route is never consulted.
 * **CONNECT** — the same proxy giving different verdicts is policy, not
   routing. A category-blocked host gets `403` from the very proxy that relays
   its neighbour happily.
@@ -46,10 +51,14 @@ row a real answer.
 from __future__ import annotations
 
 import argparse
+import re
+import shutil
 import socket
 import ssl
+import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -62,16 +71,59 @@ VERDICT_ROWS = [
     ("resolution", "resolution"),
     ("proxy", "proxy"),
     ("proxy_source", "proxy decided by"),
+    ("interface", "leaves via"),
     ("connect", "CONNECT"),
     ("public_trust", "public trust"),
 ]
 INFO_ROWS = [
     ("address", "address"),
     ("pac_candidates", "PAC could return"),
+    ("routed_to", "route computed for"),
+    ("gateway", "gateway"),
     ("tls", "TLS"),
     ("issuer", "cert issuer"),
 ]
 ALL_ROWS = VERDICT_ROWS + INFO_ROWS
+
+# macOS names VPN tunnels utun*; Linux tun*/tap*/wg*. Used only to phrase the
+# explanation, never to decide whether a difference exists.
+_TUNNEL_IFACE = re.compile(r"^(utun|tun|tap|wg|ipsec|ppp)\d*$")
+
+
+def route_for(address: str) -> dict:
+    """Which interface the kernel will actually use to reach `address`.
+
+    This is the routing table's own answer, not an inference from a successful
+    connection — a request can succeed while leaving by an interface you did
+    not intend, which is exactly the GlobalProtect split-tunnel case.
+    """
+    if sys.platform == "darwin" and shutil.which("route"):
+        argv, iface_re, gw_re = (
+            ["route", "-n", "get", address],
+            re.compile(r"^\s*interface:\s*(\S+)", re.M),
+            re.compile(r"^\s*gateway:\s*(\S+)", re.M),
+        )
+    elif shutil.which("ip"):
+        argv, iface_re, gw_re = (
+            ["ip", "route", "get", address],
+            re.compile(r"\bdev\s+(\S+)"),
+            re.compile(r"\bvia\s+(\S+)"),
+        )
+    else:
+        return {"interface": "unknown (no route/ip command)", "gateway": "—"}
+
+    try:
+        out = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            argv, capture_output=True, text=True, timeout=10, check=False
+        ).stdout
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return {"interface": f"lookup failed: {exc}", "gateway": "—"}
+
+    iface = (iface_re.search(out) or [None, "unknown"])[1]
+    gateway = (gw_re.search(out) or [None, "on-link"])[1]
+    if _TUNNEL_IFACE.match(iface or ""):
+        iface = f"{iface}  (tunnel)"
+    return {"interface": iface, "gateway": gateway}
 
 
 def probe_host(host: str, port: int, forced_proxy: str | None, timeout: float) -> dict:
@@ -100,6 +152,30 @@ def probe_host(host: str, port: int, forced_proxy: str | None, timeout: float) -
     proxy = forced_proxy or (
         None if str(found["proxy"]).startswith(("DIRECT", "UNKNOWN")) else found["proxy"]
     )
+
+    # Route the destination actually dialled. With an explicit proxy your
+    # packets go to the proxy and it connects onward, so the tenant's own route
+    # is not consulted at all — reporting it would answer a question nobody
+    # asked and hide the one that matters.
+    if proxy:
+        proxy_host = urlparse(proxy).hostname or proxy
+        try:
+            route_address = socket.gethostbyname(proxy_host)
+            found["routed_to"] = f"proxy {proxy_host} ({route_address})"
+        except OSError as exc:
+            route_address = None
+            found["routed_to"] = f"proxy {proxy_host} — will not resolve: {exc}"
+    elif found["address"] != "—":
+        route_address = found["address"]
+        found["routed_to"] = f"host {host} ({route_address})"
+    else:
+        route_address = None
+        found["routed_to"] = "nothing — the name did not resolve"
+
+    if route_address:
+        found.update(route_for(route_address))
+    else:
+        found["interface"] = found["gateway"] = "not determined"
 
     if proxy:
         sock, transcript = open_tunnel(proxy, host, port, timeout)
@@ -156,7 +232,9 @@ def prune_cascade(differing: list[str], a: dict, b: dict) -> tuple[list[str], li
         "FAILED" in str(row.get("connect", "")) or "not reached" in str(row.get("connect", ""))
         for row in (a, b)
     ):
-        blocked_from = 3
+        # Index of "connect" + 1: routing is known even when the connection
+        # fails, so the interface row survives while trust does not.
+        blocked_from = 4
 
     if blocked_from is not None:
         downstream = {key for key, _ in VERDICT_ROWS[blocked_from:]}
@@ -228,6 +306,15 @@ EXPLANATIONS = {
     "proxy_source": (
         "    The routing decision is made in a different place for each — one\n"
         "    from the environment, the other from the PAC or system settings."
+    ),
+    "interface": (
+        "    The two destinations leave the machine by different interfaces. If\n"
+        "    one is a tunnel (utun/tun) and the other is not, that is the VPN\n"
+        "    split-tunnel policy: only one of them is being carried into the\n"
+        "    corporate network, and the other is going out your local link.\n"
+        "    Whether that is wrong depends on which side the destination is\n"
+        "    meant to be reached from — but it is not something you fix in this\n"
+        "    client. It is the gateway's route list."
     ),
     "connect": (
         "    Different CONNECT verdicts. If the proxy row is identical, this is\n"
