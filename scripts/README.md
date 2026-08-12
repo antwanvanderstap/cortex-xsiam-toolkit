@@ -35,14 +35,31 @@ one exists (`make help` lists them all).
 | Credentials file | `make bootstrap`, then edit `~/.xsoar/credentials.yaml` | everything that reaches the tenant |
 | Pre-commit guard | `make hooks` | anyone committing (blocks exports/secrets) |
 
-`make venv` also runs `pip install -e .`, which puts `xsoar_dev` on the path.
-Most scripts here don't need it — they insert `src/` themselves — but
-`example_list_alerts.py` and the `xsoar_dev.cli` targets (`make whoami`,
-`make test`) import the package directly and fail with
-`ModuleNotFoundError: No module named 'xsoar_dev'` without it.
+### `pip install -e .` does not work on a managed Mac
 
-> In the current working copy that install is missing, so those three fail
-> today. `.venv/bin/pip install -e .` fixes it.
+`make venv` runs it, and it reports success, but the import still fails with
+`ModuleNotFoundError: No module named 'xsoar_dev'`.
+
+An editable install works by dropping a `.pth` file into `site-packages`.
+CPython ≥ 3.11 **skips `.pth` files carrying the macOS `UF_HIDDEN` flag**, by
+design ([`site.addpackage`](https://github.com/python/cpython/blob/main/Lib/site.py)).
+On this machine something re-applies that flag to files in `site-packages`
+within seconds — `chflags nohidden` holds for about one command:
+
+```console
+$ stat -f "%N %Sf" .venv/lib/python3.11/site-packages/*.pth
+…/__editable__.cortex_xsiam_toolkit-0.1.0.pth hidden
+…/coloredlogs.pth hidden
+…/distutils-precedence.pth hidden
+```
+
+So nothing here depends on the editable install. Every script in `scripts/`
+inserts `src/` onto the path itself, and the Makefile exports
+`PYTHONPATH=$(CURDIR)/src` for the `xsoar_dev.cli` targets. Both work whether or
+not the install took.
+
+If you *want* editable installs to work generally, that is an endpoint-management
+exclusion for `site-packages`, not something this repo can fix.
 
 Content packs live in `Packs/` at the repository root, which is where
 demisto-sdk expects them: it resolves the content root from git and reads

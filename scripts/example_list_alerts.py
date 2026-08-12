@@ -11,8 +11,15 @@ This is a template to copy from — it shows the request_data shape and paging.
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
 
-from xsoar_dev import CortexClient
+# src/ is put on the path here rather than relying on `pip install -e .`: the
+# editable install's .pth file is skipped by CPython >= 3.11 when macOS marks it
+# hidden, which managed Macs do. Every other script in scripts/ does the same.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from xsoar_dev import CortexClient  # noqa: E402
 
 
 def main() -> None:

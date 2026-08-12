@@ -5,6 +5,16 @@
 VENV   := .venv
 PY     := $(VENV)/bin/python
 PIP    := $(VENV)/bin/pip
+
+# `pip install -e .` cannot be relied on here. An editable install works by
+# dropping a .pth file into site-packages; on a managed macOS the UF_HIDDEN
+# flag is re-applied to those files within seconds of anything clearing it,
+# and CPython >= 3.11 skips hidden .pth files by design. The install reports
+# success and the import fails, which is the worst way for this to go wrong.
+#
+# So the package is put on the path explicitly. This is also why every script
+# in scripts/ inserts src/ itself rather than assuming an install.
+export PYTHONPATH := $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
 # demisto-sdk supports Python <= 3.11. Point this at any 3.11 interpreter you
 # have (pyenv, Homebrew, python.org) if `python3.11` is not on PATH.
 PYTHON ?= python3.11
