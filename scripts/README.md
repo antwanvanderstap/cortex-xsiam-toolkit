@@ -13,6 +13,8 @@ infer from a `--help`.
 | Command | What it does | Reaches |
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
+| [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
+| [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `content/` | Offline (writes files) |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
 | [`diagnose_proxy.py`](diagnose_proxy.py) | Work out which proxy macOS would use, and prove it | Local settings; the network with `--probe` |
@@ -41,6 +43,13 @@ Most scripts here don't need it — they insert `src/` themselves — but
 
 > In the current working copy that install is missing, so those three fail
 > today. `.venv/bin/pip install -e .` fixes it.
+
+`make validate` needs one more thing: demisto-sdk ≥ 1.39 resolves the content
+root from git and crashes on import unless `<repo-root>/Packs` exists — before
+it reads `-i`, so the crash happens whatever you point it at. Packs live under
+`content/` here, so the target creates that symlink for the run and removes it
+afterwards, including on failure. It is `.gitignore`d, and a real `Packs/` at
+the root is left alone rather than clobbered.
 
 ---
 
@@ -98,6 +107,76 @@ never sent back.
 
 Endpoints used: `xql/get_datasets`, `xql/lookups/get_data`,
 `xql/lookups/add_data`, `xql/lookups/remove_data`, `correlations/get`.
+
+---
+
+## `run_xql.py`
+
+Runs an XQL query and reports its results **and what it cost**. XQL is the only
+way to ask most questions of a tenant, including whether a dataset is normalised
+into XDM and which of its fields actually carry values.
+
+```bash
+python scripts/run_xql.py -q "dataset = xdr_data | limit 5"
+python scripts/run_xql.py --datamodel vendor_product_raw
+python scripts/run_xql.py --quota
+```
+
+| Argument | Description |
+|---|---|
+| `-q, --query XQL` | The query to run. |
+| `--file PATH` | Read the query from a file instead. |
+| `--datamodel DATASET` | Run `datamodel dataset = …` and report which `xdm.*` fields are populated versus merely declared. |
+| `--quota` | Report the tenant's XQL quota and stop. |
+| `--minutes N` | Time window to scan; default **60**, `0` for the tenant's default. |
+| `--limit N` | Rows to fetch (default 50). Says how many more matched. |
+| `--wait SECS` | How long to poll before giving up (default 120). |
+| `--width N` | Cut printed values to N chars; `0` for whole values. |
+| `--json` | Print raw JSON instead of a table. |
+| `--out [DIR]` | Write results; a bare `--out` means `~/xsiam/output`. |
+| `-p, --profile`, `--timeout` | As elsewhere. |
+
+A query costs quota measured against what it scans, so every run prints the
+charge and what remains, and the window is bounded by default. An unbounded scan
+is a reasonable thing to ask for and a bad thing to get by forgetting a flag.
+
+Endpoints: `xql/start_xql_query`, `xql/get_query_results`, `xql/get_quota`.
+
+---
+
+## `new_modeling_rule.py`
+
+Scaffolds a **modeling rule** — the content that maps a raw dataset into the
+Cortex Data Model. It is not one file but a set that must agree with each other,
+which is what the generator is for; the mapping itself is left as TODOs.
+
+```bash
+python scripts/new_modeling_rule.py                       # placeholder pack
+python scripts/new_modeling_rule.py --pack KeyBank --name CyberArkVault \
+    --dataset cyberark_vault_raw
+```
+
+| Argument | Description |
+|---|---|
+| `--pack NAME` | Content pack to write into (default `Placeholder`). |
+| `--name NAME` | Modeling rule name, CamelCase (default `PlaceholderRaw`). |
+| `--dataset NAME` | Dataset it maps, lower snake case (default `placeholder_raw`). |
+| `--root DIR` | Content root (default `content`). |
+| `--force` | Overwrite files that already exist. Without it, an edited file is left alone so the generator stays re-runnable. |
+
+It writes `<Rule>.xif` (the mapping), `<Rule>_schema.json` (the raw fields it
+reads, typed), `<Rule>.yml` (metadata), and the `pack_metadata.json`,
+`README.md`, `.pack-ignore` and `.secrets-ignore` that `demisto-sdk` requires —
+a pack missing those is rejected with PA128, naming the pack rather than the
+file.
+
+**There is no API for this.** The routes for modeling rules, parsing rules,
+content and packs all answer with the gateway's waitress 500; `public_api` is a
+data plane. Content reaches a tenant through the console or `demisto-sdk upload`.
+
+Then: `make validate` → `demisto-sdk upload -i content/Packs/<Pack>` →
+`run_xql.py --datamodel <dataset>` to confirm the mapping took. Modeling applies
+at ingest, so a new rule governs data arriving after it, not what is stored.
 
 ---
 

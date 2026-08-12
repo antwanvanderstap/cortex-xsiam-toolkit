@@ -1,0 +1,20 @@
+{
+    "placeholder_raw": {
+        "src_ip": {
+            "type": "string",
+            "is_array": false
+        },
+        "dst_host": {
+            "type": "string",
+            "is_array": false
+        },
+        "event_type": {
+            "type": "string",
+            "is_array": false
+        },
+        "status": {
+            "type": "string",
+            "is_array": false
+        }
+    }
+}

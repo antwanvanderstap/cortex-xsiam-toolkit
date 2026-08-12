@@ -1,0 +1,6 @@
+# Validations to skip, per file. Empty is the right starting point — add an
+# entry only when a validation is wrong about this pack, with a comment saying
+# why, e.g.
+#
+# [file:MyRule.yml]
+# ignore=BA101

@@ -18,7 +18,7 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lab analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql new-modeling-rule lab analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -64,6 +64,11 @@ compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.examp
 lookups: ## List/search/read lookups: make lookups ARGS="--lookup NAME --show"
 	$(PY) scripts/pull_lookups.py $(ARGS)
 
+# XQL is the only way to ask most questions of a tenant, including whether a
+# dataset is modelled into XDM. Every run reports what it cost.
+xql: ## Run XQL: make xql ARGS='-q "dataset = xdr_data | limit 5"'
+	$(PY) scripts/run_xql.py $(ARGS)
+
 # A stand-in tenant for testing the connection path, including its failure
 # modes. See lab/README.md; certificates come from lab/make_certs.sh.
 lab: ## Run the lab XSIAM tenant (TLS if lab/certs exists)
@@ -97,8 +102,25 @@ check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift
 	$(VENV)/bin/ruff format --check .
 	$(VENV)/bin/pytest -q
 
+# Scaffold the three files of a modeling rule, already consistent with each
+# other. Writes into content/; nothing is sent to the tenant.
+new-modeling-rule: ## Scaffold a modeling rule: make new-modeling-rule ARGS="--pack P --name N --dataset d_raw"
+	$(PY) scripts/new_modeling_rule.py $(ARGS)
+
+# demisto-sdk >= 1.39 resolves the content root from git and crashes on import
+# if <repo-root>/Packs is absent — before it looks at -i, so the crash happens
+# whatever you point it at. Packs live under content/ here, so the root symlink
+# is created for the run and removed after, including on failure. It is
+# .gitignored; a real Packs/ at the root is left alone rather than clobbered.
 validate: ## demisto-sdk validate over ./content packs
-	$(VENV)/bin/demisto-sdk validate -i content
+	@set -e; \
+	if [ -e Packs ] && [ ! -L Packs ]; then \
+		echo "✗ a real Packs/ exists at the repo root — move it, or validate by hand"; \
+		exit 1; \
+	fi; \
+	ln -sfn content/Packs Packs; \
+	trap 'rm -f Packs' EXIT; \
+	DEMISTO_SDK_IGNORE_CONTENT_WARNING=1 $(VENV)/bin/demisto-sdk validate -i content
 
 sdk-lint: ## demisto-sdk lint over ./content packs (spins up its own containers)
 	$(VENV)/bin/demisto-sdk lint -i content
