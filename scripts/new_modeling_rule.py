@@ -23,13 +23,20 @@ Unlike lookup rows, modeling rules cannot be pushed over ``public_api``: the
 routes for modeling rules, parsing rules, content and packs all answer with the
 gateway's waitress 500, i.e. they do not exist. ``public_api`` is a data plane.
 Content reaches a tenant through the console or through ``demisto-sdk upload``,
-which is why this writes files into ``content/`` rather than calling anything.
+which is why this writes files rather than calling anything.
+
+Where it writes
+---------------
+``Packs/<Pack>/`` at the repository root — the layout demisto-sdk expects, since
+it resolves the content root from git and reads ``<root>/Packs`` on import.
+Putting packs anywhere else means a shim, and the shim is the thing that breaks
+on the next SDK release.
 
 What to do next
 ---------------
 1. Fill in the ``alter`` block and the schema with your real fields.
-2. ``make validate`` — demisto-sdk checks the three agree.
-3. ``demisto-sdk upload -i content/Packs/<Pack>`` to put it on the tenant.
+2. ``make validate`` — demisto-sdk checks the files agree.
+3. ``demisto-sdk upload -i Packs/<Pack>`` to put it on the tenant.
 4. ``python scripts/run_xql.py --datamodel <dataset>`` to confirm the mapping
    took, and which fields actually carry values.
 
@@ -163,6 +170,18 @@ def titlecase(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).replace("_", " ")
 
 
+def display(path: Path) -> str:
+    """A path relative to where you are standing, when that is shorter.
+
+    The default root is the repository, so the absolute form is both long and
+    the same for every line.
+    """
+    try:
+        return str(path.resolve().relative_to(Path.cwd()))
+    except ValueError:
+        return str(path)
+
+
 def write(path: Path, content: str, *, force: bool) -> str:
     """Write one file, refusing to clobber an edited one.
 
@@ -170,10 +189,10 @@ def write(path: Path, content: str, *, force: bool) -> str:
     people stop using it and start copying directories by hand.
     """
     if path.exists() and not force:
-        return f"  – {path} exists, left alone (--force to overwrite)"
+        return f"  – {display(path)} exists, left alone (--force to overwrite)"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    return f"  ✓ {path}"
+    return f"  ✓ {display(path)}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -185,7 +204,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pack", default="Placeholder", help="content pack (default: Placeholder)")
     parser.add_argument("--name", default="PlaceholderRaw", help="modeling rule name, CamelCase")
     parser.add_argument("--dataset", default="placeholder_raw", help="dataset it maps, snake_case")
-    parser.add_argument("--root", default="content", help="content root (default: content)")
+    parser.add_argument(
+        "--root",
+        default=str(Path(__file__).resolve().parent.parent),
+        help="content root holding Packs/ (default: the repository root)",
+    )
     parser.add_argument("--force", action="store_true", help="overwrite files that exist")
     args = parser.parse_args(argv)
 
@@ -204,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     pack_dir = Path(args.root) / "Packs" / args.pack
     rule_dir = pack_dir / "ModelingRules" / args.name
 
-    print(f"→ {rule_dir}")
+    print(f"→ {display(rule_dir)}")
     results = [
         write(
             pack_dir / "pack_metadata.json",
@@ -246,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         "\nNext:\n"
         f"  1. Edit {args.name}.xif and {args.name}_schema.json — they must agree.\n"
         "  2. make validate\n"
-        f"  3. demisto-sdk upload -i {pack_dir}\n"
+        f"  3. demisto-sdk upload -i {display(pack_dir)}\n"
         f"  4. python scripts/run_xql.py --datamodel {args.dataset}"
     )
     return 0

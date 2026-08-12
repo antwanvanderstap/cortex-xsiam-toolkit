@@ -58,7 +58,8 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ├── lab/              # a stand-in tenant for testing the connection path
 │   ├── mock_xsiam.py                  # same endpoints, auth and error shapes
 │   └── make_certs.sh                  # lab CA, so ca_bundle is testable
-├── content/          # demisto-sdk content packs live here
+├── Packs/            # demisto-sdk content packs, where the SDK expects them
+│   └── <Pack>/ModelingRules/          # raw dataset → XDM mappings (.xif)
 ├── tests/            # offline unit tests
 └── docs/DESIGN_RATIONALE.md
 ```

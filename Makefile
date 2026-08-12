@@ -102,28 +102,20 @@ check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift
 	$(VENV)/bin/ruff format --check .
 	$(VENV)/bin/pytest -q
 
-# Scaffold the three files of a modeling rule, already consistent with each
-# other. Writes into content/; nothing is sent to the tenant.
+# Scaffold the files of a modeling rule, already consistent with each other.
+# Writes into Packs/; nothing is sent to the tenant.
 new-modeling-rule: ## Scaffold a modeling rule: make new-modeling-rule ARGS="--pack P --name N --dataset d_raw"
 	$(PY) scripts/new_modeling_rule.py $(ARGS)
 
-# demisto-sdk >= 1.39 resolves the content root from git and crashes on import
-# if <repo-root>/Packs is absent — before it looks at -i, so the crash happens
-# whatever you point it at. Packs live under content/ here, so the root symlink
-# is created for the run and removed after, including on failure. It is
-# .gitignored; a real Packs/ at the root is left alone rather than clobbered.
-validate: ## demisto-sdk validate over ./content packs
-	@set -e; \
-	if [ -e Packs ] && [ ! -L Packs ]; then \
-		echo "✗ a real Packs/ exists at the repo root — move it, or validate by hand"; \
-		exit 1; \
-	fi; \
-	ln -sfn content/Packs Packs; \
-	trap 'rm -f Packs' EXIT; \
-	DEMISTO_SDK_IGNORE_CONTENT_WARNING=1 $(VENV)/bin/demisto-sdk validate -i content
+# Packs/ sits at the repository root because that is where demisto-sdk expects
+# it: the SDK resolves the content root from git and reads <root>/Packs on
+# import. Anywhere else needs a shim, and the shim is the thing that breaks on
+# the next SDK release.
+validate: ## demisto-sdk validate over ./Packs
+	DEMISTO_SDK_IGNORE_CONTENT_WARNING=1 $(VENV)/bin/demisto-sdk validate -i Packs
 
-sdk-lint: ## demisto-sdk lint over ./content packs (spins up its own containers)
-	$(VENV)/bin/demisto-sdk lint -i content
+sdk-lint: ## demisto-sdk lint over ./Packs (spins up its own containers)
+	DEMISTO_SDK_IGNORE_CONTENT_WARNING=1 $(VENV)/bin/demisto-sdk lint -i Packs
 
 lock: ## Freeze exact dependency versions to requirements.lock.txt
 	$(PIP) freeze > requirements.lock.txt

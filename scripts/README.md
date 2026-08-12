@@ -14,7 +14,7 @@ infer from a `--help`.
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
-| [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `content/` | Offline (writes files) |
+| [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
 | [`diagnose_proxy.py`](diagnose_proxy.py) | Work out which proxy macOS would use, and prove it | Local settings; the network with `--probe` |
@@ -44,12 +44,10 @@ Most scripts here don't need it — they insert `src/` themselves — but
 > In the current working copy that install is missing, so those three fail
 > today. `.venv/bin/pip install -e .` fixes it.
 
-`make validate` needs one more thing: demisto-sdk ≥ 1.39 resolves the content
-root from git and crashes on import unless `<repo-root>/Packs` exists — before
-it reads `-i`, so the crash happens whatever you point it at. Packs live under
-`content/` here, so the target creates that symlink for the run and removes it
-afterwards, including on failure. It is `.gitignore`d, and a real `Packs/` at
-the root is left alone rather than clobbered.
+Content packs live in `Packs/` at the repository root, which is where
+demisto-sdk expects them: it resolves the content root from git and reads
+`<root>/Packs` on import, before it looks at `-i`. Any other location needs a
+shim, and the shim is the part that breaks on the next SDK release.
 
 ---
 
@@ -174,7 +172,7 @@ file.
 content and packs all answer with the gateway's waitress 500; `public_api` is a
 data plane. Content reaches a tenant through the console or `demisto-sdk upload`.
 
-Then: `make validate` → `demisto-sdk upload -i content/Packs/<Pack>` →
+Then: `make validate` → `demisto-sdk upload -i Packs/<Pack>` →
 `run_xql.py --datamodel <dataset>` to confirm the mapping took. Modeling applies
 at ingest, so a new rule governs data arriving after it, not what is stored.
 

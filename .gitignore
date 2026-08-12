@@ -77,7 +77,3 @@ Thumbs.db
 
 # Lab tenant certificates — generated, never committed
 lab/certs/
-
-# demisto-sdk needs <root>/Packs to exist; `make validate` creates this symlink
-# for the run and removes it afterwards. It should never be committed.
-/Packs
