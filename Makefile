@@ -18,7 +18,7 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lab analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lab analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -55,6 +55,11 @@ diagnose-proxy: ## Find the proxy to put in credentials.yaml: make diagnose-prox
 # "this host works and that one doesn't" — probe both identically and diff.
 compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.example b.example"
 	$(PY) scripts/compare_hosts.py $(ARGS)
+
+# Lookup datasets: the catalogue endpoint if the key may use it, otherwise
+# inferred from what correlation rules reference. See the script's docstring.
+lookups: ## List lookup datasets: make lookups ARGS="--data --out ~/xsiam-lookups"
+	$(PY) scripts/pull_lookups.py $(ARGS)
 
 # A stand-in tenant for testing the connection path, including its failure
 # modes. See lab/README.md; certificates come from lab/make_certs.sh.
