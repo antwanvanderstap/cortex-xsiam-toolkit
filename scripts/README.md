@@ -1,0 +1,203 @@
+# Scripts
+
+Standalone tools. Nothing in `xsoar_dev` imports any of them, so each is
+independently removable, and each is runnable on its own without the Makefile.
+
+Every script here except `pull_lookups.py --add/--remove` is read-only. That one
+exception is called out in every table below, because "which of these can change
+production" is the first thing you want to know and the last thing you want to
+infer from a `--help`.
+
+## At a glance
+
+| Command | What it does | Reaches |
+|---|---|---|
+| [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
+| [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
+| [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
+| [`diagnose_proxy.py`](diagnose_proxy.py) | Work out which proxy macOS would use, and prove it | Local settings; the network with `--probe` |
+| [`compare_hosts.py`](compare_hosts.py) | Probe two hosts identically and diff what differs | Network (TLS handshake only) |
+| [`bootstrap.sh`](bootstrap.sh) / [`bootstrap.ps1`](bootstrap.ps1) | Create `~/.xsoar/credentials.yaml` from the template, 0600 | Offline |
+| [`../lab/mock_xsiam.py`](../lab/mock_xsiam.py) | A stand-in tenant you control, including its failure modes | Offline (serves locally) |
+
+Run them as `.venv/bin/python scripts/<name>.py`, or via the `make` target where
+one exists (`make help` lists them all).
+
+---
+
+## Before anything works
+
+| Step | Command | Needed by |
+|---|---|---|
+| Virtualenv + dependencies | `make venv` | everything |
+| Credentials file | `make bootstrap`, then edit `~/.xsoar/credentials.yaml` | everything that reaches the tenant |
+| Pre-commit guard | `make hooks` | anyone committing (blocks exports/secrets) |
+
+`make venv` also runs `pip install -e .`, which puts `xsoar_dev` on the path.
+Most scripts here don't need it — they insert `src/` themselves — but
+`example_list_alerts.py` and the `xsoar_dev.cli` targets (`make whoami`,
+`make test`) import the package directly and fail with
+`ModuleNotFoundError: No module named 'xsoar_dev'` without it.
+
+> In the current working copy that install is missing, so those three fail
+> today. `.venv/bin/pip install -e .` fixes it.
+
+---
+
+## `pull_lookups.py`
+
+Lists the tenant's lookup datasets, reads their rows, and adds or removes a row.
+Two discovery paths: the `xql/get_datasets` catalogue when the key may use it,
+otherwise names inferred from what correlation rules reference — the inferred
+list is labelled as inferred everywhere, because it is a floor, not an inventory.
+
+```bash
+python scripts/pull_lookups.py                          # what lookups exist
+python scripts/pull_lookups.py --match monitored        # find one by name
+python scripts/pull_lookups.py --lookup NAME --show     # read its rows
+python scripts/pull_lookups.py --lookup NAME --add "Col=value"   # dry run
+python scripts/pull_lookups.py --lookup NAME --add "Col=value" --commit
+```
+
+### Selecting
+
+| Argument | Description |
+|---|---|
+| `--lookup NAME` | Just this one, by exact name. Required for `--add`/`--remove`. |
+| `--match TEXT` | Only datasets whose **name** contains TEXT, case-insensitive. Searches every dataset, not just lookups, and labels each hit's type. |
+| `--regex` | Treat `--match` as a regular expression rather than a substring. |
+| `-p, --profile NAME` | Profile from `~/.xsoar/credentials.yaml` (default: the default profile). |
+| `--timeout SECS` | Per-request timeout (default 90). |
+
+### Reading
+
+| Argument | Description |
+|---|---|
+| `--data` | Fetch each selected lookup's rows (prints counts). |
+| `--show` | Print the rows as a table. Implies `--data`. |
+| `--limit N` | Rows to print with `--show`; default 20, `0` for all. Always says how many it held back. |
+| `--width N` | Cut printed values to N chars; default 48, `0` for whole values. |
+| `--out [DIR]` | Write JSON. A bare `--out` means `~/xsiam/output`. Directory is 0700, files 0600; writing inside the repo is refused. |
+
+### Changing — dry run by default
+
+| Argument | Description |
+|---|---|
+| `--add COL=VALUE` | Add a row. Repeat once per column. Refused if the lookup has no such column; a no-op if the row is already there. |
+| `--remove VALUE` | Remove the row whose key column equals VALUE, matched whole and case-insensitively. Refused if it matches two rows. |
+| `--key COLUMN` | Which column `--remove` matches on. Only needed when the lookup has more than one column. |
+| `--commit` | **Actually send it.** Without this, the request body is printed and nothing leaves the machine. |
+| `--rows-field NAME` | Payload field carrying the rows (default `data`). Escape hatch if the tenant names it differently. |
+
+A `--commit` backs the lookup up to `~/xsiam/output` *before* the write, then
+re-reads the lookup afterwards to confirm the row is actually present or absent —
+a 200 means the tenant accepted the request, not that the lookup changed.
+
+Underscore columns (`_insert_time`, `_collector_name`) are the platform's and are
+never sent back.
+
+Endpoints used: `xql/get_datasets`, `xql/lookups/get_data`,
+`xql/lookups/add_data`, `xql/lookups/remove_data`, `correlations/get`.
+
+---
+
+## `trace_request.py`
+
+One API call with every layer shown — proxy CONNECT, TLS handshake, request
+headers, response. The thing to reach for when a call fails and the error alone
+doesn't say at which layer.
+
+| Argument | Description |
+|---|---|
+| `-p, --profile NAME` | Profile to use. |
+| `--show-secrets` | Unmask the `Authorization` header and any proxy password. Off by default so output is pasteable. |
+| `--body-limit CHARS` | Truncate the response body at this many characters. |
+| `--timeout SECS` | Request timeout. |
+
+---
+
+## `example_list_alerts.py`
+
+A template to copy from: shows the `request_data` shape and paging against
+`alerts/get_alerts`. Needs `pip install -e .` (see above).
+
+| Argument | Description |
+|---|---|
+| `-p, --profile NAME` | Profile to use. |
+| `-n, --limit N` | How many alerts to pull (default 10). |
+
+---
+
+## `diagnose_proxy.py`
+
+Reports which proxy macOS would use for the tenant, resolving PAC files that are
+invisible to `curl` and to the environment variables. Its output is what goes
+into `proxy:` in the credentials file. `make diagnose-proxy ARGS=--probe`.
+
+| Argument | Description |
+|---|---|
+| `--probe` | Open a real connection through every candidate — the proxy in use, the static system ones, and the PAC's — to find which actually work. Without it, nothing leaves the machine. |
+| `--url URL` | Diagnose against this URL instead of the profile's `base_url`. |
+| `-p, --profile NAME` | Profile to read `base_url` from. |
+| `--timeout SECS` | Per-candidate probe timeout. |
+
+---
+
+## `compare_hosts.py`
+
+Probes two hosts identically and shows what differs about reaching them — for
+"this host works and that one doesn't". Needs no credentials; nothing is sent
+beyond a TLS handshake. `make compare-hosts ARGS="a.example b.example"`.
+
+| Argument | Description |
+|---|---|
+| `host_a host_b` | The two hosts to compare (positional, both required). |
+| `--port PORT` | Port to probe (default 443). |
+| `--proxy URL` | Force both through this proxy instead of asking the system. |
+| `--timeout SECS` | Per-probe timeout. |
+
+---
+
+## `bootstrap.sh` / `bootstrap.ps1`
+
+One-time setup: creates `~/.xsoar/credentials.yaml` from
+`config/credentials.example.yaml` if absent, and locks it to 0600 (current user
+only, on Windows). Takes no arguments. `make bootstrap`, or on Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
+```
+
+---
+
+## `../lab/mock_xsiam.py`
+
+A local stand-in tenant serving the same endpoints, the same advanced-auth
+scheme and the same response shapes as the real thing — including failures on
+demand. Lets you rehearse the error paths without a network you don't control.
+`make lab`.
+
+| Argument | Description |
+|---|---|
+| `--host ADDR` | Bind address (default `0.0.0.0`). |
+| `--port PORT` | Port (default 8443). |
+| `--mode MODE` | Failure mode to start in: `ok`, `401`, `403`, `404`, `500`, `slow`, `hang`. |
+| `--auth-type {advanced,standard}` | Which auth scheme the tenant expects. Mismatches produce the real 401 with an explanation. |
+| `--api-key`, `--api-key-id` | The credential it accepts. |
+| `--cert PEM` | PEM certificate; enables TLS. Generate with `lab/make_certs.sh`. |
+| `--key PEM` | PEM private key (defaults to `--cert`). |
+
+---
+
+## Where tenant data is allowed to land
+
+Lookup contents are asset inventories, user lists and exception tables.
+
+- Nothing is written unless you ask: `--out` to write, `--show` to print.
+- A bare `--out` writes to `~/xsiam/output` — one known place outside every
+  working tree. Created 0700, files 0600.
+- Writing inside this repository is refused outright. The pre-commit guard would
+  block the commit, but the file would already have been sitting in a working
+  tree that may be synced or backed up.
+- `--show` puts the same data in your terminal scrollback. That is still tenant
+  data.

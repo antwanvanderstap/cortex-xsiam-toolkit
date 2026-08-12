@@ -57,8 +57,11 @@ compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.examp
 	$(PY) scripts/compare_hosts.py $(ARGS)
 
 # Lookup datasets: the catalogue endpoint if the key may use it, otherwise
-# inferred from what correlation rules reference. See the script's docstring.
-lookups: ## List lookup datasets: make lookups ARGS="--data --out ~/xsiam-lookups"
+# inferred from what correlation rules reference. ARGS="--match monitored"
+# searches names — every dataset, not just the lookups, since you search before
+# you know the type. ARGS="--lookup NAME --show" prints the rows; a bare --out
+# writes them to ~/xsiam/output, outside every working tree. See the docstring.
+lookups: ## List/search/read lookups: make lookups ARGS="--lookup NAME --show"
 	$(PY) scripts/pull_lookups.py $(ARGS)
 
 # A stand-in tenant for testing the connection path, including its failure

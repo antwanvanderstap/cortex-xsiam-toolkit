@@ -48,10 +48,12 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ├── alert_analyzer/   # offline .tsv export profiler (see its own README)
 ├── xql_creator/      # redacting OCR→LLM pipeline (see its own README)
 ├── rule_creator/     # intake template + failure-mode guide
-├── scripts/          # OPTIONAL tools; nothing in xsoar_dev imports any of them
+├── scripts/          # OPTIONAL tools (see its own README); nothing imports them
 │   ├── bootstrap.sh / bootstrap.ps1   # one-time credential setup
 │   ├── diagnose_proxy.py              # macOS proxy/PAC discovery
+│   ├── compare_hosts.py               # diff how two hosts are reached
 │   ├── trace_request.py               # print CONNECT + TLS + request + reply
+│   ├── pull_lookups.py                # list/search/read lookups; edit with --commit
 │   └── example_list_alerts.py         # copy-me sample
 ├── lab/              # a stand-in tenant for testing the connection path
 │   ├── mock_xsiam.py                  # same endpoints, auth and error shapes
