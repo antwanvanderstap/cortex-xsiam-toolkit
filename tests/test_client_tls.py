@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from xsoar_dev.cli import build_parser
-from xsoar_dev.client import CortexClient, InsecureConnection
+from xsoar_dev.client import CortexApiError, CortexClient, InsecureConnection
 from xsoar_dev.config import Profile
 
 BASE = {"name": "x", "base_url": "https://h", "api_key": "k", "api_key_id": "1"}
@@ -88,3 +88,50 @@ class TestCliSurface:
         assert build_parser().parse_args(["-p", "prod", "test"]).profile == "prod"
         with pytest.raises(SystemExit):
             build_parser().parse_args(["test", "-p", "prod"])
+
+
+class TestHealthCheck:
+    """The probe must not be an expensive query.
+
+    Found live: `alerts/get_alerts` with `limit: 1` did not answer within 90s
+    on a production tenant, because the limit bounds the result rather than the
+    search. The client reported "could not reach tenant" for a tenant that was
+    reachable and healthy — which sends you to debug the network.
+    """
+
+    def test_probe_is_not_an_alerts_query(self):
+        from xsoar_dev.client import HEALTH_ENDPOINT
+
+        assert "alerts" not in HEALTH_ENDPOINT
+        assert HEALTH_ENDPOINT == "/public_api/v1/distributions/get_versions"
+
+    def test_calls_the_probe_endpoint(self, monkeypatch):
+        called = {}
+        client = CortexClient(profile())
+        monkeypatch.setattr(
+            client, "post", lambda endpoint, payload=None: called.setdefault("ep", endpoint) or {}
+        )
+        assert client.health_check() is True
+        assert called["ep"] == "/public_api/v1/distributions/get_versions"
+
+    def test_403_counts_as_reachable_and_authenticated(self, monkeypatch):
+        # Being refused an endpoint proves you were identified in order to be
+        # refused, which is exactly what the probe asks.
+        client = CortexClient(profile())
+
+        def refuse(endpoint, payload=None):
+            raise CortexApiError(403, '{"reply":{"err_code":403}}', endpoint)
+
+        monkeypatch.setattr(client, "post", refuse)
+        assert client.health_check() is True
+
+    @pytest.mark.parametrize("status", [401, 404, 500])
+    def test_other_errors_still_raise(self, monkeypatch, status):
+        client = CortexClient(profile())
+
+        def fail(endpoint, payload=None):
+            raise CortexApiError(status, "boom", endpoint)
+
+        monkeypatch.setattr(client, "post", fail)
+        with pytest.raises(CortexApiError):
+            client.health_check()

@@ -23,6 +23,10 @@ import urllib3
 from .auth import auth_headers
 from .config import Profile, load_profile
 
+# The probe endpoint: authenticated, tiny, static, and it reads no tenant data.
+# See CortexClient.health_check for why it is not an alerts query.
+HEALTH_ENDPOINT = "/public_api/v1/distributions/get_versions"
+
 
 class InsecureConnection(UserWarning):
     """Emitted when TLS verification is turned off for a client."""
@@ -114,11 +118,32 @@ class CortexClient:
     def health_check(self) -> bool:
         """Cheap connectivity + auth probe.
 
-        Hits a low-cost endpoint; any 2xx means the URL, key id and key/auth
-        scheme all line up. Raises CortexApiError on auth/URL problems.
+        Any 2xx means the URL, key id and auth scheme all line up. Raises
+        CortexApiError on auth/URL problems.
+
+        Deliberately **not** ``alerts/get_alerts``. That endpoint is available
+        on every tenant, which made it a tempting probe, but an unfiltered
+        alert query is not cheap — it searches the alert store, and `limit: 1`
+        bounds what comes back rather than what is examined. Measured against a
+        production tenant it did not answer within 90 seconds, while
+        ``get_versions`` on the same tenant, key and connection answered in
+        1.5s. A connectivity check that hangs reports "cannot reach tenant" for
+        a tenant that is reachable, authenticated and healthy — the worst thing
+        a diagnostic can do, because it sends you to debug the network.
+
+        ``get_versions`` returns a short static list, touches no tenant data,
+        and is still behind authentication, which is everything a probe needs.
         """
-        # get_alerts is universally available and accepts an empty filter.
-        self.post("/public_api/v1/alerts/get_alerts", {"filters": [], "limit": 1})
+        try:
+            self.post(HEALTH_ENDPOINT, {})
+        except CortexApiError as exc:
+            # 403 is a pass. The question is whether we can reach the tenant
+            # and authenticate to it, and being told "you are not allowed this
+            # endpoint" answers both — you were identified in order to be
+            # refused. Only 401 means the credential itself did not work.
+            if exc.status == 403:
+                return True
+            raise
         return True
 
 
