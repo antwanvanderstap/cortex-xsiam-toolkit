@@ -28,7 +28,7 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql new-modeling-rule lab analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql xql-report dashboard sigma new-modeling-rule lab analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -111,6 +111,21 @@ check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift
 	$(VENV)/bin/ruff check .
 	$(VENV)/bin/ruff format --check .
 	$(VENV)/bin/pytest -q
+
+# A report definition is a YAML of XQL panels. The same file renders to HTML
+# here and becomes a native XSIAM dashboard via dashboard-from-report, so a
+# query is written once and cannot drift between the two.
+# `report` was already taken by the alert-analyzer PDF target above.
+xql-report: ## Run a report definition: make xql-report REPORT=reports/x.yaml ARGS=--html
+	$(PY) scripts/run_report.py $(REPORT) $(ARGS)
+
+dashboard: ## XSIAM dashboard from a report: make dashboard REPORT=reports/x.yaml
+	$(PY) scripts/build_xsiam_dashboard.py $(REPORT) $(ARGS)
+
+# Conversion is offline and free; ARGS=--validate runs each query on the tenant
+# to find the ones that convert cleanly and can still never match.
+sigma: ## Sigma → XQL: make sigma RULES=path/to/rules ARGS=--validate
+	$(PY) scripts/sigma_to_xql.py $(RULES) $(ARGS)
 
 # Scaffold the files of a modeling rule, already consistent with each other.
 # Writes into Packs/; nothing is sent to the tenant.

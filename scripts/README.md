@@ -14,7 +14,10 @@ infer from a `--help`.
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
+| [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
+| [`build_xsiam_dashboard.py`](build_xsiam_dashboard.py) | Turn the same report YAML into native XSIAM dashboard content | Offline (writes files) |
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
+| [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
 | [`diagnose_proxy.py`](diagnose_proxy.py) | Work out which proxy macOS would use, and prove it | Local settings; the network with `--probe` |
@@ -159,6 +162,54 @@ Endpoints: `xql/start_xql_query`, `xql/get_query_results`, `xql/get_quota`.
 
 ---
 
+## `run_report.py` and `build_xsiam_dashboard.py`
+
+One report definition, two outputs. A report is a YAML file of XQL panels under
+[`reports/`](../reports/); `run_report.py` executes it and renders an HTML
+dashboard, `build_xsiam_dashboard.py` turns the same file into native XSIAM
+dashboard content. The query is written once and cannot drift between them.
+
+```bash
+python scripts/run_report.py reports/entra_service_accounts.yaml --html
+python scripts/run_report.py reports/entra_service_accounts.yaml --panel sp_activity
+python scripts/build_xsiam_dashboard.py reports/entra_service_accounts.yaml --force
+```
+
+A panel is `id`, `title`, `query`, plus optional `note`, `minutes`, `limit`,
+`epoch_ms` (columns to render as timestamps) and `view`. **Adding a report is a
+new YAML file — no Python.**
+
+| `run_report.py` | Description |
+|---|---|
+| `--panel ID` | Run one panel, for iterating without paying for the rest. |
+| `--minutes N` / `--limit N` | Override every panel's window or row cap. |
+| `--max-rows N` | Rows printed per panel (default 25). `--html` always keeps every row. |
+| `--max-panels N` | Refuse a report bigger than this; every panel spends quota. |
+| `--html` / `--out DIR` | Write a self-contained page; default `~/xsiam/output`. |
+
+`minutes` has no default on purpose. The window is what a query costs, so a
+panel that has not set one is an error rather than a surprise bill. Each run
+prints the per-panel and total cost.
+
+| `build_xsiam_dashboard.py` | Description |
+|---|---|
+| `--pack NAME` | Content pack to write into (default `KeyBank`). |
+| `--name NAME` | Dashboard file name (default: derived from the report filename). |
+| `--force` | Overwrite an existing dashboard. |
+| `--creation-time MS` | Fixed by default so rebuilds are byte-identical and diffs stay readable. |
+
+The **wrapper** it writes is built against demisto-sdk's own
+`xsiamdashboard.yml` schema and passes `make validate`. The **inner** `data` map
+of each widget is `allowempty: true` in that schema, so nothing validates it —
+that payload is a reconstruction. To settle it, export a working dashboard from
+the console and diff its `widgets_data`. If an uploaded dashboard renders empty,
+suspect the payload rather than the queries; the queries are proven by
+`run_report.py`.
+
+Deploy with `demisto-sdk upload -i Packs/<Pack>` — there is no content API.
+
+---
+
 ## `new_modeling_rule.py`
 
 Scaffolds a **modeling rule** — the content that maps a raw dataset into the
@@ -192,6 +243,45 @@ data plane. Content reaches a tenant through the console or `demisto-sdk upload`
 Then: `make validate` → `demisto-sdk upload -i Packs/<Pack>` →
 `run_xql.py --datamodel <dataset>` to confirm the mapping took. Modeling applies
 at ingest, so a new rule governs data arriving after it, not what is stored.
+
+---
+
+## `sample_call.py`
+
+The one to start from. About fifty lines: load the profile, POST, print the
+reply. No endpoint probing, no error classification, no dry run, no output
+guarding — when you are finding out what a route does, that machinery is in the
+way.
+
+```bash
+python scripts/sample_call.py quota                     # a name from ENDPOINTS
+python scripts/sample_call.py /public_api/v1/xql/get_quota
+python scripts/sample_call.py /public_api/v1/xql/lookups/get_data '{"dataset_name": "x"}'
+python scripts/sample_call.py                           # lists the known names
+```
+
+Positional, no flags: `<name-or-path> [json-payload]`. Add routes to the
+`ENDPOINTS` dict at the top to give them a shorthand. Every call is a POST and
+`CortexClient` wraps the payload in `request_data` for you.
+
+Errors are printed raw, on purpose. That is how the real payload shapes in this
+repo were found:
+
+```console
+$ python scripts/sample_call.py /public_api/v1/xql/lookups/get_data '{"lookup_name": "x"}'
+HTTP 500
+{"reply": {… "err_extra": "Required param is missing - dataset_name"}}
+```
+
+Two things it does not do for you. **A POST can write** — `add_data` is one typo
+from `get_data`, and there is no confirmation step here. And **the reply is
+tenant data** in your scrollback; redirect it somewhere sensible if it matters,
+and not into this repository.
+
+When a call is worth relying on rather than exploring, promote it to a real
+script. [`pull_lookups.py`](pull_lookups.py) and [`run_xql.py`](run_xql.py) are
+what these grow into, and the guardrails they carry were each added because
+something went wrong without them.
 
 ---
 
