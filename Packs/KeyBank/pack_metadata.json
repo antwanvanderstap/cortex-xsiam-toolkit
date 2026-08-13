@@ -1,0 +1,17 @@
+{
+    "name": "KeyBank",
+    "description": "KeyBank content for Cortex XSIAM: dashboards, modeling rules and detection content.",
+    "support": "internal",
+    "currentVersion": "1.0.0",
+    "author": "KeyBank",
+    "url": "",
+    "email": "",
+    "created": "2026-01-01T00:00:00Z",
+    "categories": [],
+    "tags": [],
+    "useCases": [],
+    "keywords": [],
+    "marketplaces": [
+        "marketplacev2"
+    ]
+}
