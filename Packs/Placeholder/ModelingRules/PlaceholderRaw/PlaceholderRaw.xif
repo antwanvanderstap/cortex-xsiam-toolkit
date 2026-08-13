@@ -1,0 +1,16 @@
+[MODEL: dataset = placeholder_raw]
+// Map placeholder_raw into the Cortex Data Model.
+//
+// Every field assigned here must also appear in PlaceholderRaw_schema.json, and every
+// XDM field must exist in the data model — `datamodel dataset = placeholder_raw`
+// in the XQL editor lists what is available once this is uploaded.
+//
+// Constants live under XDM_CONST (XDM_CONST.OUTCOME_SUCCESS and so on) rather
+// than being written as bare strings.
+alter
+    // TODO: replace these with the dataset's real fields.
+    xdm.source.ipv4          = src_ip,
+    xdm.target.host.hostname = lowercase(dst_host),
+    xdm.event.type           = event_type,
+    xdm.event.outcome        = if(status = "success", XDM_CONST.OUTCOME_SUCCESS,
+                                                      XDM_CONST.OUTCOME_FAILED);

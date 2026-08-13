@@ -5,6 +5,16 @@
 VENV   := .venv
 PY     := $(VENV)/bin/python
 PIP    := $(VENV)/bin/pip
+
+# `pip install -e .` cannot be relied on here. An editable install works by
+# dropping a .pth file into site-packages; on a managed macOS the UF_HIDDEN
+# flag is re-applied to those files within seconds of anything clearing it,
+# and CPython >= 3.11 skips hidden .pth files by design. The install reports
+# success and the import fails, which is the worst way for this to go wrong.
+#
+# So the package is put on the path explicitly. This is also why every script
+# in scripts/ inserts src/ itself rather than assuming an install.
+export PYTHONPATH := $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
 # demisto-sdk supports Python <= 3.11. Point this at any 3.11 interpreter you
 # have (pyenv, Homebrew, python.org) if `python3.11` is not on PATH.
 PYTHON ?= python3.11
@@ -18,7 +28,7 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lab analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql xql-report dashboard sigma new-modeling-rule lab analyze report pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -64,6 +74,11 @@ compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.examp
 lookups: ## List/search/read lookups: make lookups ARGS="--lookup NAME --show"
 	$(PY) scripts/pull_lookups.py $(ARGS)
 
+# XQL is the only way to ask most questions of a tenant, including whether a
+# dataset is modelled into XDM. Every run reports what it cost.
+xql: ## Run XQL: make xql ARGS='-q "dataset = xdr_data | limit 5"'
+	$(PY) scripts/run_xql.py $(ARGS)
+
 # A stand-in tenant for testing the connection path, including its failure
 # modes. See lab/README.md; certificates come from lab/make_certs.sh.
 lab: ## Run the lab XSIAM tenant (TLS if lab/certs exists)
@@ -97,11 +112,35 @@ check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift
 	$(VENV)/bin/ruff format --check .
 	$(VENV)/bin/pytest -q
 
-validate: ## demisto-sdk validate over ./content packs
-	$(VENV)/bin/demisto-sdk validate -i content
+# A report definition is a YAML of XQL panels. The same file renders to HTML
+# here and becomes a native XSIAM dashboard via dashboard-from-report, so a
+# query is written once and cannot drift between the two.
+# `report` was already taken by the alert-analyzer PDF target above.
+xql-report: ## Run a report definition: make xql-report REPORT=reports/x.yaml ARGS=--html
+	$(PY) scripts/run_report.py $(REPORT) $(ARGS)
 
-sdk-lint: ## demisto-sdk lint over ./content packs (spins up its own containers)
-	$(VENV)/bin/demisto-sdk lint -i content
+dashboard: ## XSIAM dashboard from a report: make dashboard REPORT=reports/x.yaml
+	$(PY) scripts/build_xsiam_dashboard.py $(REPORT) $(ARGS)
+
+# Conversion is offline and free; ARGS=--validate runs each query on the tenant
+# to find the ones that convert cleanly and can still never match.
+sigma: ## Sigma → XQL: make sigma RULES=path/to/rules ARGS=--validate
+	$(PY) scripts/sigma_to_xql.py $(RULES) $(ARGS)
+
+# Scaffold the files of a modeling rule, already consistent with each other.
+# Writes into Packs/; nothing is sent to the tenant.
+new-modeling-rule: ## Scaffold a modeling rule: make new-modeling-rule ARGS="--pack P --name N --dataset d_raw"
+	$(PY) scripts/new_modeling_rule.py $(ARGS)
+
+# Packs/ sits at the repository root because that is where demisto-sdk expects
+# it: the SDK resolves the content root from git and reads <root>/Packs on
+# import. Anywhere else needs a shim, and the shim is the thing that breaks on
+# the next SDK release.
+validate: ## demisto-sdk validate over ./Packs
+	DEMISTO_SDK_IGNORE_CONTENT_WARNING=1 $(VENV)/bin/demisto-sdk validate -i Packs
+
+sdk-lint: ## demisto-sdk lint over ./Packs (spins up its own containers)
+	DEMISTO_SDK_IGNORE_CONTENT_WARNING=1 $(VENV)/bin/demisto-sdk lint -i Packs
 
 lock: ## Freeze exact dependency versions to requirements.lock.txt
 	$(PIP) freeze > requirements.lock.txt

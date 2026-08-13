@@ -1,0 +1,17 @@
+{
+    "name": "Placeholder",
+    "description": "Placeholder content for Cortex XSIAM.",
+    "support": "internal",
+    "currentVersion": "1.0.0",
+    "author": "Placeholder",
+    "url": "",
+    "email": "",
+    "created": "2020-01-01T00:00:00Z",
+    "categories": [],
+    "tags": [],
+    "useCases": [],
+    "keywords": [],
+    "marketplaces": [
+        "marketplacev2"
+    ]
+}

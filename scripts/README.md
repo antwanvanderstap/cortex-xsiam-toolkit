@@ -13,6 +13,11 @@ infer from a `--help`.
 | Command | What it does | Reaches |
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
+| [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
+| [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
+| [`build_xsiam_dashboard.py`](build_xsiam_dashboard.py) | Turn the same report YAML into native XSIAM dashboard content | Offline (writes files) |
+| [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
+| [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
 | [`diagnose_proxy.py`](diagnose_proxy.py) | Work out which proxy macOS would use, and prove it | Local settings; the network with `--probe` |
@@ -33,14 +38,36 @@ one exists (`make help` lists them all).
 | Credentials file | `make bootstrap`, then edit `~/.xsoar/credentials.yaml` | everything that reaches the tenant |
 | Pre-commit guard | `make hooks` | anyone committing (blocks exports/secrets) |
 
-`make venv` also runs `pip install -e .`, which puts `xsoar_dev` on the path.
-Most scripts here don't need it — they insert `src/` themselves — but
-`example_list_alerts.py` and the `xsoar_dev.cli` targets (`make whoami`,
-`make test`) import the package directly and fail with
-`ModuleNotFoundError: No module named 'xsoar_dev'` without it.
+### `pip install -e .` does not work on a managed Mac
 
-> In the current working copy that install is missing, so those three fail
-> today. `.venv/bin/pip install -e .` fixes it.
+`make venv` runs it, and it reports success, but the import still fails with
+`ModuleNotFoundError: No module named 'xsoar_dev'`.
+
+An editable install works by dropping a `.pth` file into `site-packages`.
+CPython ≥ 3.11 **skips `.pth` files carrying the macOS `UF_HIDDEN` flag**, by
+design ([`site.addpackage`](https://github.com/python/cpython/blob/main/Lib/site.py)).
+On this machine something re-applies that flag to files in `site-packages`
+within seconds — `chflags nohidden` holds for about one command:
+
+```console
+$ stat -f "%N %Sf" .venv/lib/python3.11/site-packages/*.pth
+…/__editable__.cortex_xsiam_toolkit-0.1.0.pth hidden
+…/coloredlogs.pth hidden
+…/distutils-precedence.pth hidden
+```
+
+So nothing here depends on the editable install. Every script in `scripts/`
+inserts `src/` onto the path itself, and the Makefile exports
+`PYTHONPATH=$(CURDIR)/src` for the `xsoar_dev.cli` targets. Both work whether or
+not the install took.
+
+If you *want* editable installs to work generally, that is an endpoint-management
+exclusion for `site-packages`, not something this repo can fix.
+
+Content packs live in `Packs/` at the repository root, which is where
+demisto-sdk expects them: it resolves the content root from git and reads
+`<root>/Packs` on import, before it looks at `-i`. Any other location needs a
+shim, and the shim is the part that breaks on the next SDK release.
 
 ---
 
@@ -98,6 +125,163 @@ never sent back.
 
 Endpoints used: `xql/get_datasets`, `xql/lookups/get_data`,
 `xql/lookups/add_data`, `xql/lookups/remove_data`, `correlations/get`.
+
+---
+
+## `run_xql.py`
+
+Runs an XQL query and reports its results **and what it cost**. XQL is the only
+way to ask most questions of a tenant, including whether a dataset is normalised
+into XDM and which of its fields actually carry values.
+
+```bash
+python scripts/run_xql.py -q "dataset = xdr_data | limit 5"
+python scripts/run_xql.py --datamodel vendor_product_raw
+python scripts/run_xql.py --quota
+```
+
+| Argument | Description |
+|---|---|
+| `-q, --query XQL` | The query to run. |
+| `--file PATH` | Read the query from a file instead. |
+| `--datamodel DATASET` | Run `datamodel dataset = …` and report which `xdm.*` fields are populated versus merely declared. |
+| `--quota` | Report the tenant's XQL quota and stop. |
+| `--minutes N` | Time window to scan; default **60**, `0` for the tenant's default. |
+| `--limit N` | Rows to fetch (default 50). Says how many more matched. |
+| `--wait SECS` | How long to poll before giving up (default 120). |
+| `--width N` | Cut printed values to N chars; `0` for whole values. |
+| `--json` | Print raw JSON instead of a table. |
+| `--out [DIR]` | Write results; a bare `--out` means `~/xsiam/output`. |
+| `-p, --profile`, `--timeout` | As elsewhere. |
+
+A query costs quota measured against what it scans, so every run prints the
+charge and what remains, and the window is bounded by default. An unbounded scan
+is a reasonable thing to ask for and a bad thing to get by forgetting a flag.
+
+Endpoints: `xql/start_xql_query`, `xql/get_query_results`, `xql/get_quota`.
+
+---
+
+## `run_report.py` and `build_xsiam_dashboard.py`
+
+One report definition, two outputs. A report is a YAML file of XQL panels under
+[`reports/`](../reports/); `run_report.py` executes it and renders an HTML
+dashboard, `build_xsiam_dashboard.py` turns the same file into native XSIAM
+dashboard content. The query is written once and cannot drift between them.
+
+```bash
+python scripts/run_report.py reports/entra_service_accounts.yaml --html
+python scripts/run_report.py reports/entra_service_accounts.yaml --panel sp_activity
+python scripts/build_xsiam_dashboard.py reports/entra_service_accounts.yaml --force
+```
+
+A panel is `id`, `title`, `query`, plus optional `note`, `minutes`, `limit`,
+`epoch_ms` (columns to render as timestamps) and `view`. **Adding a report is a
+new YAML file — no Python.**
+
+| `run_report.py` | Description |
+|---|---|
+| `--panel ID` | Run one panel, for iterating without paying for the rest. |
+| `--minutes N` / `--limit N` | Override every panel's window or row cap. |
+| `--max-rows N` | Rows printed per panel (default 25). `--html` always keeps every row. |
+| `--max-panels N` | Refuse a report bigger than this; every panel spends quota. |
+| `--html` / `--out DIR` | Write a self-contained page; default `~/xsiam/output`. |
+
+`minutes` has no default on purpose. The window is what a query costs, so a
+panel that has not set one is an error rather than a surprise bill. Each run
+prints the per-panel and total cost.
+
+| `build_xsiam_dashboard.py` | Description |
+|---|---|
+| `--pack NAME` | Content pack to write into (default `KeyBank`). |
+| `--name NAME` | Dashboard file name (default: derived from the report filename). |
+| `--force` | Overwrite an existing dashboard. |
+| `--creation-time MS` | Fixed by default so rebuilds are byte-identical and diffs stay readable. |
+
+The **wrapper** it writes is built against demisto-sdk's own
+`xsiamdashboard.yml` schema and passes `make validate`. The **inner** `data` map
+of each widget is `allowempty: true` in that schema, so nothing validates it —
+that payload is a reconstruction. To settle it, export a working dashboard from
+the console and diff its `widgets_data`. If an uploaded dashboard renders empty,
+suspect the payload rather than the queries; the queries are proven by
+`run_report.py`.
+
+Deploy with `demisto-sdk upload -i Packs/<Pack>` — there is no content API.
+
+---
+
+## `new_modeling_rule.py`
+
+Scaffolds a **modeling rule** — the content that maps a raw dataset into the
+Cortex Data Model. It is not one file but a set that must agree with each other,
+which is what the generator is for; the mapping itself is left as TODOs.
+
+```bash
+python scripts/new_modeling_rule.py                       # placeholder pack
+python scripts/new_modeling_rule.py --pack KeyBank --name CyberArkVault \
+    --dataset cyberark_vault_raw
+```
+
+| Argument | Description |
+|---|---|
+| `--pack NAME` | Content pack to write into (default `Placeholder`). |
+| `--name NAME` | Modeling rule name, CamelCase (default `PlaceholderRaw`). |
+| `--dataset NAME` | Dataset it maps, lower snake case (default `placeholder_raw`). |
+| `--root DIR` | Content root (default `content`). |
+| `--force` | Overwrite files that already exist. Without it, an edited file is left alone so the generator stays re-runnable. |
+
+It writes `<Rule>.xif` (the mapping), `<Rule>_schema.json` (the raw fields it
+reads, typed), `<Rule>.yml` (metadata), and the `pack_metadata.json`,
+`README.md`, `.pack-ignore` and `.secrets-ignore` that `demisto-sdk` requires —
+a pack missing those is rejected with PA128, naming the pack rather than the
+file.
+
+**There is no API for this.** The routes for modeling rules, parsing rules,
+content and packs all answer with the gateway's waitress 500; `public_api` is a
+data plane. Content reaches a tenant through the console or `demisto-sdk upload`.
+
+Then: `make validate` → `demisto-sdk upload -i Packs/<Pack>` →
+`run_xql.py --datamodel <dataset>` to confirm the mapping took. Modeling applies
+at ingest, so a new rule governs data arriving after it, not what is stored.
+
+---
+
+## `sample_call.py`
+
+The one to start from. About fifty lines: load the profile, POST, print the
+reply. No endpoint probing, no error classification, no dry run, no output
+guarding — when you are finding out what a route does, that machinery is in the
+way.
+
+```bash
+python scripts/sample_call.py quota                     # a name from ENDPOINTS
+python scripts/sample_call.py /public_api/v1/xql/get_quota
+python scripts/sample_call.py /public_api/v1/xql/lookups/get_data '{"dataset_name": "x"}'
+python scripts/sample_call.py                           # lists the known names
+```
+
+Positional, no flags: `<name-or-path> [json-payload]`. Add routes to the
+`ENDPOINTS` dict at the top to give them a shorthand. Every call is a POST and
+`CortexClient` wraps the payload in `request_data` for you.
+
+Errors are printed raw, on purpose. That is how the real payload shapes in this
+repo were found:
+
+```console
+$ python scripts/sample_call.py /public_api/v1/xql/lookups/get_data '{"lookup_name": "x"}'
+HTTP 500
+{"reply": {… "err_extra": "Required param is missing - dataset_name"}}
+```
+
+Two things it does not do for you. **A POST can write** — `add_data` is one typo
+from `get_data`, and there is no confirmation step here. And **the reply is
+tenant data** in your scrollback; redirect it somewhere sensible if it matters,
+and not into this repository.
+
+When a call is worth relying on rather than exploring, promote it to a real
+script. [`pull_lookups.py`](pull_lookups.py) and [`run_xql.py`](run_xql.py) are
+what these grow into, and the guardrails they carry were each added because
+something went wrong without them.
 
 ---
 

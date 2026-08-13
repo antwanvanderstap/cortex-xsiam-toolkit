@@ -34,4 +34,17 @@ pytest~=8.3
 # Markdown code blocks started being formatted, which is exactly how that bit.
 ruff>=0.16,<0.17
 
+# Sigma → XQL conversion, used only by scripts/sigma_to_xql.py. Two third-party
+# packages, and worth a deliberate decision rather than a shrug:
+#
+#   * pysigma is SigmaHQ's own library and widely used.
+#   * pysigma-backend-cortexxdr is at 0.1.5 and community-maintained. It also
+#     holds pysigma back to 0.11.x — installing it downgrades pysigma from 1.5.
+#
+# It converts endpoint logsources only; Windows event log and cloud rules are
+# refused outright. If neither is acceptable, drop both lines and the script:
+# nothing else in this repository imports them.
+pysigma~=0.11
+pysigma-backend-cortexxdr~=0.1
+
 # xql_creator has its own dependencies — see xql_creator/requirements.txt

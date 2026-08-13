@@ -1,0 +1,8 @@
+id: PlaceholderRaw_ModelingRule
+name: Placeholder Raw Modeling Rule
+fromversion: 6.10.0
+tags: []
+rules: ''
+schema: ''
+marketplaces:
+- marketplacev2
