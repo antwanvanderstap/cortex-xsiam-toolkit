@@ -25,10 +25,12 @@ ARGS ?=
 
 # The export to profile with `make analyze`.
 FILE ?= alert_analyzer/sample_alerts.tsv
+# The correlation-rule fixture, or a directory of them, to test.
+FIXTURE ?= rule_creator/fixtures
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql xql-report dashboard sigma new-modeling-rule lab analyze report pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql xql-report dashboard sigma new-modeling-rule correlation lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -97,6 +99,15 @@ analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
 report: ## Profile to PDF: make report FILE=alerts.csv PDF=report.pdf
 	$(PY) -m alert_analyzer $(FILE) --pdf $(PDF) $(ARGS)
 
+# Attack Surface Management. `asm-rules` is a free REST call; `asm-alerts` runs
+# XQL and is charged by what it scans, which --days decides. Both refuse to
+# write inside the repo — an ASM export lists live internet-facing hosts.
+asm-rules: ## ASM rule configuration: make asm-rules ARGS="--disabled --out"
+	$(PY) -m asm rules $(ARGS)
+
+asm-alerts: ## ASM alerts over a window: make asm-alerts ARGS="--days 30 --trend"
+	$(PY) -m asm alerts $(ARGS)
+
 pytest: ## Run the local unit tests
 	$(VENV)/bin/pytest -q
 
@@ -131,6 +142,14 @@ sigma: ## Sigma → XQL: make sigma RULES=path/to/rules ARGS=--validate
 # Writes into Packs/; nothing is sent to the tenant.
 new-modeling-rule: ## Scaffold a modeling rule: make new-modeling-rule ARGS="--pack P --name N --dataset d_raw"
 	$(PY) scripts/new_modeling_rule.py $(ARGS)
+
+# Test a correlation rule's query against example logs. Offline by default —
+# it cross-checks the fields the query reads against the fields the example
+# events actually carry, which is where most rules go wrong and needs no
+# tenant. ARGS=--live pushes the events and asserts the results, and needs an
+# ingestion token (not the public_api key). See scripts/README.md.
+correlation: ## Test correlation rules against example logs: make correlation FIXTURE=path ARGS=--live
+	$(PY) scripts/test_correlation.py $(FIXTURE) $(ARGS)
 
 # Packs/ sits at the repository root because that is where demisto-sdk expects
 # it: the SDK resolves the content root from git and reads <root>/Packs on
