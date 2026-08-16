@@ -168,6 +168,11 @@ the queue is full means triaging noise you already knew was noise.
 - Retro-run at 30d and baseline the volume. If it returns thousands of rows,
   the rule is not ready regardless of how correct the logic is.
 - List the expected noise sources and confirm each is excluded or accepted.
+- Put the query through [`test_correlation.py`](../scripts/test_correlation.py)
+  with example logs — offline it cross-checks every field the query reads
+  against fields the events actually carry, which is the section 2 failure
+  caught before it costs a tenant round trip. See
+  [`fixtures/`](fixtures/) for the format.
 
 **Acceptance criteria** — write these as pass/fail, not aspirations:
 - A controlled reproduction of the behavior fires the rule within one cycle

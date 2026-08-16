@@ -19,7 +19,7 @@ where = ["src"]
 # "scripts" and "lab" are on the path only so the optional diagnostic and the
 # lab tenant stay tested. The package itself never imports from either.
 pythonpath = ["src", ".", "scripts", "lab"]
-testpaths = ["tests", "xql_creator", "alert_analyzer"]
+testpaths = ["tests", "xql_creator", "alert_analyzer", "asm"]
 
 [tool.ruff]
 line-length = 100

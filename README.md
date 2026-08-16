@@ -9,8 +9,9 @@ of click-and-hope:
 | [`src/xsoar_dev/`](src/xsoar_dev/) | A thin client over the Cortex `public_api` plus `demisto-py`, so rule state is readable and assertable rather than screenshot-verified. |
 | [`alert_analyzer/`](alert_analyzer/) | Offline profiling of an alert export: `.tsv` in, normalised table plus counts, groupings and time distribution out. Answers "what is actually in this queue?" before a rule gets written. |
 | [`xql_creator/`](xql_creator/) | Local OCR → local redaction → Claude API → local rehydration, so you can ask an LLM about a console screenshot without the screenshot or its identifiers leaving the machine. |
+| [`asm/`](asm/) | The Attack Surface Management module read from the API: the rule configuration (and a snapshot diff of it), and the alerts those rules raised, joined back to the rule that fired. |
 
-The four are independent. The intake template is useful on its own with nothing
+The five are independent. The intake template is useful on its own with nothing
 installed; see [docs/DESIGN_RATIONALE.md](docs/DESIGN_RATIONALE.md) for why it
 carries most of the value.
 
@@ -47,13 +48,16 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 │   └── cli.py        # `whoami` / `test` connectivity commands
 ├── alert_analyzer/   # offline .tsv export profiler (see its own README)
 ├── xql_creator/      # redacting OCR→LLM pipeline (see its own README)
+├── asm/              # Attack Surface Management: rule config + its alerts
 ├── rule_creator/     # intake template + failure-mode guide
+│   └── fixtures/     # example logs + expectations, per correlation rule
 ├── scripts/          # OPTIONAL tools (see its own README); nothing imports them
 │   ├── bootstrap.sh / bootstrap.ps1   # one-time credential setup
 │   ├── diagnose_proxy.py              # macOS proxy/PAC discovery
 │   ├── compare_hosts.py               # diff how two hosts are reached
 │   ├── trace_request.py               # print CONNECT + TLS + request + reply
 │   ├── pull_lookups.py                # list/search/read lookups; edit with --commit
+│   ├── test_correlation.py            # correlation rules vs example logs
 │   └── example_list_alerts.py         # copy-me sample
 ├── lab/              # a stand-in tenant for testing the connection path
 │   ├── mock_xsiam.py                  # same endpoints, auth and error shapes
@@ -257,6 +261,7 @@ make pytest       # offline unit tests
 make check        # lint + format-check + tests (CI gate)
 make validate     # demisto-sdk validate ./content
 make analyze FILE=alerts.tsv    # profile an alert export offline
+make correlation  # test correlation rules against example logs (offline)
 ```
 
 ### Profiling an alert export

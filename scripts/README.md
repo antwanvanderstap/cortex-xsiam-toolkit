@@ -3,10 +3,11 @@
 Standalone tools. Nothing in `xsoar_dev` imports any of them, so each is
 independently removable, and each is runnable on its own without the Makefile.
 
-Every script here except `pull_lookups.py --add/--remove` is read-only. That one
-exception is called out in every table below, because "which of these can change
-production" is the first thing you want to know and the last thing you want to
-infer from a `--help`.
+Every script here is read-only except two: `pull_lookups.py --add/--remove`,
+which edits lookup rows, and `test_correlation.py --live`, which writes example
+events into test datasets. Both exceptions are called out in every table below,
+because "which of these can change production" is the first thing you want to
+know and the last thing you want to infer from a `--help`.
 
 ## At a glance
 
@@ -17,6 +18,7 @@ infer from a `--help`.
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
 | [`build_xsiam_dashboard.py`](build_xsiam_dashboard.py) | Turn the same report YAML into native XSIAM dashboard content | Offline (writes files) |
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
+| [`test_correlation.py`](test_correlation.py) | Test a correlation rule's query against example logs | Offline; tenant with `--live` (**writes events**) |
 | [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
@@ -243,6 +245,121 @@ data plane. Content reaches a tenant through the console or `demisto-sdk upload`
 Then: `make validate` → `demisto-sdk upload -i Packs/<Pack>` →
 `run_xql.py --datamodel <dataset>` to confirm the mapping took. Modeling applies
 at ingest, so a new rule governs data arriving after it, not what is stored.
+
+---
+
+## `test_correlation.py`
+
+Tests a **correlation rule's query** against example logs — a fixture holds the
+query and a set of scenarios, each a handful of events plus what the rule should
+do with them.
+
+```bash
+make correlation                                    # every fixture, dry run
+make correlation FIXTURE=rule_creator/fixtures/gcp_service_account_key_created.yaml
+python scripts/test_correlation.py <fixture> --show-query
+python scripts/test_correlation.py <fixture> --live   # push and assert
+```
+
+| Argument | Description |
+|---|---|
+| `fixture` | A fixture file, or a directory of them. |
+| `--live` | Push the events to the tenant and assert the results. **Writes.** |
+| `--show-payload` | Print every event the push would carry. |
+| `--show-query` | Print the query with `$dataset` resolved. |
+| `--run-id TAG` | Suffix the test datasets, to keep repeat runs apart. |
+| `--strict` | Treat warnings as failures. |
+| `--minutes N` / `--limit N` | Query window and rows to fetch, for `--live`. |
+
+### Offline is the default, and does most of the work
+
+There is no XQL engine outside a tenant, so only a tenant can tell you a query
+returns the right rows. But most rules that fail do not fail on XQL semantics —
+they fail because a field name was guessed, which is [`rule_creator`'s section
+2](../rule_creator/README.md) and the single most common cause. Checking that
+needs the example logs and the query, not a tenant:
+
+- every dotted field the query reads is cross-checked against the fields the
+  example events actually carry, with a `did you mean` hint for the
+  `callerIp`/`caller_ip` confusion
+- `xdm.` references in a rule declared `target: raw` are an error — raw datasets
+  carry no XDM fields, so the rule would return nothing forever
+- string literals are stripped before the check, or every quoted GCP method
+  name would report four missing fields and bury the real ones
+- the exact query, dataset name and gzipped payload `--live` would send
+
+The field check is a heuristic and says so: it sees dotted paths and nothing
+else. Aliases and single-token field names are invisible to it, because telling
+those apart from stage keywords needs a real XQL parser, and a checker that
+cries wolf gets switched off.
+
+### The fixture format
+
+```yaml
+name: GCP service account key created by a human principal
+vendor: fixture           # dataset is <vendor>_<product>_<scenario>_raw
+product: gcp_audit
+target: raw               # raw | datamodel
+query: |
+  dataset = $dataset      # required — the harness substitutes it per scenario
+  | filter protoPayload.methodName = "google.iam.admin.v1.CreateServiceAccountKey"
+scenarios:
+  - name: human creates key
+    should_fire: true
+    expect_rows: 1                    # optional; omit for "at least one"
+    expect_fields: {actor: analyst@example.com}
+    events: [...]                     # inline, or events_file: x.ndjson
+  - name: pipeline creates key
+    should_fire: false                # the scenario that decides deployability
+    events: [...]
+```
+
+Unknown keys are rejected rather than ignored: a misspelled `should_fire`
+defaults the scenario to "must not fire", and a test that passes by not testing
+is worse than none. Each scenario gets **its own dataset**, so a benign scenario
+cannot match the positive one's events and make the rule look broken for a
+reason that is the harness's fault.
+
+The worked example is
+[`rule_creator/fixtures/gcp_service_account_key_created.yaml`](../rule_creator/fixtures/gcp_service_account_key_created.yaml).
+
+### `--live`, and what it needs
+
+`--live` needs an **ingestion token**, which is not the `public_api` key the rest
+of this toolkit uses — that one reads a tenant, this one writes events into it:
+
+```
+Settings → Data Sources → Add Data Source → Custom Integrations → HTTP Collector
+```
+
+Put it in `~/.xsoar/credentials.yaml` as `ingest_token`, or pass
+`$XSIAM_INGEST_TOKEN`. The push is gzipped NDJSON to `logs/v1/xsiam`, the same
+route `demisto-sdk` uses to test modeling rules.
+
+**The live path has not been exercised against a tenant.** It is written from
+the documented endpoint and demisto-sdk's own client; the dry run prints the
+exact bytes it would send so you can check them first. Treat the first live run
+as part of the test. Datasets it creates stay on the tenant — remove them from
+Settings → Data Sources.
+
+### Two things it cannot save you from
+
+`_time` is assigned **at ingest** unless a parsing rule extracts it from the
+event. Push three events dated an hour apart and you get three events dated
+*now*, so a rule keyed on "N events within M minutes" sees one burst. The dry
+run warns when a query looks time-window dependent; the fix is a parsing rule,
+not a fixture edit.
+
+Modeling is the same story. Events pushed under your own vendor/product arrive
+**unmodeled**, so a `target: datamodel` rule has no `xdm.` fields to read until a
+modeling rule is bound to that vendor/product — scaffold one with
+[`new_modeling_rule.py`](new_modeling_rule.py) and upload it before the live run.
+
+And the scope: this tests the *query*. Schedule, lookback, deduplication key,
+severity derivation and alert field mapping are the rest of a correlation rule,
+none of them are visible from here, and
+[`rule_creator/README.md` section 8](../rule_creator/README.md) is what still has
+to be checked on the tenant.
 
 ---
 
