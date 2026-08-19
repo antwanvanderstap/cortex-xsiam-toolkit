@@ -135,3 +135,42 @@ class TestHealthCheck:
         monkeypatch.setattr(client, "post", fail)
         with pytest.raises(CortexApiError):
             client.health_check()
+
+
+class TestXsoarClientAuth:
+    """The demisto-py client has to be handed the key under the right name.
+
+    `api_key=` sends the key verbatim; `advanced_api_key=` makes demisto-py hash
+    (key + nonce + timestamp) per request, which is what auth.py does for
+    CortexClient. Handing an advanced key over as `api_key` is answered by the
+    tenant with 401 "Public API request unauthorized" on every endpoint — found
+    live, and it reads as missing permissions or as the XSOAR API not being
+    available on the tenant. It is neither, and nothing about the error says so.
+    """
+
+    def configure_args(self, monkeypatch, **overrides) -> dict:
+        import sys
+        import types
+
+        captured: dict = {}
+        fake = types.ModuleType("demisto_client")
+        fake.configure = lambda **kwargs: captured.update(kwargs)
+        monkeypatch.setitem(sys.modules, "demisto_client", fake)
+        monkeypatch.setattr("xsoar_dev.client.load_profile", lambda name: profile(**overrides))
+        from xsoar_dev.client import xsoar_client
+
+        xsoar_client()
+        return captured
+
+    def test_advanced_auth_uses_the_signing_key_argument(self, monkeypatch):
+        args = self.configure_args(monkeypatch, auth_type="advanced")
+        assert args["advanced_api_key"] == "k"
+        assert "api_key" not in args
+
+    def test_standard_auth_sends_the_key_verbatim(self, monkeypatch):
+        args = self.configure_args(monkeypatch, auth_type="standard")
+        assert args["api_key"] == "k"
+        assert "advanced_api_key" not in args
+
+    def test_the_auth_id_is_passed_either_way(self, monkeypatch):
+        assert self.configure_args(monkeypatch)["auth_id"] == "1"

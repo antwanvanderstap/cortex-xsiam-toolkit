@@ -173,9 +173,23 @@ def xsoar_client(name: str | None = None):
         os.environ.setdefault("HTTPS_PROXY", profile.proxy)
         os.environ.setdefault("HTTP_PROXY", profile.proxy)
     # For XSOAR 8 / XSIAM, auth_id maps to the x-xdr-auth-id header.
+    #
+    # The key goes in under whichever name matches the profile's auth_type, and
+    # the two are not interchangeable. `api_key=` sends the key verbatim;
+    # `advanced_api_key=` makes demisto-py hash (key + nonce + timestamp) per
+    # request, which is the same scheme auth.py implements for CortexClient.
+    # Sending an advanced key verbatim is answered by the tenant with
+    #   401 {"err_code": 401, "err_msg": "Public API request unauthorized"}
+    # on every endpoint — which reads as a permissions problem, or as the
+    # XSOAR API not being available on the tenant, and is neither.
+    key_argument = (
+        {"advanced_api_key": profile.api_key}
+        if profile.auth_type == "advanced"
+        else {"api_key": profile.api_key}
+    )
     return demisto_client.configure(
         base_url=profile.public_api_url,
-        api_key=profile.api_key,
         auth_id=profile.api_key_id,
         verify_ssl=profile.verify,
+        **key_argument,
     )
