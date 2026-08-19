@@ -68,6 +68,16 @@ demistomock*.py
 !alert_analyzer/sample_alerts.tsv
 !config/*.example.*
 
+# ---- Search term files (name real people) ----
+# scripts/find_references.py takes a YAML file of identifiers to hunt for. That
+# file is a list of an employee's name, login and address — the same reason
+# xql_creator's policy.yaml is denied. The *.example.yaml templates are synthetic
+# and are committed.
+searches/*.yaml
+searches/*.yml
+!searches/*.example.yaml
+!searches/*.example.yml
+
 # ---- OS / editor ----
 .DS_Store
 Thumbs.db

@@ -15,6 +15,7 @@ know and the last thing you want to infer from a `--help`.
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
+| [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
 | [`build_xsiam_dashboard.py`](build_xsiam_dashboard.py) | Turn the same report YAML into native XSIAM dashboard content | Offline (writes files) |
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
@@ -127,6 +128,116 @@ never sent back.
 
 Endpoints used: `xql/get_datasets`, `xql/lookups/get_data`,
 `xql/lookups/add_data`, `xql/lookups/remove_data`, `correlations/get`.
+
+---
+
+## `find_references.py`
+
+Answers "where else does this string appear?" across the tenant's **content** —
+correlation rules, playbooks, automations, lists, jobs, pre-process rules,
+classifiers, incident fields and types, report recipients, integration
+instances and lookup rows. Not events: nothing here is an XQL query, so it
+spends no quota and writes nothing.
+
+The case it was written for: a rule notifies one person and the request is to
+notify a group address instead. Change the rule alone and the address is still
+in the playbook the rule triggers, in the list the playbook reads and on the
+integration instance that sends the mail.
+
+```bash
+python scripts/find_references.py --terms searches/group_email.example.yaml
+python scripts/find_references.py -t "person@corp.example.com" -t atm
+python scripts/find_references.py --terms FILE --surface playbooks --surface lists
+python scripts/find_references.py --list-surfaces
+```
+
+### Terms are a file, not an edit
+
+```yaml
+name: Group-email tuning
+terms:
+  - text: "person@corp.example.com"
+  - text: lastname
+  - text: atm
+    match: boundary
+  - text: "svc_[a-z]+_atm"
+    match: regex
+surfaces: [correlations, playbooks, lists]   # optional
+```
+
+So the next request is a new file, and so the *same* search can be re-run after
+the change to prove the individual address is gone. Copy
+[`searches/group_email.example.yaml`](../searches/group_email.example.yaml) and
+keep the copy out of the history — `.gitignore` denies `searches/*.yaml` except
+the examples, because a file of identifiers to hunt for is a file of somebody's
+name, login and address.
+
+### Short terms
+
+`atm` as a plain substring matches *automation*, *treatment* and *format*. A
+term of three characters or fewer therefore defaults to `match: boundary`:
+it matches where the term touches no other letter or digit, so `atm`,
+`ATM-Ops`, `atm_alerts@corp` and `svc.atm.prod` hit and *automation* does not.
+Underscores and dots count as boundaries, unlike `\b`, because identifiers here
+are written `atm_alert_group` rather than `atm alert group`. The report states
+the mode every term ran in; `match: substring` forces the wide reading back.
+
+| Argument | Description |
+|---|---|
+| `--terms FILE` | YAML file of terms (and optionally surfaces). |
+| `-t, --term TEXT` | A term, repeatable. Works with or without a file. |
+| `--match MODE` | Force every term to `substring`, `boundary` or `regex`. |
+| `--surface KEY` | Restrict to a surface, repeatable. `--list-surfaces` lists them. |
+| `--skip KEY` | Drop a surface, repeatable. `--skip lookups` is the usual one. |
+| `--all-surfaces` | Include the opt-in surfaces (`asm-rules`). |
+| `--max-items N` | Per-surface fetch ceiling, default 5000. Says when it bites. |
+| `--width N` | Cut the context column; `0` for whole values. |
+| `--json` | Raw JSON instead of tables. |
+| `--out [DIR]` | Write JSON results; a bare `--out` means `~/xsiam/output`. |
+| `-p, --profile`, `--timeout` | As elsewhere. |
+
+### What it costs to run
+
+`correlations` and the XSOAR surfaces answer in seconds. `lookups` is the slow
+one: the contents endpoint serves one lookup per request, and a tenant with a
+few hundred lookups takes tens of minutes. Drop it with `--skip lookups` when you
+only need the rule and playbook answer, and run it on its own when you need the
+row-level one.
+
+Two things the tenant does that the output calls out rather than hides:
+
+* **`/automation/search` ignores the page size** and answers every request with
+  its full set — measured at 652 records a page whatever `size` said. Records
+  are therefore deduplicated by id and the pull stops when a page brings
+  nothing new; the run reports the overlap.
+* **The lookup contents endpoint caps a single read** (10,000 rows on the
+  tenant this was built against). A lookup larger than that is reported as
+  partly covered, per lookup, with both numbers.
+
+### Partial coverage is reported as partial
+
+Surfaces come from two APIs and not every key may use every one. A surface that
+was refused (`403`) or that does not exist on this tenant (`404`, or the
+gateway's waitress `500`) is listed as such and **is not folded into "no
+matches"** — a search that could not look and a search that looked and found
+nothing are different answers, and only one of them means the address is gone.
+The run exits non-zero if no surface could be searched at all.
+
+The XSOAR-side surfaces are reached with demisto-py against `<tenant>/xsoar`,
+using the paths demisto-sdk itself uses; the `/public/v1` spelling is tried as a
+fallback and the run prints which one answered. On a live tenant the bare paths
+answered for playbooks, automations, lists, classifiers, incident fields and
+types, integration instances, reports and pre-process rules; `jobs` came back
+403, which is the key's role rather than a wrong path.
+
+That surface only works because `xsoar_client()` hands demisto-py the key under
+the name matching the profile's `auth_type`. An advanced key passed as a
+standard one is answered `401 Public API request unauthorized` on every XSOAR
+endpoint — indistinguishable from "no permission" or "not available on this
+tenant", and neither.
+
+Endpoints used: `correlations/get`, `xql/get_datasets`, `xql/lookups/get_data`,
+`get_attack_surface_rules/` (opt-in), and the XSOAR content endpoints above.
 
 ---
 

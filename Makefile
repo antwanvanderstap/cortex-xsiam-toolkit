@@ -30,7 +30,7 @@ FIXTURE ?= rule_creator/fixtures
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql xql-report dashboard sigma new-modeling-rule correlation lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups search xql xql-report dashboard sigma new-modeling-rule correlation lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -75,6 +75,19 @@ compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.examp
 # writes them to ~/xsiam/output, outside every working tree. See the docstring.
 lookups: ## List/search/read lookups: make lookups ARGS="--lookup NAME --show"
 	$(PY) scripts/pull_lookups.py $(ARGS)
+
+# Where does this string appear in the tenant's *content*? Correlation rules,
+# playbooks, automations, lists, jobs, integration instances and lookup rows —
+# the question you ask before retuning a rule that names one recipient, since
+# the address is usually in the playbook and the list as well. Terms live in a
+# YAML file (see searches/group_email.example.yaml), so re-running the same
+# search after the change is one command. Read-only; spends no XQL quota.
+#   make search TERMS=~/xsiam/searches/group-email-tuning.yaml
+#   make search ARGS='-t "person@corp.example.com" --surface playbooks'
+#   make search TERMS=... ARGS='--skip lookups'   # the slow surface
+TERMS ?=
+search: ## Find a string across tenant content: make search TERMS=file.yaml
+	$(PY) scripts/find_references.py $(if $(TERMS),--terms $(TERMS),) $(ARGS)
 
 # XQL is the only way to ask most questions of a tenant, including whether a
 # dataset is modelled into XDM. Every run reports what it cost.

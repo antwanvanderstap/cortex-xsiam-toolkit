@@ -49,6 +49,7 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 ├── alert_analyzer/   # offline .tsv export profiler (see its own README)
 ├── xql_creator/      # redacting OCR→LLM pipeline (see its own README)
 ├── asm/              # Attack Surface Management: rule config + its alerts
+├── searches/         # search-term files for find_references.py (examples only)
 ├── rule_creator/     # intake template + failure-mode guide
 │   └── fixtures/     # example logs + expectations, per correlation rule
 ├── scripts/          # OPTIONAL tools (see its own README); nothing imports them
@@ -57,6 +58,7 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 │   ├── compare_hosts.py               # diff how two hosts are reached
 │   ├── trace_request.py               # print CONNECT + TLS + request + reply
 │   ├── pull_lookups.py                # list/search/read lookups; edit with --commit
+│   ├── find_references.py             # where a string appears across tenant content
 │   ├── test_correlation.py            # correlation rules vs example logs
 │   └── example_list_alerts.py         # copy-me sample
 ├── lab/              # a stand-in tenant for testing the connection path
