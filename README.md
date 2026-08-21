@@ -45,6 +45,7 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 │   ├── config.py     # loads a profile from ~/.xsoar/credentials.yaml
 │   ├── auth.py       # Cortex advanced/standard auth headers
 │   ├── client.py     # CortexClient (public_api) + xsoar_client() (demisto-py)
+│   ├── xql.py        # submit/poll, cost accounting, and the >1k-row stream
 │   └── cli.py        # `whoami` / `test` connectivity commands
 ├── alert_analyzer/   # offline .tsv export profiler (see its own README)
 ├── xql_creator/      # redacting OCR→LLM pipeline (see its own README)

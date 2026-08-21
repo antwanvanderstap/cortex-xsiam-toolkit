@@ -22,6 +22,20 @@ On what comes back
 :class:`QueryResult` carries ``matched`` (what the tenant found) alongside
 ``rows`` (what was fetched). They differ whenever a query out-runs its limit,
 and a result set that quietly stops at the limit reads as the whole answer.
+
+Above roughly 1,000 results the tenant stops inlining rows and answers with a
+``stream_id`` to be fetched separately, as newline-delimited JSON. Callers do
+not see the difference — :func:`run_query` follows the stream — but a reader of
+this module should know the branch is there, because before it existed a large
+query returned zero rows, cost full quota, and raised nothing.
+
+The two paths are not quite identical, and the difference bites: **the stream
+renders every scalar as a string**, so ``comp count()`` arrives as ``"12"``
+where the inline path gives ``12``, and a field that is null is omitted from the
+line rather than sent as null. Nothing here coerces it, because guessing which
+strings are meant to be numbers is how an identifier like ``"0012"`` becomes
+``12``. A caller doing arithmetic on a column it defined — a ``count()`` it
+named itself — should coerce that column, and only that column.
 """
 
 from __future__ import annotations
@@ -36,6 +50,12 @@ from xsoar_dev.client import CortexApiError, CortexClient
 START_ENDPOINT = "/public_api/v1/xql/start_xql_query"
 RESULTS_ENDPOINT = "/public_api/v1/xql/get_query_results"
 QUOTA_ENDPOINT = "/public_api/v1/xql/get_quota"
+STREAM_ENDPOINT = "/public_api/v1/xql/get_query_results_stream"
+
+# Above this many results the tenant stops inlining rows in the results reply
+# and returns a stream id instead. Measured, not documented: a 2,191-row
+# aggregation comes back as a stream, a 500-row one comes back inline.
+INLINE_LIMIT = 1000
 
 DONE = "SUCCESS"
 RUNNING = ("PENDING", "RUNNING")
@@ -78,7 +98,7 @@ def run_query(
     query_id = _start(client, query, minutes)
     reply = _poll(client, query_id, limit, wait)
     return QueryResult(
-        rows=_rows_of(reply),
+        rows=_rows_of(client, reply),
         matched=int(reply.get("number_of_results") or 0),
         cost=_cost_of(reply),
         remaining=reply.get("remaining_quota"),
@@ -144,13 +164,51 @@ def _poll(client: CortexClient, query_id: str, limit: int, wait: int) -> dict:
         interval = min(interval * 1.5, 10.0)
 
 
-def _rows_of(reply: dict) -> list[dict]:
+def _rows_of(client: CortexClient, reply: dict) -> list[dict]:
+    """The rows, inline or streamed.
+
+    The unrecognised-shape case raises rather than returning ``[]``. It used to
+    return ``[]``, which is how a 2,191-row aggregation came back empty: the
+    tenant had answered with a ``stream_id``, the caller saw no rows, full quota
+    was charged, and nothing distinguished it from a query that legitimately
+    matched nothing.
+    """
     results = reply.get("results")
-    if isinstance(results, dict):
-        data = results.get("data")
-        if isinstance(data, list):
-            return data
-    return results if isinstance(results, list) else []
+    if isinstance(results, list):
+        return results
+    if not isinstance(results, dict):
+        raise XqlError(f"unrecognised results shape: {json.dumps(results)[:200]}")
+
+    data = results.get("data")
+    if isinstance(data, list):
+        return data
+
+    stream_id = results.get("stream_id")
+    if stream_id:
+        return _stream_rows(client, stream_id)
+
+    raise XqlError(f"results carried neither data nor a stream id: {json.dumps(results)[:200]}")
+
+
+def _stream_rows(client: CortexClient, stream_id: str) -> list[dict]:
+    """Fetch a streamed result set: newline-delimited JSON, one row per line."""
+    try:
+        body = client.post_text(
+            STREAM_ENDPOINT, {"stream_id": stream_id, "is_gzip_compressed": False}
+        )
+    except CortexApiError as exc:
+        raise XqlError(_detail(exc)) from exc
+
+    rows = []
+    for number, line in enumerate(body.splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError as exc:
+            raise XqlError(f"stream {stream_id} line {number} is not JSON: {line[:120]}") from exc
+    return rows
 
 
 def _cost_of(reply: dict) -> float:

@@ -20,6 +20,40 @@ They join on one field: an alert's `rule_id` **is** a rule's
 to see the two halves together — which rules earn their place, and which fired
 historically and have since been switched off.
 
+**`rule_id` only exists from January 2026.** Measured over a 365-day window on
+this tenant: every month to 2025-12 carries none, 2026-01 carries both, 2026-02
+onward carries it throughout — leaving 16,702 of 32,400 alerts (51.5%) that
+`--with-rules` alone drops from the join without saying so. `--by-name` matches
+those on the issue type in their `alert_name`, taking the join from 48.5% of
+alerts to 94%:
+
+```
+python -m asm alerts --by-name --with-rules --limit 5000
+
+  join coverage (alerts):
+    by rule_id     15,698  (48.5%)
+    by name        14,741  (45.5%)
+    unmatched       1,961  ( 6.1%)
+```
+
+The fallback is an inference, not the tenant's own link, so it is reported
+separately and never guesses. Names are normalised for the mechanical
+differences only — case, punctuation, a trailing "Header", a parenthesised
+version — so `Missing X-Frame-Options` matches the rule `Missing X-Frame-Options
+Header` and `Insecure OpenSSH (10.0p2)` matches `Insecure OpenSSH`. Genuinely
+different wording is left unmatched rather than guessed at: `Certificate with
+Wildcard Domain` is not joined to the rule `Wildcard Certificate`, and any
+normalised name that two rules share is dropped as ambiguous.
+
+The 6% remainder is mostly certificate findings, whose `alert_name` carries the
+subject rather than an issue type (`www.example.com will expire on 2026-02-09`).
+Every row carries `matched_by` — `rule_id`, `name`, or empty — so an unmatched
+alert is visible in the output rather than missing from it.
+
+Raise `--limit` when you use `--by-name`: grouping by issue type produces ~2,200
+groups on this tenant against the default 1,000, and a summary that lands
+exactly on its own limit now says so rather than reading as a complete total.
+
 ---
 
 ## `rules` — the configuration
@@ -85,6 +119,7 @@ python -m asm alerts --dry-run               # print the XQL, run nothing
 | `--list` | the alerts themselves instead of counts |
 | `--trend` | volume bucketed by month |
 | `--with-rules` | annotate per-rule counts with priority and on/off state |
+| `--by-name` | also join the alerts that carry no `rule_id` (see below) |
 | `--severity`, `--rule-id`, `--name-contains`, `--unresolved` | narrow the set |
 | `--limit`, `--wait` | rows to fetch; seconds to wait for the query |
 | `--dry-run` | print the XQL and stop |

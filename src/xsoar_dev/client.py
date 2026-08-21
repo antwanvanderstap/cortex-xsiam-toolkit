@@ -101,7 +101,25 @@ class CortexClient:
     def get(self, endpoint: str, params: dict | None = None) -> dict:
         return self._request("GET", endpoint, params=params)
 
+    def post_text(self, endpoint: str, payload: dict | None = None) -> str:
+        """POST like :meth:`post`, but hand back the body unparsed.
+
+        The XQL results-stream endpoint answers with newline-delimited JSON —
+        one object per line, not one document — so ``resp.json()`` raises on it.
+        Everything else about the request is identical.
+        """
+        body = payload or {}
+        if "request_data" not in body:
+            body = {"request_data": body}
+        return self._send("POST", endpoint, json=body).text
+
     def _request(self, method: str, endpoint: str, **kwargs: Any) -> dict:
+        resp = self._send(method, endpoint, **kwargs)
+        if not resp.content:
+            return {}
+        return resp.json()
+
+    def _send(self, method: str, endpoint: str, **kwargs: Any) -> Any:
         url = self._url(endpoint)
         headers = {
             "Content-Type": "application/json",
@@ -111,9 +129,7 @@ class CortexClient:
         resp = self._session.request(method, url, headers=headers, timeout=self.timeout, **kwargs)
         if not resp.ok:
             raise CortexApiError(resp.status_code, resp.text, url)
-        if not resp.content:
-            return {}
-        return resp.json()
+        return resp
 
     def health_check(self) -> bool:
         """Cheap connectivity + auth probe.

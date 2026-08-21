@@ -29,11 +29,15 @@ from pathlib import Path
 
 from asm.alerts import (
     DEFAULT_DAYS,
+    ISSUE_TYPE_FIELD,
     LIST_FIELDS,
     SEVERITIES,
+    alert_count,
     asm_filter,
+    grouping_truncated,
     join_rules,
     list_query,
+    match_coverage,
     search_alerts,
     summarise_alerts,
     summary_query,
@@ -191,12 +195,32 @@ def cmd_alerts(args: argparse.Namespace) -> int:
         print(f"✗ {exc}", file=sys.stderr)
         return 1
 
+    by_columns = [f.strip() for f in args.by.split(",") if f.strip()]
+    if args.by_name:
+        if args.list or args.trend:
+            print(
+                "  (--by-name only applies to the summary; ignoring it)",
+                file=sys.stderr,
+            )
+            args.by_name = False
+        else:
+            # The fallback exists to widen the join, so it implies it rather
+            # than silently doing half the job — grouping by issue type but
+            # never matching it to a rule.
+            args.with_rules = True
+            if ISSUE_TYPE_FIELD not in by_columns:
+                # The fallback matches on this column, so it has to be grouped
+                # on. Adding it here rather than making the user restate --by
+                # keeps the flag to one decision: "also match the rows that
+                # have no rule_id".
+                by_columns.append(ISSUE_TYPE_FIELD)
+
     if args.trend:
         query = trend_query(where)
     elif args.list:
         query = list_query(where, limit=args.limit)
     else:
-        query = summary_query(where, [f.strip() for f in args.by.split(",") if f.strip()])
+        query = summary_query(where, by_columns, limit=args.limit)
 
     if args.dry_run:
         print(query)
@@ -219,8 +243,14 @@ def cmd_alerts(args: argparse.Namespace) -> int:
         return 1
 
     rows = result.rows
+    if not (args.list or args.trend):
+        # `summary_query` asks for `sort desc alerts`, and a result set large
+        # enough to be streamed comes back without that ordering — so the
+        # summary that documents itself as "largest first" led with rows of 1.
+        # Re-sorting locally costs nothing and makes the two paths agree.
+        rows = sorted(rows, key=alert_count, reverse=True)
     if args.with_rules and not (args.list or args.trend):
-        rows = _joined_rows(args, rows)
+        rows = _joined_rows(args, rows, by_columns)
 
     if args.json:
         print(json.dumps({"query": query, "cost": result.cost, "rows": rows}, indent=2))
@@ -235,9 +265,9 @@ def cmd_alerts(args: argparse.Namespace) -> int:
     return 0
 
 
-def _joined_rows(args: argparse.Namespace, rows: list[dict]) -> list[dict]:
+def _joined_rows(args: argparse.Namespace, rows: list[dict], by_columns: list[str]) -> list[dict]:
     """Annotate per-rule counts with the rule's current configuration."""
-    if "rule_id" not in args.by:
+    if "rule_id" not in by_columns:
         print(
             "  (--with-rules needs rule_id in --by; skipping the join)",
             file=sys.stderr,
@@ -248,7 +278,35 @@ def _joined_rows(args: argparse.Namespace, rows: list[dict]) -> list[dict]:
     except (CortexApiError, RulePagingError) as exc:
         print(f"  (could not fetch rules to join: {exc})", file=sys.stderr)
         return rows
-    return join_rules(rows, rules)
+    return join_rules(rows, rules, by_name=args.by_name)
+
+
+def _print_coverage(rows: list[dict]) -> None:
+    """How many alerts each join path accounted for.
+
+    Printed because the two paths are not equally sound. An id match is the
+    tenant's own link; a name match is this tool's inference. Reporting them
+    apart is what lets a reader discount the second — and reporting the
+    unmatched remainder is what stops the join from reading as complete when
+    half of it landed nowhere.
+    """
+    coverage = match_coverage(rows)
+    total = sum(coverage.values())
+    if not total:
+        return
+    print("\n  join coverage (alerts):")
+    for label, key in (
+        ("by rule_id", "rule_id"),
+        ("by name", "name"),
+        ("unmatched", "unmatched"),
+    ):
+        count = coverage[key]
+        print(f"    {label:<12} {count:>8,}  ({count / total:5.1%})")
+    if coverage["name"]:
+        print(
+            "    ↳ name matches are inferred from alert_name, not the tenant's\n"
+            "      own rule_id link; treat them as weaker than the id matches."
+        )
 
 
 def _print_alert_result(args: argparse.Namespace, result, rows: list[dict]) -> None:
@@ -264,9 +322,19 @@ def _print_alert_result(args: argparse.Namespace, result, rows: list[dict]) -> N
             f"\n  ⚠ the tenant matched {result.matched:,} rows and {len(rows):,} were fetched.\n"
             "    Raise --limit, or narrow the query, before reading these as a total."
         )
+    elif not (args.list or args.trend) and grouping_truncated(rows, args.limit):
+        print(
+            f"\n  ⚠ the summary came back with exactly {args.limit:,} groups — its own limit.\n"
+            "    The tail is probably missing, and the tenant cannot tell you so: the\n"
+            "    limit caps what it reports as matched too. Raise --limit before\n"
+            "    reading any total below as complete."
+        )
     if not rows:
         print("\n  no ASM alerts matched.")
         return
+
+    if args.with_rules and any("matched_by" in row for row in rows):
+        _print_coverage(rows)
 
     print()
     if args.list:
@@ -411,6 +479,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--with-rules",
         action="store_true",
         help="join per-rule counts to that rule's priority and on/off state",
+    )
+    alerts.add_argument(
+        "--by-name",
+        action="store_true",
+        help=(
+            "widen the join: also match alerts carrying no rule_id (everything "
+            "before Jan 2026) on the issue type in their name. Implies "
+            "--with-rules, adds issue_type to --by, and reports how many alerts "
+            "each path accounted for. Raise --limit — this grouping is large"
+        ),
     )
     alerts.add_argument("--severity", default=None, help=f"one of: {', '.join(SEVERITIES)}")
     alerts.add_argument("--rule-id", default=None, help="a single attack surface rule id")

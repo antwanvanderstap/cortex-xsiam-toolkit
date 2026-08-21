@@ -7,7 +7,9 @@ output looks like a result, and the number is wrong:
   alerts on a tenant that has thousands;
 * a paged rule pull that reaches ``total_count`` records while covering only
   half the rules, because the endpoint's ordering is unstable;
-* an ASM export written somewhere inside the working tree.
+* an ASM export written somewhere inside the working tree;
+* a rule join that drops the half of the alerts carrying no ``rule_id``, and
+  reports the remainder as though it were the whole.
 
 None of them need a tenant, so none of them are skipped when you have no key.
 """
@@ -19,9 +21,14 @@ import json
 import pytest
 
 from asm.alerts import (
+    alert_count,
     asm_filter,
+    grouping_truncated,
+    index_rules_by_name,
     join_rules,
     list_query,
+    match_coverage,
+    normalise_name,
     severity_filter,
     summary_query,
     trend_query,
@@ -219,10 +226,207 @@ def test_join_rules_matches_alert_rule_id_to_attack_surface_rule_id():
         "rule_name": "Rule A",
         "priority": "High",
         "enabled_status": "Off",
+        "matched_by": "rule_id",
     }
     # A rule that fired but is no longer in the catalogue must survive the join.
     assert joined[1]["alerts"] == 3
     assert joined[1]["rule_name"] is None
+    assert joined[1]["matched_by"] is None
+
+
+# --------------------------------------------------------------------------
+# The name fallback, for the alerts that predate rule_id
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("issue_type", "rule_name"),
+    [
+        # A trailing "Header" the alert name omits.
+        ("Missing X-Frame-Options", "Missing X-Frame-Options Header"),
+        ("Missing Content-Security-Policy", "Missing Content-Security-Policy Header"),
+        ("Deprecated - Missing Public-Key-Pins", "Deprecated - Missing Public-Key-Pins Header"),
+        # A parenthesised version the alert name carries and the rule does not.
+        ("Insecure OpenSSH (10.0p2) (10.0p2-7)", "Insecure OpenSSH"),
+        ("VPN Device (Palo Alto Networks GlobalProtect)", "VPN Device"),
+        ("Microsoft IIS Web Server (10.0)", "Microsoft IIS Web Server"),
+        # Punctuation and case only.
+        ("SSL/TLS CBC Ciphers Enabled", "SSL/TLS CBC ciphers enabled"),
+    ],
+)
+def test_normalise_name_absorbs_the_mechanical_differences(issue_type, rule_name):
+    assert normalise_name(issue_type) == normalise_name(rule_name)
+
+
+@pytest.mark.parametrize(
+    ("issue_type", "rule_name"),
+    [
+        # Genuinely different wording. Both name the same exposure, and joining
+        # them would still be a guess — so it is left for a human to make.
+        ("Certificate with Wildcard Domain", "Wildcard Certificate"),
+        ("Software Development Environment", "Development Environment"),
+        # Not an issue type at all: a certificate alert names its subject.
+        ("Certificate Expired on 2025-12-18", "Expiring/Expired Certificate"),
+    ],
+)
+def test_normalise_name_does_not_invent_a_match(issue_type, rule_name):
+    assert normalise_name(issue_type) != normalise_name(rule_name)
+
+
+def test_names_that_two_rules_share_are_dropped_rather_than_guessed():
+    rules = [
+        _rule("A", name="Exposed Thing"),
+        _rule("B", name="Exposed Thing Header"),  # normalises onto the same key
+        _rule("C", name="Something Else"),
+    ]
+    index = index_rules_by_name(rules)
+
+    assert normalise_name("Exposed Thing") not in index
+    assert index[normalise_name("Something Else")]["attack_surface_rule_id"] == "C"
+
+
+def test_join_falls_back_to_the_name_when_there_is_no_rule_id():
+    counts = [
+        {"rule_id": "A", "issue_type": "irrelevant", "alerts": 10},
+        {"rule_id": None, "issue_type": "Missing X-Frame-Options", "alerts": 40},
+        {"rule_id": None, "issue_type": "Certificate with Wildcard Domain", "alerts": 7},
+    ]
+    rules = [
+        _rule("A", name="Rule A"),
+        _rule("B", name="Missing X-Frame-Options Header", priority="Medium"),
+    ]
+    joined = join_rules(counts, rules, by_name=True)
+
+    assert (joined[0]["rule_name"], joined[0]["matched_by"]) == ("Rule A", "rule_id")
+    assert (joined[1]["rule_name"], joined[1]["matched_by"]) == (
+        "Missing X-Frame-Options Header",
+        "name",
+    )
+    # Unmatched rows survive the join and say so, rather than vanishing.
+    assert (joined[2]["rule_name"], joined[2]["matched_by"]) == (None, None)
+    assert joined[2]["alerts"] == 7
+
+
+def test_the_name_fallback_is_off_unless_it_is_asked_for():
+    counts = [{"rule_id": None, "issue_type": "Missing X-Frame-Options", "alerts": 40}]
+    rules = [_rule("B", name="Missing X-Frame-Options Header")]
+
+    joined = join_rules(counts, rules)
+
+    assert joined[0]["rule_name"] is None
+    assert joined[0]["matched_by"] is None
+
+
+def test_an_id_match_is_never_overridden_by_a_name_match():
+    """The tenant's own link wins; the inference is only ever a fallback."""
+    counts = [{"rule_id": "A", "issue_type": "Missing X-Frame-Options", "alerts": 5}]
+    rules = [_rule("A", name="Rule A"), _rule("B", name="Missing X-Frame-Options Header")]
+
+    joined = join_rules(counts, rules, by_name=True)
+
+    assert joined[0]["rule_name"] == "Rule A"
+    assert joined[0]["matched_by"] == "rule_id"
+
+
+def test_a_streamed_count_is_a_string_and_still_counts():
+    """Large results stream, and the stream renders every scalar as a string."""
+    assert alert_count({"alerts": "12"}) == 12
+    assert alert_count({"alerts": 12}) == 12
+    assert alert_count({"alerts": None}) == 0
+    assert alert_count({}) == 0
+
+
+def test_coverage_survives_the_streamed_string_counts():
+    rows = [
+        {"alerts": "10", "matched_by": "rule_id"},
+        {"alerts": "40", "matched_by": "name"},
+        {"alerts": "7", "matched_by": None},
+    ]
+    assert match_coverage(rows) == {"rule_id": 10, "name": 40, "unmatched": 7}
+
+
+def test_coverage_counts_alerts_per_join_path_not_rows():
+    rows = [
+        {"alerts": 10, "matched_by": "rule_id"},
+        {"alerts": 40, "matched_by": "name"},
+        {"alerts": 7, "matched_by": None},
+        {"alerts": 3, "matched_by": "rule_id"},
+    ]
+    assert match_coverage(rows) == {"rule_id": 13, "name": 40, "unmatched": 7}
+
+
+def test_summary_query_derives_issue_type_only_when_it_is_grouped_on():
+    """issue_type is computed from alert_name, not a column the dataset has."""
+    grouped = summary_query(asm_filter(), ["rule_id", "issue_type"])
+    assert 'alter issue_type = arrayindex(split(alert_name, " at "), 0)' in grouped
+    assert grouped.index("alter issue_type") < grouped.index("comp count()")
+
+    plain = summary_query(asm_filter(), ["rule_id", "severity"])
+    assert "alter issue_type" not in plain
+
+
+def test_a_summary_landing_exactly_on_its_limit_is_treated_as_truncated():
+    """QueryResult.truncated cannot see this: the limit caps `matched` too."""
+    assert grouping_truncated([{"alerts": 1}] * 500, 500) is True
+    assert grouping_truncated([{"alerts": 1}] * 499, 500) is False
+    assert grouping_truncated([], 500) is False
+
+
+def test_the_summary_is_limited_by_the_same_limit_as_the_fetch(capsys):
+    """A query capped below --limit truncates the grouping and says nothing."""
+    args = parse_args(["alerts", "--limit", "4000", "--dry-run"])
+    cmd_alerts(args)
+
+    assert "limit 4000" in capsys.readouterr().out
+
+
+def test_summary_rows_are_ordered_largest_first_even_when_streamed(monkeypatch, capsys):
+    """A streamed result set arrives without the query's own `sort desc alerts`."""
+    from asm import cli as asm_cli
+    from xsoar_dev.xql import QueryResult
+
+    # Counts as strings, unordered: exactly what the stream endpoint returns.
+    streamed = [
+        {"alerts": "1", "rule_id": "A"},
+        {"alerts": "40", "rule_id": "B"},
+        {"alerts": "7", "rule_id": "C"},
+    ]
+    monkeypatch.setattr(asm_cli, "_client", lambda *a, **k: object())
+    monkeypatch.setattr(
+        asm_cli,
+        "search_alerts",
+        lambda *a, **k: QueryResult(rows=streamed, matched=len(streamed), cost=0.0),
+    )
+
+    assert asm_cli.cmd_alerts(parse_args(["alerts", "--days", "1", "--json"])) == 0
+
+    rows = json.loads(capsys.readouterr().out.split("\n", 1)[1])["rows"]
+    assert [r["rule_id"] for r in rows] == ["B", "C", "A"]
+
+
+def test_by_name_implies_the_join_it_exists_to_widen():
+    """Grouping by issue type without joining on it would be half the job."""
+    args = parse_args(["alerts", "--by-name", "--dry-run"])
+    cmd_alerts(args)
+    assert args.with_rules is True
+
+
+def test_by_name_is_refused_where_it_cannot_apply(capsys):
+    """--list and --trend do not produce per-rule counts to join."""
+    args = parse_args(["alerts", "--by-name", "--trend", "--dry-run"])
+    cmd_alerts(args)
+
+    assert args.by_name is False
+    assert "only applies to the summary" in capsys.readouterr().err
+
+
+def test_by_name_adds_issue_type_to_the_grouping(capsys):
+    args = parse_args(["alerts", "--by-name", "--with-rules", "--dry-run"])
+    cmd_alerts(args)
+
+    query = capsys.readouterr().out
+    assert "alter issue_type" in query
+    assert "by rule_id, severity, issue_type" in query
 
 
 # --------------------------------------------------------------------------
