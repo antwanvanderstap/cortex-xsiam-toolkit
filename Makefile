@@ -30,7 +30,7 @@ FIXTURE ?= rule_creator/fixtures
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups search xql xql-report dashboard sigma new-modeling-rule correlation lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql xql-report dashboard sigma new-modeling-rule correlation lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -75,6 +75,18 @@ compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.examp
 # writes them to ~/xsiam/output, outside every working tree. See the docstring.
 lookups: ## List/search/read lookups: make lookups ARGS="--lookup NAME --show"
 	$(PY) scripts/pull_lookups.py $(ARGS)
+
+# XSOAR lists: the other place an exemption lives. Same shape as `lookups`,
+# for the other side of the platform — a playbook reads a list, a correlation
+# rule reads a lookup, and a tuning request does not say which. Run `search`
+# first to find out. Dry run by default; nothing is sent without --commit, and
+# a --commit backs the list up to ~/xsiam/output first. See the docstring.
+#   make lists                                          # what lists exist
+#   make lists ARGS="--list NAME --show"
+#   make lists ARGS="--list NAME --remove printscout"    # dry run
+#   make lists ARGS="--list NAME --remove printscout --commit"
+lists: ## List/read/edit XSOAR lists: make lists ARGS="--list NAME --remove VALUE"
+	$(PY) scripts/edit_list.py $(ARGS)
 
 # Where does this string appear in the tenant's *content*? Correlation rules,
 # playbooks, automations, lists, jobs, integration instances and lookup rows —

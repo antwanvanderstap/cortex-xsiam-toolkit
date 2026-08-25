@@ -3,17 +3,19 @@
 Standalone tools. Nothing in `xsoar_dev` imports any of them, so each is
 independently removable, and each is runnable on its own without the Makefile.
 
-Every script here is read-only except two: `pull_lookups.py --add/--remove`,
-which edits lookup rows, and `test_correlation.py --live`, which writes example
-events into test datasets. Both exceptions are called out in every table below,
-because "which of these can change production" is the first thing you want to
-know and the last thing you want to infer from a `--help`.
+Every script here is read-only except three: `pull_lookups.py --add/--remove`,
+which edits lookup rows, `edit_list.py --add/--remove`, which edits XSOAR list
+entries, and `test_correlation.py --live`, which writes example events into test
+datasets. All three exceptions are called out in every table below, because
+"which of these can change production" is the first thing you want to know and
+the last thing you want to infer from a `--help`.
 
 ## At a glance
 
 | Command | What it does | Reaches |
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
+| [`edit_list.py`](edit_list.py) | List, read and edit XSOAR lists — where an exemption usually lives | Tenant — **read, and write with `--commit`** |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
@@ -128,6 +130,81 @@ never sent back.
 
 Endpoints used: `xql/get_datasets`, `xql/lookups/get_data`,
 `xql/lookups/add_data`, `xql/lookups/remove_data`, `correlations/get`.
+
+---
+
+## `edit_list.py`
+
+Lists the tenant's **XSOAR lists**, reads their entries, and adds or removes one.
+The counterpart to `pull_lookups.py` for the other side of the platform: a
+correlation rule reads a lookup, a playbook reads a list, and a tuning request
+does not say which. Run `find_references.py` first to find out.
+
+The case it exists for: a playbook auto-closes incidents, a named asset is
+exempt from that so its tickets stay open, and the request is to remove the
+exemption. The exemption is an entry in the list the playbook reads.
+
+```bash
+python scripts/edit_list.py                              # what lists exist
+python scripts/edit_list.py --match autoclose            # find one by name
+python scripts/edit_list.py --list NAME --show           # read its entries
+python scripts/edit_list.py --list NAME --remove printscout            # dry run
+python scripts/edit_list.py --list NAME --remove printscout --commit
+```
+
+### Selecting and reading
+
+| Argument | Description |
+|---|---|
+| `--list NAME` | The list, by exact name **or** id, matched case-insensitively. Required for `--add`/`--remove`. A near-miss prints the names that contain it rather than reporting absence. |
+| `--match TEXT` | Only show lists whose name contains TEXT, case-insensitive. |
+| `--show` | Print the list's entries. |
+| `--limit N` | Entries to print with `--show`; default 40, `0` for all. |
+| `--out DIR` | Write the list as JSON. Directory is 0700, files 0600; writing inside the repo is refused. |
+| `-p, --profile NAME` | Profile from `~/.xsoar/credentials.yaml`. |
+
+### Changing — dry run by default
+
+| Argument | Description |
+|---|---|
+| `--add ENTRY` | Add one entry at the end. A no-op if it is already there. |
+| `--remove ENTRY` | Remove the entry equal to ENTRY, matched whole and case-insensitively. Refused if it matches none, or more than one. |
+| `--contains` | Match `--remove` as a substring rather than a whole entry. |
+| `--force` | Allow removing several entries at once, or emptying the list. |
+| `--commit` | **Actually send it.** Without this, the change is shown as a diff and nothing leaves the machine. |
+| `--restore FILE` | Write a backup file back over the list it came from. Also a dry run without `--commit`. |
+
+### Why the guards are heavier than the lookup ones
+
+An XSOAR list has no per-row endpoint. There is no `add_entry` or
+`remove_entry`: `/lists/save` takes the entire `data` field and replaces what is
+there. A whole-object write is a whole-object mistake if the read that preceded
+it was wrong, so this never composes a list from scratch — it reads the list,
+changes the one line it was asked to change, and sends back what it read with
+that single edit applied. Every other line, the list's `type`, its `version` and
+any field the script does not understand are passed through untouched.
+
+- **Never a blank list.** A change that would empty the list, or drop more than
+  one entry, is refused without `--force`. A playbook reading an empty exemption
+  list exempts nothing — which looks exactly like the tuning working.
+- **The format is detected, not chosen.** A `plain_text` list is newline-separated
+  lines; a `JSON` list is an array or an object, where removing an entry means
+  dropping an element or a key. A list whose declared type and actual content
+  disagree is refused rather than reconciled — writing a line-edit into a JSON
+  list leaves it unparseable to whatever reads it, and the API's reply would not
+  tell you.
+- **Backup, then verify.** A `--commit` writes the list as it stands to
+  `~/xsiam/output` first and prints the `--restore` command that undoes it, then
+  re-reads the list afterwards to confirm the entry is actually present or
+  absent.
+
+Removing an exemption means tickets for that asset start closing automatically.
+Nothing here shows how many that will be — that is a question about events, not
+content. Ask `run_xql.py` before you commit.
+
+Endpoints used: `/lists` (GET), `/lists/save` (POST), both through demisto-py
+against `<tenant>/xsoar`, with `/public/v1` tried as a fallback spelling. Needs
+`demisto-py`; the `public_api` surface does not serve lists.
 
 ---
 
