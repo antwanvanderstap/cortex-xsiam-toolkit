@@ -46,6 +46,9 @@ ignore = []
 # the file where a mistake means an identifier leaks.
 # N818 wants an "Error" suffix. `RedactionFailure` and `OCRUnavailable` read
 # better at the call site and are referenced by name in the READMEs.
+# XSIAM automations must star-import CommonServerPython — the platform provides
+# those helpers, and content that imports them by name is rejected by review.
+"Packs/**/*.py" = ["F403", "F405"]
 "xql_creator/scrub.py" = ["E501", "N818"]
 "xql_creator/ocr.py" = ["N818"]
 "xql_creator/agent.py" = ["N818"]

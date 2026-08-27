@@ -1,0 +1,99 @@
+commonfields:
+  id: PushToDev
+  version: -1
+name: PushToDev
+script: ''
+type: python
+subtype: python3
+tags:
+- Utility
+comment: |-
+  Copies issues and cases from this tenant into a Dev tenant, through a Core REST API integration instance configured against Dev.
+  XSIAM has no "create issue" route — an issue is an alert — so what lands on Dev is a replica with a new id, not the same object. Two routes are offered because they lose different things: insert_parsed_alerts creates a genuine issue but keeps only the ten fields the ingestion schema accepts, while xsoar_incident keeps every field but creates a case. Run with probe=true once to see which routes the Dev tenant answers before relying on either.
+enabled: true
+args:
+- name: instance
+  description: Name of the Core REST API integration instance configured against the Dev tenant. This is the only thing that knows Dev's URL and key; the script holds no credentials.
+  required: true
+- name: include
+  description: What to copy. Pick any combination. `issue` and `case` choose which objects are pushed; `context` and `warroom` add fidelity to them; `related_issues` pulls a case's member issues in alongside the case.
+  auto: PREDEFINED
+  predefined:
+  - issue
+  - case
+  - context
+  - warroom
+  - related_issues
+  isArray: true
+  defaultValue: issue
+- name: issue_id
+  description: Comma-separated issue ids to push. Leave empty to push the issue this script is running on.
+  isArray: true
+- name: case_id
+  description: Comma-separated case ids to push. Leave empty to push the case this script is running on (when `case` is in include).
+  isArray: true
+- name: issue_route
+  description: How issues are created on Dev. `insert_parsed_alerts` makes a real issue through alert ingestion but keeps only the ten schema fields. `xsoar_incident` keeps every field but creates a case rather than an issue.
+  auto: PREDEFINED
+  predefined:
+  - insert_parsed_alerts
+  - xsoar_incident
+  defaultValue: insert_parsed_alerts
+- name: redact
+  description: Comma-separated field names to strip before sending, at any depth. Use this for identifiers that must not cross into a tenant with different access controls.
+  isArray: true
+- name: tag
+  description: Label written onto everything created on Dev, so replicas can be found and cleaned up later.
+  defaultValue: pushed-from-prod
+- name: limit
+  description: Maximum objects pushed in one run. A guard against filling Dev by accident when a case turns out to have hundreds of issues.
+  defaultValue: '50'
+- name: dry_run
+  description: Map and report what would be sent without sending it. Use this the first time a set of arguments is tried.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'false'
+- name: probe
+  description: Ask the Dev tenant which of the routes this script uses it actually answers, and push nothing. Run this once when the instance is first configured.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'false'
+- name: force
+  description: Skip the check that refuses to run when the target instance is pointed back at this tenant. Only needed when Dev legitimately holds an object identical to the one being pushed.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'false'
+- name: debug
+  description: Dump the current object's fields as a table instead of pushing. Use this to find which field on your tenant holds the ids the script could not resolve.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'false'
+outputs:
+- contextPath: PushToDev.results
+  description: One row per push action — what was sent, the source id, the id Dev gave back, and the status.
+- contextPath: PushToDev.warnings
+  description: Things that did not stop the run but change what actually landed on Dev.
+- contextPath: PushToDev.dryRun
+  description: Whether this run reported only, without sending.
+- contextPath: PushToDev.instance
+  description: The Core REST API instance the push went through.
+- contextPath: PushToDev.cases
+  description: Source case id to the id it was created under on Dev.
+# Pinned rather than left to the server default: the script does timezone
+# arithmetic, and which spelling of UTC is available depends on the image's
+# Python version. Pinning makes that knowable instead of a runtime surprise.
+dockerimage: demisto/python3:3.12.14.12343672
+scripttarget: 0
+fromversion: 6.10.0
+marketplaces:
+- marketplacev2
+tests:
+- No tests (auto formatted)
