@@ -29,8 +29,10 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 FIXTURE ?= rule_creator/fixtures
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
+# The capture (.ndjson) that `make replay` / `make rule-diff` act on.
+CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql xql-report dashboard sigma new-modeling-rule correlation lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql xql-report dashboard sigma new-modeling-rule correlation capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -175,6 +177,25 @@ new-modeling-rule: ## Scaffold a modeling rule: make new-modeling-rule ARGS="--p
 # ingestion token (not the public_api key). See scripts/README.md.
 correlation: ## Test correlation rules against example logs: make correlation FIXTURE=path ARGS=--live
 	$(PY) scripts/test_correlation.py $(FIXTURE) $(ARGS)
+
+# The PROD -> DEV loop: capture real events from one tenant, replay them into
+# another, and diff a rule change over them. Each step is a separate target
+# because each reaches a DIFFERENT tenant, and a single target taking both
+# profiles is how you push production data back into production.
+#
+#   XSOAR_PROFILE=prod make capture ARGS="--dataset gcp_audit_raw --minutes 60"
+#   XSOAR_PROFILE=dev  make replay  CAPTURE=~/xsiam/captures/x.ndjson
+#   XSOAR_PROFILE=dev  make replay  CAPTURE=~/xsiam/captures/x.ndjson ARGS=--commit
+#   XSOAR_PROFILE=dev  make rule-diff CAPTURE=~/xsiam/captures/x.ndjson \
+#                          ARGS="--before before.xql --after after.xql"
+capture: ## Capture a dataset from PROD: make capture ARGS="--dataset X --minutes 60"
+	$(PY) scripts/clone_dataset.py capture $(ARGS)
+
+replay: ## Replay a capture into DEV (dry run; add ARGS=--commit): make replay CAPTURE=path
+	$(PY) scripts/clone_dataset.py replay $(CAPTURE) $(ARGS)
+
+rule-diff: ## Diff a rule change over replayed events: make rule-diff CAPTURE=path ARGS="--before a.xql --after b.xql"
+	$(PY) scripts/clone_dataset.py compare $(CAPTURE) $(ARGS)
 
 # Packs/ sits at the repository root because that is where demisto-sdk expects
 # it: the SDK resolves the content root from git and reads <root>/Packs on

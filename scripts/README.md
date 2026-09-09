@@ -3,12 +3,13 @@
 Standalone tools. Nothing in `xsoar_dev` imports any of them, so each is
 independently removable, and each is runnable on its own without the Makefile.
 
-Every script here is read-only except three: `pull_lookups.py --add/--remove`,
+Every script here is read-only except four: `pull_lookups.py --add/--remove`,
 which edits lookup rows, `edit_list.py --add/--remove`, which edits XSOAR list
-entries, and `test_correlation.py --live`, which writes example events into test
-datasets. All three exceptions are called out in every table below, because
-"which of these can change production" is the first thing you want to know and
-the last thing you want to infer from a `--help`.
+entries, `test_correlation.py --live`, which writes example events into test
+datasets, and `clone_dataset.py replay --commit`, which writes captured
+production events into a second tenant. All four exceptions are called out in
+every table below, because "which of these can change production" is the first
+thing you want to know and the last thing you want to infer from a `--help`.
 
 ## At a glance
 
@@ -22,6 +23,7 @@ the last thing you want to infer from a `--help`.
 | [`build_xsiam_dashboard.py`](build_xsiam_dashboard.py) | Turn the same report YAML into native XSIAM dashboard content | Offline (writes files) |
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
 | [`test_correlation.py`](test_correlation.py) | Test a correlation rule's query against example logs | Offline; tenant with `--live` (**writes events**) |
+| [`clone_dataset.py`](clone_dataset.py) | Capture a dataset from PROD, replay it into DEV, diff a rule change over it | Two tenants: read one, **write the other with `--commit`** |
 | [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
@@ -73,6 +75,105 @@ Content packs live in `Packs/` at the repository root, which is where
 demisto-sdk expects them: it resolves the content root from git and reads
 `<root>/Packs` on import, before it looks at `-i`. Any other location needs a
 shim, and the shim is the part that breaks on the next SDK release.
+
+---
+
+## `clone_dataset.py`
+
+Test a rule change against the events it will actually see. Hand-written
+fixtures ([`test_correlation.py`](test_correlation.py)) prove a query is well
+formed; they cannot tell you that a tightened filter drops four thousand real
+events a day, or that a new exclusion swallows the one alert the rule exists to
+raise. That needs production events and a tenant you are allowed to break.
+
+Three steps, three commands, because each reaches a **different tenant** and a
+single command taking both profiles is how production data gets pushed back into
+production.
+
+```bash
+# 1. capture — reads PROD, spends quota, writes a file outside the repo (0600)
+python scripts/clone_dataset.py capture --dataset gcp_audit_raw \
+    --profile prod --minutes 60 --limit 500 --redact user
+
+# 2. replay — dry run, then the real thing
+python scripts/clone_dataset.py replay ~/xsiam/captures/gcp_audit_raw-<id>.ndjson -p dev
+python scripts/clone_dataset.py replay ~/xsiam/captures/gcp_audit_raw-<id>.ndjson -p dev --commit
+
+# 3. change the rule in DEV, then ask what the change did
+python scripts/clone_dataset.py compare ~/xsiam/captures/gcp_audit_raw-<id>.ndjson \
+    -p dev --before current.xql --after changed.xql
+```
+
+`compare` prints kept / gained / lost counts and the ids of the individual
+events whose classification changed:
+
+```
+  before: 214 row(s)
+  after:  198 row(s)   (-16)
+
+  kept    198 event(s) matched by both
+  gained  0 event(s) the change starts matching
+  lost    16 event(s) the change stops matching
+    lost    20250101T120000-000042
+    lost    20250101T120000-000117
+```
+
+`--fail-on-change` exits non-zero when anything moved, which is the form to run
+in CI on a rule pull request.
+
+### The capture file
+
+A capture is two files: `<name>.ndjson` (the events) and
+`<name>.manifest.json` (where they came from, what was asked for, what was
+redacted, and where they were replayed to). Every step reads the manifest, so
+"which tenant produced these events" is a fact on disk rather than something you
+remember about a filename — and it is what lets `replay` refuse to push a
+capture back into its own tenant.
+
+Both are written to `~/xsiam/captures` at 0600, and the output directory
+refuses anywhere inside the working tree. A capture is a tenant export; the
+[pre-commit guard](../.githooks/pre-commit) is the backstop, not the plan.
+
+### Three things that will bite you
+
+| | What happens | What to do |
+|---|---|---|
+| **`_time` is assigned at ingest** | A capture spanning six hours replays as one instantaneous burst. Any rule keyed on "N events in M minutes" answers differently in DEV for reasons unrelated to your change. | The original value is preserved on every event as `clone_source_time`. To make the tenant honour it, bind a parsing rule to the replay vendor/product ([`new_modeling_rule.py`](new_modeling_rule.py)). `replay` and `compare` warn when a query looks time-window dependent. |
+| **Over ~1,000 rows the tenant streams, and the stream stringifies every scalar** | `443` is captured as `"443"`, replayed as `"443"`, and a rule filtering `port = 443` matches nothing — which looks exactly like a rule bug. | Nothing coerces types back (that is how an account id of `"0012"` becomes `12`). The capture records that it was streamed and every later step says so. Capture under 1,000 rows when types matter. |
+| **`target: datamodel` rules have nothing to read** | Events replayed under a new vendor/product arrive unmodelled, so there are no `xdm.` fields. | Scaffold and upload a modelling rule for the replay vendor/product, or compare `target: raw` queries. |
+
+### Redaction
+
+`--redact FIELD` replaces a value with a stable pseudonym — same input, same
+output, within one capture — so `count() by user` still counts the right number
+of distinct users and a dedup key still dedups. The salt is generated per run
+and never written down, so nothing on disk turns a pseudonym back into a name.
+
+It does **not** preserve literal matches: a rule filtering on a named service
+account will not fire against a capture that redacted it. `--drop FIELD`
+removes a field outright. Both take dotted paths, both are repeatable, and both
+report how many events they actually touched — a redaction that matched nothing
+is almost always a mistyped field name.
+
+### What it refuses to do
+
+* Replay into the tenant the capture came from (`--allow-same-tenant` overrides).
+* Send anything without `--commit`.
+* Capture a query containing `comp`, `join` or `transaction` — those return
+  groups, not events, and there would be nothing to re-ingest.
+* Write a capture anywhere inside the repository.
+* Compare against a dataset that holds no events, which would otherwise report
+  "your change made no difference" for a replay that had not landed yet. It
+  polls for up to `--settle` seconds first.
+
+### Credentials
+
+`capture` and `compare` use the `public_api` key. `replay --commit` needs an
+**ingestion token**, which is a different credential — mint it at
+Settings → Data Sources → Add Data Source → Custom Integrations → HTTP
+Collector, and put it in `~/.xsoar/credentials.yaml` as `ingest_token` under the
+DEV profile (or pass `$XSIAM_INGEST_TOKEN`). Same token `test_correlation.py
+--live` uses.
 
 ---
 
