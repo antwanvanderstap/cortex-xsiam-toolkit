@@ -330,8 +330,13 @@ def assemble(
 
 def render(data: dict[str, Any], template: str) -> str:
     """The page. Deterministic: same data, byte-identical output."""
-    if TOKEN not in template:
-        raise AtlasError(f"template has no {TOKEN} token")
+    # Exactly once. The first draft of the template mentioned the token in its
+    # own header comment, the replace hit the comment, and the page shipped
+    # with `const ATLAS = __ATLAS_DATA__;` still in its script — every test
+    # green, every row invisible. A count is cheaper than remembering that.
+    occurrences = template.count(TOKEN)
+    if occurrences != 1:
+        raise AtlasError(f"template must contain {TOKEN} exactly once, found {occurrences}")
     payload = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     # `</script>` inside a JSON string would end the page's script block early.
     payload = payload.replace("</", "<\\/")
