@@ -281,9 +281,33 @@ def test_a_closing_script_tag_in_help_cannot_break_the_page(tmp_path: Path) -> N
     assert page.count("</script>") == 1
 
 
+def test_the_real_template_carries_the_token_exactly_once() -> None:
+    """The mini template above cannot catch a token leaking into a comment;
+    only the file on disk can. This is the test that would have caught it."""
+    real = bcm.TEMPLATE.read_text(encoding="utf-8")
+    assert real.count(bcm.TOKEN) == 1
+    assert f"const ATLAS = {bcm.TOKEN};" in real
+
+
+def test_the_rendered_page_injects_into_the_script_not_a_comment(tmp_path: Path) -> None:
+    data = bcm.load_sidecar(sidecar(tmp_path, GOOD))
+    page = bcm.build(
+        data, bcm.TEMPLATE.read_text(encoding="utf-8"), runner=lambda _c: None, make_targets=0
+    )
+    assert bcm.TOKEN not in page
+    assert 'const ATLAS = {"' in page
+
+
+def test_a_token_that_appears_twice_is_refused(tmp_path: Path) -> None:
+    data = bcm.load_sidecar(sidecar(tmp_path, GOOD))
+    twice = f"<!-- {bcm.TOKEN} -->" + TEMPLATE
+    with pytest.raises(bcm.AtlasError, match="exactly once, found 2"):
+        bcm.build(data, twice, runner=lambda _c: None, make_targets=0)
+
+
 def test_a_template_without_the_token_is_refused(tmp_path: Path) -> None:
     data = bcm.load_sidecar(sidecar(tmp_path, GOOD))
-    with pytest.raises(bcm.AtlasError, match="token"):
+    with pytest.raises(bcm.AtlasError, match="exactly once, found 0"):
         bcm.build(data, "<title>no token</title>", runner=lambda _c: None, make_targets=0)
 
 
