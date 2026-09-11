@@ -24,6 +24,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
 | [`test_correlation.py`](test_correlation.py) | Test a correlation rule's query against example logs | Offline; tenant with `--live` (**writes events**) |
 | [`clone_dataset.py`](clone_dataset.py) | Capture a dataset from PROD, replay it into DEV, diff a rule change over it | Two tenants: read one, **write the other with `--commit`** |
+| [`build_capability_map.py`](build_capability_map.py) | Build `docs/atlas.html`, the capability map, from `docs/atlas.yaml` and every tool's `--help` | Offline (runs each tool's `--help`; writes one file) |
 | [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
@@ -791,3 +792,36 @@ Lookup contents are asset inventories, user lists and exception tables.
   tree that may be synced or backed up.
 - `--show` puts the same data in your terminal scrollback. That is still tenant
   data.
+
+---
+
+## `build_capability_map.py`
+
+Builds [`docs/atlas.html`](../docs/atlas.html) — a page that answers, for every
+command in this toolkit, the question you ask first: *what will this touch?*
+Open it in a browser. It has task-first workflows, a searchable index with
+every tool's real flags, and the four blast radii (offline / reads / spends
+quota / writes) as the organising axis.
+
+```bash
+make ui          # rebuild the page
+make ui-check    # exit 1 if the committed page is out of date
+```
+
+Two sources, and the split is the point:
+
+* **Flags and their help text** are read from each tool by running its
+  `--help` at build time. They are not transcribed anywhere, so they cannot
+  drift.
+* **Everything a tool cannot say about itself** — its blast radius, what it is
+  for, the workflows that chain tools together — lives in
+  [`docs/atlas.yaml`](../docs/atlas.yaml), hand-written.
+
+Presentation is [`docs/atlas.template.html`](../docs/atlas.template.html).
+The generated `atlas.html` is committed and carries no timestamp, so an
+unchanged build is byte-identical and `make ui-check` is a real drift gate.
+
+Adding a tool is one entry in `atlas.yaml`. Give it `script:` or `module:` so
+its `--help` can be read, or `help: false` plus `flags:` for a tool with no
+argparse. The builder never runs a tool marked `help: false` — that exists for
+`sample_call.py`, where the first argument is an endpoint.

@@ -62,6 +62,7 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 │   ├── find_references.py             # where a string appears across tenant content
 │   ├── test_correlation.py            # correlation rules vs example logs
 │   ├── clone_dataset.py               # PROD dataset -> DEV; diff a rule change over it
+│   ├── build_capability_map.py        # docs/atlas.html from each tool's --help (make ui)
 │   └── example_list_alerts.py         # copy-me sample
 ├── lab/              # a stand-in tenant for testing the connection path
 │   ├── mock_xsiam.py                  # same endpoints, auth and error shapes

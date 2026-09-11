@@ -1,0 +1,305 @@
+# The hand-maintained half of the capability atlas.
+#
+# Everything a tool's own --help can tell you — its flags and their help text —
+# is read from the tool at build time by scripts/build_capability_map.py and is
+# NOT written here. What lives here is what --help cannot say:
+#
+#   * which of the four blast radii a tool has (offline / read / quota / write),
+#     because a tool cannot classify its own consequences
+#   * the one-line purpose, the typical call, and the warning worth reading
+#   * the task-first workflows, which chain tools together
+#
+# Adding a tool: one entry under `tools`. Give it `script:` or `module:` so its
+# --help can be read, or `help: false` plus `flags:` if it has no argparse.
+# `flags:` on a tool that does have --help is only a fallback for when --help
+# cannot be run (a slow import that times out on a laptop); it is ignored
+# whenever the real thing was captured.
+#
+# Rebuild with `make ui`. Check for drift with `make ui-check`.
+
+radii:
+  offline: Offline
+  read: Reads tenant
+  quota: Spends quota
+  write: Writes
+
+workflows:
+  - title: Set up a new machine
+    why: Four commands, in this order. Hooks first — git does not clone them.
+    radius: read
+    steps:
+      - text: Enable the pre-commit guard against committing exports and secrets.
+        command: make hooks
+      - text: Create ~/.xsoar/credentials.yaml, chmod 600, outside the source tree.
+        command: make bootstrap
+      - text: Paste base_url, api_key and api_key_id into the profile.
+        command: $EDITOR ~/.xsoar/credentials.yaml
+      - text: Virtualenv and dependencies.
+        command: make venv
+      - text: Live auth probe. A 403 still counts as a pass — you were identified in order to be refused.
+        command: make test
+
+  - title: Test a rule change against real production events
+    why: Fixtures prove a query is well formed. They cannot tell you a tightened filter drops 4,000 real events a day.
+    radius: write
+    steps:
+      - text: Pull real events out of PROD. Keep --limit under 1000 so scalars stay typed.
+        command: XSOAR_PROFILE=prod make capture ARGS="--dataset gcp_audit_raw --minutes 60 --limit 500 --redact user"
+      - text: See exactly what would be sent to DEV. Sends nothing.
+        command: XSOAR_PROFILE=dev make replay CAPTURE=~/xsiam/captures/x.ndjson
+      - text: Push it. Refuses if the target is the tenant it came from.
+        command: XSOAR_PROFILE=dev make replay CAPTURE=~/xsiam/captures/x.ndjson ARGS=--commit
+      - text: Make the rule change in DEV, then diff old against new over those events.
+        command: XSOAR_PROFILE=dev make rule-diff CAPTURE=~/xsiam/captures/x.ndjson ARGS="--before before.xql --after after.xql"
+
+  - title: Build a new correlation rule
+    why: The query is the easy part. The wrapper — dedup, severity, field mapping — is where rules fail silently.
+    radius: write
+    steps:
+      - text: "Fill the intake first: dedup key, field mapping, exclusion expiry, acceptance criteria."
+        command: $EDITOR rule_creator/INTAKE_TEMPLATE.md
+      - text: "Offline check: which fields does the query read that no example event carries?"
+        command: make correlation FIXTURE=rule_creator/fixtures
+      - text: Push the example events and assert the result. Needs the ingestion token.
+        command: make correlation FIXTURE=rule_creator/fixtures ARGS=--live
+      - text: If the rule reads xdm. fields, scaffold the modeling rule that produces them.
+        command: make new-modeling-rule ARGS="--pack P --name N --dataset d_raw"
+
+  - title: Tune a noisy rule, or action an exemption request
+    why: Change the rule alone and the address stays in the playbook, the list and the integration instance.
+    radius: write
+    steps:
+      - text: Find every place the string appears across tenant content. Spends no quota.
+        command: make search TERMS=searches/group_email.example.yaml
+      - text: Read the deployed rule as it stands today.
+        command: make correlation-edit ARGS="--rule 227 --show"
+      - text: The exemption often lives in a list or a lookup, not the rule.
+        command: make lists ARGS="--match exempt --show"
+      - text: Add the filter with a review date. Prints a diff and the exact payload; sends nothing.
+        command: make correlation-edit ARGS="--rule 227 --add-filter 'filter user != \"svc\"' --expires 2026-12-31"
+      - text: Send it.
+        command: make correlation-edit ARGS="--rule 227 --add-filter '…' --expires 2026-12-31 --commit"
+
+  - title: Understand a queue before writing anything
+    why: Answers "what is actually in this queue?" from an export, with no tenant and no credentials.
+    radius: offline
+    steps:
+      - text: "Profile the export: volumes, dimensions, time distribution, top alert names."
+        command: make analyze FILE=alert_analyzer/sample_alerts.tsv
+      - text: Same profile as a PDF to circulate.
+        command: make report FILE=alerts.csv PDF=alert_profile.pdf
+
+  - title: Ask an LLM about a console screenshot
+    why: OCR and redaction both happen locally. Only scrubbed text is transmitted; the mapping back stays on your laptop.
+    radius: offline
+    steps:
+      - text: Scrub and print what would be sent. Never calls the API.
+        command: python -m xql_creator.agent --clipboard --dry-run
+      - text: Ask the question, then rehydrate the answer locally.
+        command: python -m xql_creator.agent --clipboard -q "why does this rule not fire?"
+
+  - title: Ask the tenant a question
+    why: Quota is metered against what a query scans, so the window is the difference between cheap and expensive.
+    radius: quota
+    steps:
+      - text: Check what is left to spend before a wide query.
+        command: python scripts/run_xql.py --quota
+      - text: Run it. Every run prints what it cost and what remains.
+        command: make xql ARGS='-q "dataset = xdr_data | limit 5" --minutes 60'
+      - text: Is this dataset modelled into XDM, and which fields carry values?
+        command: python scripts/run_xql.py --datamodel panw_ngfw_traffic_raw
+
+  - title: The connection does not work
+    why: Direct it looks like broken DNS; through a proxy it arrives as 502 on CONNECT. Both send you to debug the network.
+    radius: read
+    steps:
+      - text: Which profile and URL is actually loaded? Secrets masked.
+        command: make whoami
+      - text: Work out which proxy macOS would use, and prove it with a real connection.
+        command: make diagnose-proxy ARGS=--probe
+      - text: Probe two hosts identically and diff what differs about reaching them.
+        command: make compare-hosts ARGS="api-a.example api-b.example"
+      - text: "Every layer of one call: CONNECT, TLS, request, reply. Pasteable, credentials masked."
+        command: python scripts/trace_request.py
+      - text: A stand-in tenant you control, including its failure modes.
+        command: make lab
+
+tools:
+  # ---- Rules and datasets --------------------------------------------------
+  - id: clone_dataset.py
+    script: scripts/clone_dataset.py
+    subcommands: [capture, replay, compare]
+    group: Rules and datasets
+    radius: write
+    purpose: Capture a dataset from PROD, replay it into DEV, diff a rule change over it.
+    call: python scripts/clone_dataset.py capture --dataset X -p prod --minutes 60
+    warn: Moves production events onto a second tenant. Refuses a same-tenant replay unless told otherwise.
+
+  - id: test_correlation.py
+    script: scripts/test_correlation.py
+    group: Rules and datasets
+    radius: write
+    purpose: Test a correlation rule's query against example logs. Offline unless --live.
+    call: make correlation FIXTURE=rule_creator/fixtures
+    warn: <b>--live writes events</b> into test datasets on the tenant.
+
+  - id: sigma_to_xql.py
+    script: scripts/sigma_to_xql.py
+    group: Rules and datasets
+    radius: quota
+    purpose: Convert Sigma rules to Cortex XQL, reporting what did not convert.
+    call: make sigma RULES=path/to/rules
+
+  - id: new_modeling_rule.py
+    script: scripts/new_modeling_rule.py
+    group: Rules and datasets
+    radius: offline
+    purpose: Scaffold the three files of an XSIAM modeling rule under Packs/.
+    call: make new-modeling-rule ARGS="--pack P --name N --dataset d_raw"
+
+  - id: rule_creator
+    help: false
+    group: Rules and datasets
+    radius: offline
+    purpose: The intake template that forces dedup key, field mapping and exclusion expiry to be written down before a rule is built.
+    call: $EDITOR rule_creator/INTAKE_TEMPLATE.md
+    flags:
+      - ["", "Plain markdown. No runtime, no dependencies — useful with nothing installed."]
+
+  # ---- Querying the tenant -------------------------------------------------
+  - id: run_xql.py
+    script: scripts/run_xql.py
+    group: Querying the tenant
+    radius: quota
+    purpose: Run an XQL query and report its results and what it cost.
+    call: make xql ARGS='-q "dataset = xdr_data | limit 5"'
+
+  - id: run_report.py
+    script: scripts/run_report.py
+    group: Querying the tenant
+    radius: quota
+    purpose: Run a YAML report of XQL panels; render tables and an HTML dashboard.
+    call: make xql-report REPORT=reports/x.yaml ARGS=--html
+
+  - id: find_references.py
+    script: scripts/find_references.py
+    group: Querying the tenant
+    radius: read
+    purpose: Find every place a string appears in tenant content — rules, playbooks, lists, lookups. No quota.
+    call: make search TERMS=searches/group_email.example.yaml
+
+  - id: build_xsiam_dashboard.py
+    script: scripts/build_xsiam_dashboard.py
+    group: Querying the tenant
+    radius: offline
+    purpose: Turn the same report YAML into native XSIAM dashboard content.
+    call: make dashboard REPORT=reports/x.yaml
+
+  # ---- Lists, lookups and exemptions ---------------------------------------
+  - id: pull_lookups.py
+    script: scripts/pull_lookups.py
+    group: Lists, lookups and exemptions
+    radius: write
+    purpose: List, search, read and edit lookup datasets.
+    call: make lookups ARGS="--lookup NAME --show"
+    warn: Dry run by default; nothing is sent without <b>--commit</b>.
+
+  - id: edit_list.py
+    script: scripts/edit_list.py
+    group: Lists, lookups and exemptions
+    radius: write
+    purpose: List, read and edit XSOAR lists — where an exemption usually lives.
+    call: make lists ARGS="--list NAME --show"
+    warn: Dry run by default; nothing is sent without <b>--commit</b>.
+
+  # ---- Connection and diagnostics ------------------------------------------
+  - id: xsoar_dev.cli
+    module: xsoar_dev.cli
+    subcommands: [whoami, test]
+    group: Connection and diagnostics
+    radius: read
+    purpose: Verify configuration and connectivity. The package's own CLI.
+    call: make whoami
+
+  - id: diagnose_proxy.py
+    script: scripts/diagnose_proxy.py
+    group: Connection and diagnostics
+    radius: read
+    purpose: Work out which proxy macOS would use for the tenant, and prove it.
+    call: make diagnose-proxy ARGS=--probe
+
+  - id: compare_hosts.py
+    script: scripts/compare_hosts.py
+    group: Connection and diagnostics
+    radius: offline
+    purpose: Probe two hosts identically and show what differs about reaching them. TLS handshake only.
+    call: make compare-hosts ARGS="host-a host-b"
+
+  - id: trace_request.py
+    script: scripts/trace_request.py
+    group: Connection and diagnostics
+    radius: read
+    purpose: "Show every layer of one API call: CONNECT, TLS, request, reply."
+    call: python scripts/trace_request.py
+
+  - id: sample_call.py
+    help: false          # no argparse — see the warning
+    group: Connection and diagnostics
+    radius: write
+    purpose: Call any endpoint with any payload and print the raw reply. A scratchpad, not a tool.
+    call: python scripts/sample_call.py quota
+    flags:
+      - ["<endpoint>", "a name from ENDPOINTS, or any route — taken positionally"]
+      - ["<payload>", "JSON request_data, optional"]
+    warn: <b>Does whatever the endpoint does</b> — every call is a POST, and a POST can write. This one has no dry run.
+
+  - id: example_list_alerts.py
+    script: scripts/example_list_alerts.py
+    group: Connection and diagnostics
+    radius: read
+    purpose: Copy-me template showing the request_data shape and paging.
+    call: python scripts/example_list_alerts.py -n 5
+
+  - id: lab/mock_xsiam.py
+    help: false
+    group: Connection and diagnostics
+    radius: offline
+    purpose: A stand-in tenant you control, with the same endpoints, auth and error shapes.
+    call: make lab
+    flags:
+      - ["", "TLS if lab/certs exists — see lab/make_certs.sh"]
+
+  # ---- Offline analysis ----------------------------------------------------
+  - id: alert_analyzer
+    module: alert_analyzer
+    group: Offline analysis
+    radius: offline
+    purpose: "Profile an alert export: volumes, dimensions, time distribution, top alert names."
+    call: make analyze FILE=alerts.tsv
+    flags:   # fallback only; the module's own --help wins when it can be read
+      - ["path", "the export to read (.tsv, .csv, any delimited file)"]
+      - ["--delimiter / --encoding", "force instead of sniffing"]
+      - ["--no-columns / --no-time", "skip the per-column profile or the time distribution"]
+      - ["--json", "emit JSON instead of the text report"]
+
+  - id: asm
+    module: asm
+    subcommands: [rules, alerts]
+    group: Offline analysis
+    radius: read
+    purpose: "Attack Surface Management from the API: the rule configuration, and the alerts those rules raised."
+    call: make asm-alerts ARGS="--days 30 --trend"
+
+  - id: xql_creator
+    module: xql_creator.agent
+    group: Offline analysis
+    radius: offline
+    purpose: Local OCR → local redaction → Claude API → local rehydration. Screenshots never leave the machine.
+    call: python -m xql_creator.agent --clipboard --dry-run
+    warn: "Fails closed: if any denylisted literal survives the scrub, it raises rather than sending."
+    flags:   # fallback only
+      - ["--image PATH / --clipboard", "where the screenshot comes from"]
+      - ["--text / --stdin", "skip OCR, scrub this text"]
+      - ["-q QUESTION", "what to ask about the captured text"]
+      - ["--dry-run", "scrub and print, never call the API"]
+      - ["--no-confirm", "skip the human gate"]

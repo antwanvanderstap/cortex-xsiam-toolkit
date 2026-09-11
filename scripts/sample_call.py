@@ -46,7 +46,11 @@ LIMIT = 4000  # printed characters; the whole reply is still returned
 
 def main() -> int:
     args = sys.argv[1:]
-    if not args:
+    # `--help` is caught before anything else because this script has no
+    # argparse: the first argument is an endpoint, and without this line
+    # `sample_call.py --help` is an authenticated POST to a route named
+    # "--help". Harmless on the tenant, surprising on the laptop.
+    if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         print("names:", ", ".join(ENDPOINTS))
         return 2
