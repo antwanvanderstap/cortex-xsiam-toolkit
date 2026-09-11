@@ -197,6 +197,16 @@ replay: ## Replay a capture into DEV (dry run; add ARGS=--commit): make replay C
 rule-diff: ## Diff a rule change over replayed events: make rule-diff CAPTURE=path ARGS="--before a.xql --after b.xql"
 	$(PY) scripts/clone_dataset.py compare $(CAPTURE) $(ARGS)
 
+# The capability atlas: docs/atlas.html, built from docs/atlas.yaml plus each
+# tool's own --help. The page is committed so that `ui-check` can fail a pull
+# request that renamed a flag without rebuilding it. Never edit atlas.html.
+.PHONY: ui ui-check
+ui: ## Rebuild docs/atlas.html from docs/atlas.yaml and every tool's --help
+	$(PY) scripts/build_capability_map.py
+
+ui-check: ## Fail if docs/atlas.html is out of date (drift gate)
+	$(PY) scripts/build_capability_map.py --check
+
 # Packs/ sits at the repository root because that is where demisto-sdk expects
 # it: the SDK resolves the content root from git and reads <root>/Packs on
 # import. Anywhere else needs a shim, and the shim is the thing that breaks on
