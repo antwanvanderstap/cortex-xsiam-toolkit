@@ -1,0 +1,37 @@
+commonfields:
+  id: GetParentCaseContext
+  version: -1
+name: GetParentCaseContext
+script: ''
+type: python
+subtype: python3
+tags:
+- Utility
+comment: |-
+  Runs on an issue and copies context from that issue's parent case into the issue's own context.
+  A script bound to an issue only sees the issue's context; anything the case enriched is invisible to it. This resolves the parent case id (from the issue object, falling back to core-get-issues) and reads the case context with the server's getContext command.
+enabled: true
+args:
+- name: get_key
+  description: Dotted path into the parent case's context to copy, e.g. AWS.EC2.Instances. Leave empty to copy the whole case context.
+- name: set_key
+  description: Context key on the issue to write the result to.
+  defaultValue: ParentCase
+- name: case_id
+  description: Read this case instead of resolving the parent. For testing, or when the parent is known from elsewhere.
+- name: debug
+  description: Dump the issue object as a table instead of reading the case. Use this to find which field on your tenant holds the parent case id.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'false'
+outputs:
+- contextPath: ParentCase
+  description: The value pulled from the parent case's context. The path changes with the set_key argument.
+scripttarget: 0
+fromversion: 6.10.0
+marketplaces:
+- marketplacev2
+tests:
+- No tests (auto formatted)

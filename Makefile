@@ -29,8 +29,10 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 FIXTURE ?= rule_creator/fixtures
 # Where `make report` writes its PDF.
 PDF ?= alert_profile.pdf
+# The capture (.ndjson) that `make replay` / `make rule-diff` act on.
+CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups xql xql-report dashboard sigma new-modeling-rule correlation lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql xql-report dashboard sigma new-modeling-rule correlation correlation-edit capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -75,6 +77,31 @@ compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.examp
 # writes them to ~/xsiam/output, outside every working tree. See the docstring.
 lookups: ## List/search/read lookups: make lookups ARGS="--lookup NAME --show"
 	$(PY) scripts/pull_lookups.py $(ARGS)
+
+# XSOAR lists: the other place an exemption lives. Same shape as `lookups`,
+# for the other side of the platform — a playbook reads a list, a correlation
+# rule reads a lookup, and a tuning request does not say which. Run `search`
+# first to find out. Dry run by default; nothing is sent without --commit, and
+# a --commit backs the list up to ~/xsiam/output first. See the docstring.
+#   make lists                                          # what lists exist
+#   make lists ARGS="--list NAME --show"
+#   make lists ARGS="--list NAME --remove printscout"    # dry run
+#   make lists ARGS="--list NAME --remove printscout --commit"
+lists: ## List/read/edit XSOAR lists: make lists ARGS="--list NAME --remove VALUE"
+	$(PY) scripts/edit_list.py $(ARGS)
+
+# Where does this string appear in the tenant's *content*? Correlation rules,
+# playbooks, automations, lists, jobs, integration instances and lookup rows —
+# the question you ask before retuning a rule that names one recipient, since
+# the address is usually in the playbook and the list as well. Terms live in a
+# YAML file (see searches/group_email.example.yaml), so re-running the same
+# search after the change is one command. Read-only; spends no XQL quota.
+#   make search TERMS=~/xsiam/searches/group-email-tuning.yaml
+#   make search ARGS='-t "person@corp.example.com" --surface playbooks'
+#   make search TERMS=... ARGS='--skip lookups'   # the slow surface
+TERMS ?=
+search: ## Find a string across tenant content: make search TERMS=file.yaml
+	$(PY) scripts/find_references.py $(if $(TERMS),--terms $(TERMS),) $(ARGS)
 
 # XQL is the only way to ask most questions of a tenant, including whether a
 # dataset is modelled into XDM. Every run reports what it cost.
@@ -150,6 +177,42 @@ new-modeling-rule: ## Scaffold a modeling rule: make new-modeling-rule ARGS="--p
 # ingestion token (not the public_api key). See scripts/README.md.
 correlation: ## Test correlation rules against example logs: make correlation FIXTURE=path ARGS=--live
 	$(PY) scripts/test_correlation.py $(FIXTURE) $(ARGS)
+
+# Change a deployed rule's XQL. Reads the whole rule, edits one key, writes the
+# whole rule back — a partial body on an insert-or-update route drops every
+# field it omits. Dry run by default: it prints a diff and the exact payload
+# and sends nothing without --commit AND an --endpoint confirmed by --probe.
+correlation-edit: ## Edit a deployed correlation rule: make correlation-edit ARGS="--rule 227 --show"
+	$(PY) scripts/update_correlation.py $(ARGS)
+
+# The PROD -> DEV loop: capture real events from one tenant, replay them into
+# another, and diff a rule change over them. Each step is a separate target
+# because each reaches a DIFFERENT tenant, and a single target taking both
+# profiles is how you push production data back into production.
+#
+#   XSOAR_PROFILE=prod make capture ARGS="--dataset gcp_audit_raw --minutes 60"
+#   XSOAR_PROFILE=dev  make replay  CAPTURE=~/xsiam/captures/x.ndjson
+#   XSOAR_PROFILE=dev  make replay  CAPTURE=~/xsiam/captures/x.ndjson ARGS=--commit
+#   XSOAR_PROFILE=dev  make rule-diff CAPTURE=~/xsiam/captures/x.ndjson \
+#                          ARGS="--before before.xql --after after.xql"
+capture: ## Capture a dataset from PROD: make capture ARGS="--dataset X --minutes 60"
+	$(PY) scripts/clone_dataset.py capture $(ARGS)
+
+replay: ## Replay a capture into DEV (dry run; add ARGS=--commit): make replay CAPTURE=path
+	$(PY) scripts/clone_dataset.py replay $(CAPTURE) $(ARGS)
+
+rule-diff: ## Diff a rule change over replayed events: make rule-diff CAPTURE=path ARGS="--before a.xql --after b.xql"
+	$(PY) scripts/clone_dataset.py compare $(CAPTURE) $(ARGS)
+
+# The capability atlas: docs/atlas.html, built from docs/atlas.yaml plus each
+# tool's own --help. The page is committed so that `ui-check` can fail a pull
+# request that renamed a flag without rebuilding it. Never edit atlas.html.
+.PHONY: ui ui-check
+ui: ## Rebuild docs/atlas.html from docs/atlas.yaml and every tool's --help
+	$(PY) scripts/build_capability_map.py
+
+ui-check: ## Fail if docs/atlas.html is out of date (drift gate)
+	$(PY) scripts/build_capability_map.py --check
 
 # Packs/ sits at the repository root because that is where demisto-sdk expects
 # it: the SDK resolves the content root from git and reads <root>/Packs on

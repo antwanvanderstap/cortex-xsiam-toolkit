@@ -1,0 +1,407 @@
+<!-- Template for docs/atlas.html. scripts/build_capability_map.py replaces the
+     data token on the `const ATLAS =` line with JSON and writes the result.
+     Edit THIS file for presentation; edit docs/atlas.yaml for content. Never
+     edit atlas.html. The token must appear exactly once, and only there. -->
+<title>XSIAM Toolkit Atlas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --ground:      #F2F3F7;
+    --surface:     #FFFFFF;
+    --surface-2:   #EAECF3;
+    --ink:         #12141C;
+    --ink-2:       #333849;
+    --muted:       #5A5F72;
+    --rule:        #DBDEE8;
+    --rule-soft:   #E7E9F1;
+    --accent:      #3340B8;
+    --accent-soft: #E6E8FA;
+    --accent-ink:  #2A35A0;
+
+    --r-offline:   #6B7280;
+    --r-offline-bg:#E9EBEF;
+    --r-read:      #3F6285;
+    --r-read-bg:   #E2EAF2;
+    --r-quota:     #96620A;
+    --r-quota-bg:  #F7EBD5;
+    --r-write:     #A93520;
+    --r-write-bg:  #F8E3DE;
+
+    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --cond: "IBM Plex Sans Condensed", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  :root:not([data-theme="light"]) { color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ground: #0E0F14; --surface: #171922; --surface-2: #1E2130;
+      --ink: #E9EAF2; --ink-2: #C3C7D6; --muted: #949AB0;
+      --rule: #2A2E3C; --rule-soft: #232733;
+      --accent: #98A0FF; --accent-soft: #232842; --accent-ink: #B4BAFF;
+      --r-offline: #9AA1B0; --r-offline-bg: #232733;
+      --r-read: #8FB0D0; --r-read-bg: #1C2735;
+      --r-quota: #E2A93C; --r-quota-bg: #2E2515;
+      --r-write: #F2856C; --r-write-bg: #33201B;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0E0F14; --surface: #171922; --surface-2: #1E2130;
+    --ink: #E9EAF2; --ink-2: #C3C7D6; --muted: #949AB0;
+    --rule: #2A2E3C; --rule-soft: #232733;
+    --accent: #98A0FF; --accent-soft: #232842; --accent-ink: #B4BAFF;
+    --r-offline: #9AA1B0; --r-offline-bg: #232733;
+    --r-read: #8FB0D0; --r-read-bg: #1C2735;
+    --r-quota: #E2A93C; --r-quota-bg: #2E2515;
+    --r-write: #F2856C; --r-write-bg: #33201B;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--ground); color: var(--ink);
+    font-family: var(--sans); font-size: 15px; line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px 96px; }
+
+  header { padding: 44px 0 22px; }
+  .eyebrow { font-family: var(--cond); text-transform: uppercase; letter-spacing: .13em; font-size: 11.5px; color: var(--muted); margin: 0 0 10px; }
+  h1 { font-size: clamp(30px, 4.4vw, 44px); line-height: 1.08; letter-spacing: -.022em; font-weight: 700; margin: 0 0 12px; text-wrap: balance; }
+  .lede { margin: 0; max-width: 64ch; color: var(--ink-2); font-size: 16.5px; }
+  .lede b { font-weight: 600; color: var(--ink); }
+
+  .counts { display: flex; flex-wrap: wrap; gap: 26px; margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  .count .n { font-family: var(--mono); font-weight: 600; font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; display: block; line-height: 1.2; }
+  .count .l { font-family: var(--cond); text-transform: uppercase; letter-spacing: .1em; font-size: 10.5px; color: var(--muted); }
+
+  .controls {
+    position: sticky; top: 0; z-index: 20; background: var(--ground);
+    padding: 14px 0 12px; border-bottom: 1px solid var(--rule);
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  }
+  .search {
+    flex: 1 1 250px; min-width: 200px; font-family: var(--mono); font-size: 13px;
+    padding: 9px 12px; background: var(--surface); color: var(--ink);
+    border: 1px solid var(--rule); border-radius: 6px;
+  }
+  .search::placeholder { color: var(--muted); }
+  .search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-family: var(--cond); text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; font-weight: 600;
+    padding: 7px 11px; border-radius: 999px; cursor: pointer; border: 1px solid var(--rule);
+    background: var(--surface); color: var(--muted); display: inline-flex; align-items: center; gap: 6px;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--ink); }
+  .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .chip[data-r="offline"][aria-pressed="true"] { background: var(--r-offline); border-color: var(--r-offline); color: #fff; }
+  .chip[data-r="read"][aria-pressed="true"]    { background: var(--r-read);    border-color: var(--r-read);    color: #fff; }
+  .chip[data-r="quota"][aria-pressed="true"]   { background: var(--r-quota);   border-color: var(--r-quota);   color: #fff; }
+  .chip[data-r="write"][aria-pressed="true"]   { background: var(--r-write);   border-color: var(--r-write);   color: #fff; }
+
+  section { margin-top: 46px; }
+  .s-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; flex-wrap: wrap; }
+  h2 { font-size: 21px; letter-spacing: -.015em; font-weight: 700; margin: 0; text-wrap: balance; }
+  .s-note { margin: 0 0 20px; color: var(--muted); font-size: 14px; max-width: 68ch; }
+
+  .flows { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+  .flow { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 18px 18px 16px; display: flex; flex-direction: column; }
+  .flow h3 { margin: 0 0 3px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  .flow .why { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; }
+  ol.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; counter-reset: s; }
+  ol.steps > li { counter-increment: s; display: grid; grid-template-columns: 20px 1fr; gap: 10px; align-items: start; }
+  ol.steps > li::before {
+    content: counter(s); font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--muted);
+    background: var(--surface-2); border-radius: 4px; height: 19px;
+    display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums;
+  }
+  .step-b { min-width: 0; }
+  .step-t { font-size: 13.5px; color: var(--ink-2); }
+
+  .cmd {
+    display: flex; align-items: flex-start; gap: 8px; margin-top: 5px;
+    background: var(--surface-2); border: 1px solid var(--rule-soft); border-radius: 5px;
+    padding: 7px 8px 7px 10px; overflow-x: auto;
+  }
+  .cmd code { font-family: var(--mono); font-size: 12.2px; line-height: 1.5; color: var(--ink); white-space: pre; flex: 1; }
+  .copy {
+    flex: none; font-family: var(--cond); text-transform: uppercase; letter-spacing: .07em; font-size: 9.5px; font-weight: 600;
+    border: 1px solid var(--rule); background: var(--surface); color: var(--muted); border-radius: 4px; padding: 3px 6px; cursor: pointer;
+    position: sticky; right: 0;
+  }
+  .copy:hover { color: var(--accent); border-color: var(--accent); }
+  .copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .copy[data-done="1"] { color: var(--r-read); border-color: var(--r-read); }
+
+  .index { display: flex; flex-direction: column; gap: 7px; }
+  .grp { font-family: var(--cond); text-transform: uppercase; letter-spacing: .12em; font-size: 10.5px; color: var(--muted); margin: 22px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+  .grp:first-child { margin-top: 0; }
+
+  .tool { background: var(--surface); border: 1px solid var(--rule); border-left-width: 3px; border-radius: 7px; overflow: hidden; }
+  .tool[data-r="offline"] { border-left-color: var(--r-offline); }
+  .tool[data-r="read"]    { border-left-color: var(--r-read); }
+  .tool[data-r="quota"]   { border-left-color: var(--r-quota); }
+  .tool[data-r="write"]   { border-left-width: 5px; border-left-color: var(--r-write); }
+
+  .tool-hd {
+    width: 100%; text-align: left; background: none; border: 0; font: inherit; color: inherit; cursor: pointer;
+    padding: 13px 14px; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 14px; align-items: center;
+  }
+  .tool-hd:hover { background: var(--surface-2); }
+  .tool-hd:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tool-name { font-family: var(--mono); font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .tool-name .caret { color: var(--muted); font-size: 10px; transition: transform .15s ease; flex: none; }
+  .tool.open .caret { transform: rotate(90deg); }
+  .tool-purpose { grid-column: 1; color: var(--muted); font-size: 13.5px; }
+
+  .pill {
+    font-family: var(--cond); text-transform: uppercase; letter-spacing: .08em; font-size: 9.5px; font-weight: 600;
+    padding: 4px 8px; border-radius: 999px; white-space: nowrap; grid-row: 1 / span 2; align-self: center;
+  }
+  .pill[data-r="offline"] { background: var(--r-offline-bg); color: var(--r-offline); }
+  .pill[data-r="read"]    { background: var(--r-read-bg);    color: var(--r-read); }
+  .pill[data-r="quota"]   { background: var(--r-quota-bg);   color: var(--r-quota); }
+  .pill[data-r="write"]   { background: var(--r-write-bg);   color: var(--r-write); border: 1px solid var(--r-write); }
+
+  .tool-body { display: none; padding: 0 14px 15px; border-top: 1px solid var(--rule-soft); }
+  .tool.open .tool-body { display: block; }
+  .tool-body .lbl { font-family: var(--cond); text-transform: uppercase; letter-spacing: .1em; font-size: 10px; color: var(--muted); margin: 14px 0 6px; }
+  .tool-body .lbl small { text-transform: none; letter-spacing: 0; font-family: var(--sans); font-weight: 400; margin-left: 6px; }
+  .flags { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px,1fr)); gap: 3px 20px; margin: 0; }
+  .flag { display: grid; grid-template-columns: auto 1fr; gap: 9px; padding: 3px 0; font-size: 13px; align-items: baseline; }
+  .flag code { font-family: var(--mono); font-size: 12px; color: var(--accent-ink); white-space: nowrap; }
+  .flag span { color: var(--muted); }
+  .sub { margin-top: 10px; }
+  .sub-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; margin: 8px 0 2px; }
+  .sub-name span { font-family: var(--sans); font-weight: 400; color: var(--muted); font-size: 13px; }
+  .epilog { margin: 12px 0 0; font-size: 12.8px; color: var(--muted); font-style: italic; }
+
+  .warn { margin-top: 13px; padding: 10px 12px; background: var(--r-write-bg); border-radius: 6px; font-size: 13px; color: var(--ink-2); border-left: 3px solid var(--r-write); }
+  .warn b { color: var(--r-write); font-weight: 600; }
+
+  .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px,1fr)); gap: 10px; }
+  .leg { background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid; border-radius: 7px; padding: 12px 14px; }
+  .leg[data-r="offline"] { border-left-color: var(--r-offline); }
+  .leg[data-r="read"]    { border-left-color: var(--r-read); }
+  .leg[data-r="quota"]   { border-left-color: var(--r-quota); }
+  .leg[data-r="write"]   { border-left-color: var(--r-write); }
+  .leg h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+  .leg p { margin: 0; font-size: 13px; color: var(--muted); }
+
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px,1fr)); gap: 14px; }
+  .note { background: var(--surface); border: 1px solid var(--rule); border-radius: 7px; padding: 16px 17px; }
+  .note h4 { margin: 0 0 7px; font-size: 14.5px; font-weight: 600; }
+  .note p { margin: 0 0 9px; font-size: 13.5px; color: var(--ink-2); }
+  .note p:last-child { margin-bottom: 0; }
+  .note code, .inl { font-family: var(--mono); font-size: 12.3px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+
+  .empty { padding: 30px 0; color: var(--muted); font-size: 14px; }
+
+  footer { margin-top: 54px; padding-top: 18px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 12.8px; display: flex; flex-wrap: wrap; gap: 8px 22px; justify-content: space-between; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<div class="wrap">
+<header>
+  <p class="eyebrow">Cortex XSIAM · internal tooling</p>
+  <h1>XSIAM Toolkit Atlas</h1>
+  <p class="lede">Every command in the toolkit, sorted by the question you ask first: <b>what will this touch?</b> Start from a task, or search the index. Nothing here runs anything — it hands you the exact line to paste.</p>
+  <div class="counts">
+    <div class="count"><span class="n" id="c-tools">0</span><span class="l">commands</span></div>
+    <div class="count"><span class="n" id="c-flows">0</span><span class="l">workflows</span></div>
+    <div class="count"><span class="n" id="c-write">0</span><span class="l">can change a tenant</span></div>
+    <div class="count"><span class="n" id="c-make">0</span><span class="l">make targets</span></div>
+  </div>
+</header>
+
+<div class="controls">
+  <input class="search" id="q" type="search" placeholder="search: quota, lookup, redact, --commit …" aria-label="Search commands and workflows">
+  <div class="chips" id="chips" role="group" aria-label="Filter by blast radius">
+    <button class="chip" data-r="offline" aria-pressed="false"><span class="dot"></span>Offline</button>
+    <button class="chip" data-r="read"    aria-pressed="false"><span class="dot"></span>Reads tenant</button>
+    <button class="chip" data-r="quota"   aria-pressed="false"><span class="dot"></span>Spends quota</button>
+    <button class="chip" data-r="write"   aria-pressed="false"><span class="dot"></span>Writes</button>
+  </div>
+</div>
+
+<section id="sec-legend">
+  <div class="s-head"><h2>The four blast radii</h2></div>
+  <p class="s-note">This is the axis the repo's own README leads with. Colour and stripe weight encode it everywhere on this page.</p>
+  <div class="legend">
+    <div class="leg" data-r="offline"><h4>Offline</h4><p>No tenant, no credentials, no network. Safe against an export you were handed.</p></div>
+    <div class="leg" data-r="read"><h4>Reads the tenant</h4><p>Authenticated reads. No XQL quota is spent — content, not events.</p></div>
+    <div class="leg" data-r="quota"><h4>Spends quota</h4><p>Runs XQL. Quota is metered against what the query <em>scans</em>, so the time window is the cost.</p></div>
+    <div class="leg" data-r="write"><h4>Changes the tenant</h4><p>Dry run by default; nothing is sent without <code class="inl">--commit</code>. One exception, flagged below.</p></div>
+  </div>
+</section>
+
+<section id="sec-flows">
+  <div class="s-head"><h2>Start from a task</h2></div>
+  <p class="s-note">The things people actually come to this toolkit to do. Steps are numbered because they are genuinely ordered — each depends on the one before.</p>
+  <div class="flows" id="flows"></div>
+  <p class="empty" id="flows-empty" hidden>No workflow matches that filter.</p>
+</section>
+
+<section id="sec-index">
+  <div class="s-head"><h2>Every command</h2></div>
+  <p class="s-note">Click a row for its flags. Where a tool has <code class="inl">--help</code>, the flags were read from it when this page was built; a row says so if they could not be.</p>
+  <div class="index" id="index"></div>
+  <p class="empty" id="index-empty" hidden>Nothing matches that filter.</p>
+</section>
+
+<section id="sec-notes">
+  <div class="s-head"><h2>Things that bite</h2></div>
+  <p class="s-note">Each of these has cost someone an afternoon.</p>
+  <div class="notes">
+    <div class="note">
+      <h4>Two different credentials</h4>
+      <p>The <code>api_key</code> in <code>~/.xsoar/credentials.yaml</code> <em>reads</em> a tenant. Pushing events in needs an <code>ingest_token</code> — a separate credential from Settings → Data Sources → Custom Integrations → HTTP Collector.</p>
+      <p>Only <code>test_correlation.py --live</code> and <code>clone_dataset.py replay --commit</code> use it.</p>
+    </div>
+    <div class="note">
+      <h4><code>_time</code> is assigned at ingest</h4>
+      <p>Events pushed through the collector are stamped when they <em>arrive</em>, not when they happened. A six-hour capture replays as one instantaneous burst, so any "N events in M minutes" rule answers differently in DEV for reasons unrelated to your change.</p>
+      <p>The fix is a parsing rule bound to the replay vendor/product — not a fixture edit.</p>
+    </div>
+    <div class="note">
+      <h4>Over ~1,000 rows, scalars become strings</h4>
+      <p>The tenant stops inlining results and streams them, and the stream renders every scalar as a string: <code>443</code> arrives as <code>"443"</code>. A rule filtering a numeric field then matches nothing, which looks exactly like a rule bug.</p>
+      <p>Nothing coerces types back — that is how an account id of <code>"0012"</code> becomes <code>12</code>.</p>
+    </div>
+    <div class="note">
+      <h4>Hooks are not cloned</h4>
+      <p>Run <code>make hooks</code> once per clone. Until you do, the guard in <code>.githooks/pre-commit</code> is inert and nothing stops a tenant export — live hostnames, usernames, asset names — entering the history.</p>
+    </div>
+    <div class="note">
+      <h4>Editable install silently fails on a managed Mac</h4>
+      <p><code>pip install -e .</code> reports success and the import still fails. CPython skips <code>.pth</code> files carrying the macOS <code>UF_HIDDEN</code> flag, which something re-applies within seconds.</p>
+      <p>Nothing depends on it: every script puts <code>src/</code> on the path itself.</p>
+    </div>
+    <div class="note">
+      <h4>Python version</h4>
+      <p><code>demisto-sdk</code> supports Python ≤ 3.11. Build the venv with an explicit interpreter — <code>make venv PYTHON=/opt/homebrew/bin/python3.11</code> — rather than pushing the SDK past what it supports. Everything else runs on 3.11+.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>Built by <code class="inl">make ui</code> from <code class="inl">docs/atlas.yaml</code> and each tool's own <code class="inl">--help</code></span>
+  <span>Credentials never live in the repo — <code class="inl">~/.xsoar/credentials.yaml</code></span>
+</footer>
+</div>
+
+<script>
+const ATLAS = __ATLAS_DATA__;
+const WORKFLOWS = ATLAS.workflows;
+const TOOLS = ATLAS.tools;
+const LABEL = ATLAS.radii;
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+const cmdBlock = c => `<div class="cmd"><code>${esc(c)}</code><button class="copy" type="button" data-c="${esc(c)}">Copy</button></div>`;
+const flagRows = f => (f || []).map(([k, v]) => `<div class="flag"><code>${esc(k)}</code><span>${esc(v)}</span></div>`).join("");
+
+document.getElementById("flows").innerHTML = WORKFLOWS.map(w => `
+  <article class="flow" data-r="${w.radius}" data-text="${esc((w.title + " " + w.why + " " + w.steps.map(s => s.text + " " + s.command).join(" ")).toLowerCase())}">
+    <h3>${esc(w.title)}</h3>
+    <p class="why">${esc(w.why)}</p>
+    <ol class="steps">
+      ${w.steps.map(s => `<li><div class="step-b"><div class="step-t">${esc(s.text)}</div>${cmdBlock(s.command)}</div></li>`).join("")}
+    </ol>
+  </article>`).join("");
+
+let html = "", lastG = null;
+for (const t of TOOLS) {
+  if (t.group !== lastG) { html += `<div class="grp">${esc(t.group)}</div>`; lastG = t.group; }
+  const searchable = [t.id, t.purpose, ...(t.flags || []).flat(), ...(t.subcommands || []).flatMap(s => [s.name, s.help, ...(s.flags || []).flat()])].join(" ").toLowerCase();
+  const source = t.verified ? "" : `<small>flags not read from --help — from docs/atlas.yaml</small>`;
+  const subs = (t.subcommands || []).map(s => `
+      <div class="sub"><div class="sub-name">${esc(s.name)} <span>${esc(s.help || "")}</span></div><div class="flags">${flagRows(s.flags)}</div></div>`).join("");
+  html += `
+  <div class="tool" data-r="${t.radius}" data-text="${esc(searchable)}">
+    <button class="tool-hd" type="button" aria-expanded="false">
+      <span class="tool-name"><span class="caret">▶</span>${esc(t.id)}</span>
+      <span class="pill" data-r="${t.radius}">${esc(LABEL[t.radius])}</span>
+      <span class="tool-purpose">${esc(t.purpose)}</span>
+    </button>
+    <div class="tool-body">
+      <div class="lbl">Typical call</div>
+      ${cmdBlock(t.call)}
+      ${(t.flags && t.flags.length) ? `<div class="lbl">Options${source}</div><div class="flags">${flagRows(t.flags)}</div>` : ""}
+      ${subs ? `<div class="lbl">Subcommands${source}</div>${subs}` : ""}
+      ${t.note ? `<p class="epilog">${esc(t.note)}</p>` : ""}
+      ${t.warn ? `<div class="warn">${t.warn}</div>` : ""}
+    </div>
+  </div>`;
+}
+document.getElementById("index").innerHTML = html;
+
+document.getElementById("c-tools").textContent = TOOLS.length;
+document.getElementById("c-flows").textContent = WORKFLOWS.length;
+document.getElementById("c-write").textContent = TOOLS.filter(t => t.radius === "write").length;
+document.getElementById("c-make").textContent = ATLAS.make_targets;
+
+document.getElementById("index").addEventListener("click", e => {
+  const hd = e.target.closest(".tool-hd");
+  if (!hd || e.target.closest(".copy")) return;
+  const tool = hd.closest(".tool");
+  const open = tool.classList.toggle("open");
+  hd.setAttribute("aria-expanded", open ? "true" : "false");
+});
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest(".copy");
+  if (!b) return;
+  e.stopPropagation();
+  const text = b.dataset.c;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch (_) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (_) { ok = false; }
+  }
+  b.textContent = ok ? "Copied" : "Select it";
+  b.dataset.done = ok ? "1" : "";
+  setTimeout(() => { b.textContent = "Copy"; b.dataset.done = ""; }, 1600);
+});
+
+const active = new Set();
+const q = document.getElementById("q");
+function apply() {
+  const term = q.value.trim().toLowerCase();
+  let flows = 0, tools = 0;
+  for (const el of document.querySelectorAll(".flow, .tool")) {
+    const show = (active.size === 0 || active.has(el.dataset.r)) && (!term || el.dataset.text.includes(term));
+    el.hidden = !show;
+    if (show) el.classList.contains("flow") ? flows++ : tools++;
+  }
+  let seen = null; const keep = new Map();
+  for (const el of document.querySelectorAll("#index > *")) {
+    if (el.classList.contains("grp")) { seen = el; keep.set(el, false); }
+    else if (!el.hidden && seen) keep.set(seen, true);
+  }
+  for (const [g, v] of keep) g.hidden = !v;
+  document.getElementById("flows-empty").hidden = flows > 0;
+  document.getElementById("index-empty").hidden = tools > 0;
+}
+document.getElementById("chips").addEventListener("click", e => {
+  const c = e.target.closest(".chip");
+  if (!c) return;
+  const r = c.dataset.r;
+  if (active.has(r)) { active.delete(r); c.setAttribute("aria-pressed", "false"); }
+  else { active.add(r); c.setAttribute("aria-pressed", "true"); }
+  apply();
+});
+q.addEventListener("input", apply);
+apply();
+</script>

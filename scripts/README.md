@@ -3,22 +3,29 @@
 Standalone tools. Nothing in `xsoar_dev` imports any of them, so each is
 independently removable, and each is runnable on its own without the Makefile.
 
-Every script here is read-only except two: `pull_lookups.py --add/--remove`,
-which edits lookup rows, and `test_correlation.py --live`, which writes example
-events into test datasets. Both exceptions are called out in every table below,
-because "which of these can change production" is the first thing you want to
-know and the last thing you want to infer from a `--help`.
+Every script here is read-only except four: `pull_lookups.py --add/--remove`,
+which edits lookup rows, `edit_list.py --add/--remove`, which edits XSOAR list
+entries, `test_correlation.py --live`, which writes example events into test
+datasets, and `clone_dataset.py replay --commit`, which writes captured
+production events into a second tenant. All four exceptions are called out in
+every table below, because "which of these can change production" is the first
+thing you want to know and the last thing you want to infer from a `--help`.
 
 ## At a glance
 
 | Command | What it does | Reaches |
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
+| [`edit_list.py`](edit_list.py) | List, read and edit XSOAR lists — where an exemption usually lives | Tenant — **read, and write with `--commit`** |
+| [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL, by round-trip | Tenant — **read, and write with `--commit`** |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
+| [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
 | [`build_xsiam_dashboard.py`](build_xsiam_dashboard.py) | Turn the same report YAML into native XSIAM dashboard content | Offline (writes files) |
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
 | [`test_correlation.py`](test_correlation.py) | Test a correlation rule's query against example logs | Offline; tenant with `--live` (**writes events**) |
+| [`clone_dataset.py`](clone_dataset.py) | Capture a dataset from PROD, replay it into DEV, diff a rule change over it | Two tenants: read one, **write the other with `--commit`** |
+| [`build_capability_map.py`](build_capability_map.py) | Build `docs/atlas.html`, the capability map, from `docs/atlas.yaml` and every tool's `--help` | Offline (runs each tool's `--help`; writes one file) |
 | [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
@@ -71,6 +78,104 @@ demisto-sdk expects them: it resolves the content root from git and reads
 `<root>/Packs` on import, before it looks at `-i`. Any other location needs a
 shim, and the shim is the part that breaks on the next SDK release.
 
+---
+
+## `clone_dataset.py`
+
+Test a rule change against the events it will actually see. Hand-written
+fixtures ([`test_correlation.py`](test_correlation.py)) prove a query is well
+formed; they cannot tell you that a tightened filter drops four thousand real
+events a day, or that a new exclusion swallows the one alert the rule exists to
+raise. That needs production events and a tenant you are allowed to break.
+
+Three steps, three commands, because each reaches a **different tenant** and a
+single command taking both profiles is how production data gets pushed back into
+production.
+
+```bash
+# 1. capture — reads PROD, spends quota, writes a file outside the repo (0600)
+python scripts/clone_dataset.py capture --dataset gcp_audit_raw \
+    --profile prod --minutes 60 --limit 500 --redact user
+
+# 2. replay — dry run, then the real thing
+python scripts/clone_dataset.py replay ~/xsiam/captures/gcp_audit_raw-<id>.ndjson -p dev
+python scripts/clone_dataset.py replay ~/xsiam/captures/gcp_audit_raw-<id>.ndjson -p dev --commit
+
+# 3. change the rule in DEV, then ask what the change did
+python scripts/clone_dataset.py compare ~/xsiam/captures/gcp_audit_raw-<id>.ndjson \
+    -p dev --before current.xql --after changed.xql
+```
+
+`compare` prints kept / gained / lost counts and the ids of the individual
+events whose classification changed:
+
+```
+  before: 214 row(s)
+  after:  198 row(s)   (-16)
+
+  kept    198 event(s) matched by both
+  gained  0 event(s) the change starts matching
+  lost    16 event(s) the change stops matching
+    lost    20250101T120000-000042
+    lost    20250101T120000-000117
+```
+
+`--fail-on-change` exits non-zero when anything moved, which is the form to run
+in CI on a rule pull request.
+
+### The capture file
+
+A capture is two files: `<name>.ndjson` (the events) and
+`<name>.manifest.json` (where they came from, what was asked for, what was
+redacted, and where they were replayed to). Every step reads the manifest, so
+"which tenant produced these events" is a fact on disk rather than something you
+remember about a filename — and it is what lets `replay` refuse to push a
+capture back into its own tenant.
+
+Both are written to `~/xsiam/captures` at 0600, and the output directory
+refuses anywhere inside the working tree. A capture is a tenant export; the
+[pre-commit guard](../.githooks/pre-commit) is the backstop, not the plan.
+
+### Three things that will bite you
+
+| | What happens | What to do |
+|---|---|---|
+| **`_time` is assigned at ingest** | A capture spanning six hours replays as one instantaneous burst. Any rule keyed on "N events in M minutes" answers differently in DEV for reasons unrelated to your change. | The original value is preserved on every event as `clone_source_time`. To make the tenant honour it, bind a parsing rule to the replay vendor/product ([`new_modeling_rule.py`](new_modeling_rule.py)). `replay` and `compare` warn when a query looks time-window dependent. |
+| **Over ~1,000 rows the tenant streams, and the stream stringifies every scalar** | `443` is captured as `"443"`, replayed as `"443"`, and a rule filtering `port = 443` matches nothing — which looks exactly like a rule bug. | Nothing coerces types back (that is how an account id of `"0012"` becomes `12`). The capture records that it was streamed and every later step says so. Capture under 1,000 rows when types matter. |
+| **`target: datamodel` rules have nothing to read** | Events replayed under a new vendor/product arrive unmodelled, so there are no `xdm.` fields. | Scaffold and upload a modelling rule for the replay vendor/product, or compare `target: raw` queries. |
+
+### Redaction
+
+`--redact FIELD` replaces a value with a stable pseudonym — same input, same
+output, within one capture — so `count() by user` still counts the right number
+of distinct users and a dedup key still dedups. The salt is generated per run
+and never written down, so nothing on disk turns a pseudonym back into a name.
+
+It does **not** preserve literal matches: a rule filtering on a named service
+account will not fire against a capture that redacted it. `--drop FIELD`
+removes a field outright. Both take dotted paths, both are repeatable, and both
+report how many events they actually touched — a redaction that matched nothing
+is almost always a mistyped field name.
+
+### What it refuses to do
+
+* Replay into the tenant the capture came from (`--allow-same-tenant` overrides).
+* Send anything without `--commit`.
+* Capture a query containing `comp`, `join` or `transaction` — those return
+  groups, not events, and there would be nothing to re-ingest.
+* Write a capture anywhere inside the repository.
+* Compare against a dataset that holds no events, which would otherwise report
+  "your change made no difference" for a replay that had not landed yet. It
+  polls for up to `--settle` seconds first.
+
+### Credentials
+
+`capture` and `compare` use the `public_api` key. `replay --commit` needs an
+**ingestion token**, which is a different credential — mint it at
+Settings → Data Sources → Add Data Source → Custom Integrations → HTTP
+Collector, and put it in `~/.xsoar/credentials.yaml` as `ingest_token` under the
+DEV profile (or pass `$XSIAM_INGEST_TOKEN`). Same token `test_correlation.py
+--live` uses.
 ---
 
 ## `pull_lookups.py`
@@ -127,6 +232,284 @@ never sent back.
 
 Endpoints used: `xql/get_datasets`, `xql/lookups/get_data`,
 `xql/lookups/add_data`, `xql/lookups/remove_data`, `correlations/get`.
+
+---
+
+## `edit_list.py`
+
+Lists the tenant's **XSOAR lists**, reads their entries, and adds or removes one.
+The counterpart to `pull_lookups.py` for the other side of the platform: a
+correlation rule reads a lookup, a playbook reads a list, and a tuning request
+does not say which. Run `find_references.py` first to find out.
+
+The case it exists for: a playbook auto-closes incidents, a named asset is
+exempt from that so its tickets stay open, and the request is to remove the
+exemption. The exemption is an entry in the list the playbook reads.
+
+```bash
+python scripts/edit_list.py                              # what lists exist
+python scripts/edit_list.py --match autoclose            # find one by name
+python scripts/edit_list.py --list NAME --show           # read its entries
+python scripts/edit_list.py --list NAME --remove printscout            # dry run
+python scripts/edit_list.py --list NAME --remove printscout --commit
+```
+
+### Selecting and reading
+
+| Argument | Description |
+|---|---|
+| `--list NAME` | The list, by exact name **or** id, matched case-insensitively. Required for `--add`/`--remove`. A near-miss prints the names that contain it rather than reporting absence. |
+| `--match TEXT` | Only show lists whose name contains TEXT, case-insensitive. |
+| `--show` | Print the list's entries. |
+| `--limit N` | Entries to print with `--show`; default 40, `0` for all. |
+| `--out DIR` | Write the list as JSON. Directory is 0700, files 0600; writing inside the repo is refused. |
+| `-p, --profile NAME` | Profile from `~/.xsoar/credentials.yaml`. |
+
+### Changing — dry run by default
+
+| Argument | Description |
+|---|---|
+| `--add ENTRY` | Add one entry at the end. A no-op if it is already there. |
+| `--remove ENTRY` | Remove the entry equal to ENTRY, matched whole and case-insensitively. Refused if it matches none, or more than one. |
+| `--contains` | Match `--remove` as a substring rather than a whole entry. |
+| `--force` | Allow removing several entries at once, or emptying the list. |
+| `--commit` | **Actually send it.** Without this, the change is shown as a diff and nothing leaves the machine. |
+| `--restore FILE` | Write a backup file back over the list it came from. Also a dry run without `--commit`. |
+
+### Why the guards are heavier than the lookup ones
+
+An XSOAR list has no per-row endpoint. There is no `add_entry` or
+`remove_entry`: `/lists/save` takes the entire `data` field and replaces what is
+there. A whole-object write is a whole-object mistake if the read that preceded
+it was wrong, so this never composes a list from scratch — it reads the list,
+changes the one line it was asked to change, and sends back what it read with
+that single edit applied. Every other line, the list's `type`, its `version` and
+any field the script does not understand are passed through untouched.
+
+- **Never a blank list.** A change that would empty the list, or drop more than
+  one entry, is refused without `--force`. A playbook reading an empty exemption
+  list exempts nothing — which looks exactly like the tuning working.
+- **The format is detected, not chosen.** A `plain_text` list is newline-separated
+  lines; a `JSON` list is an array or an object, where removing an entry means
+  dropping an element or a key. A list whose declared type and actual content
+  disagree is refused rather than reconciled — writing a line-edit into a JSON
+  list leaves it unparseable to whatever reads it, and the API's reply would not
+  tell you.
+- **Backup, then verify.** A `--commit` writes the list as it stands to
+  `~/xsiam/output` first and prints the `--restore` command that undoes it, then
+  re-reads the list afterwards to confirm the entry is actually present or
+  absent.
+
+Removing an exemption means tickets for that asset start closing automatically.
+Nothing here shows how many that will be — that is a question about events, not
+content. Ask `run_xql.py` before you commit.
+
+Endpoints used: `/lists` (GET), `/lists/save` (POST), both through demisto-py
+against `<tenant>/xsoar`, with `/public/v1` tried as a fallback spelling. Needs
+`demisto-py`; the `public_api` surface does not serve lists.
+
+---
+
+## `update_correlation.py`
+
+Changes the XQL of a correlation rule that is already deployed. The rule is
+read whole, one key is changed, and the rule goes back whole.
+
+```bash
+make correlation-edit ARGS="--rule 227 --show"          # what it is today
+make correlation-edit ARGS="--rule 227 --print-query"   # just the XQL
+
+# add a tuning filter — dry run: prints a diff and the exact payload
+make correlation-edit ARGS='--rule 227 \
+  --add-filter "| filter sourceAccount != \"OWENLAU\"" \
+  --comment "RITM0900001 - cached-credential retry loop" \
+  --expires 2026-11-30'
+
+make correlation-edit ARGS="--probe"                    # is there a write route?
+```
+
+### Selecting and reading
+
+| Flag | Meaning |
+|---|---|
+| `--rule ID` | The rule, by `rule_id`. Required unless `--probe` is given. |
+| `--show` | Print every field, then the query, and stop. |
+| `--print-query` | Print only the XQL, for pasting into Query Builder. |
+| `-p, --profile NAME` | Profile from `~/.xsoar/credentials.yaml`. The tenant URL is printed on every run. |
+| `--timeout SECS` | Per-request timeout (default 90). |
+
+### Changing — dry run by default
+
+| Flag | Meaning |
+|---|---|
+| `--add-filter XQL` | Insert a filter stage above the aggregation. Needs `--expires` or `--no-expiry`. |
+| `--comment TEXT` | Comment line placed above the filter. Put the RITM here — it is the convention the rule already follows. |
+| `--expires YYYY-MM-DD` | Review date, folded into the comment. Refused if not in the future. |
+| `--no-expiry` | Add a permanent exclusion, labelled `PERMANENT` in the query so it reads as a decision. |
+| `--anchor REGEX` | Insert above the first line matching REGEX instead of above the aggregation. |
+| `--set-query-file PATH` | Replace the whole query with a file you edited by hand. |
+| `--enable` / `--disable` | Flip `is_enabled`. |
+| `--commit` | **Actually send it.** Also requires an explicit `--endpoint`. |
+| `--endpoint PATH` | The write route. No default is used for a commit — pass what `--probe` found. |
+| `--rules-field NAME` | Payload field carrying the rules (default `rules`). Escape hatch if the tenant names it differently. |
+| `--drop-field KEY` | Strip a key before sending. Repeatable, for read-only fields a write route rejects. |
+| `--probe` | Classify write-endpoint candidates without writing. |
+
+### Why a round-trip, and why the write endpoint is not assumed
+
+The documented route is *Insert or update Correlation Rules* — one endpoint
+deciding by `rule_id` which it is doing. On a route shaped like that, a body
+carrying only the field you meant to change is the only field you keep. Rule 227
+carries thirteen alert-field mappings, MITRE definitions, suppression config, a
+schedule and a timezone; a rule that loses its mappings still fires, it just
+stops carrying entities, and the API returns 200 either way. So the whole object
+is read and the whole object is written, and the tests assert what *survives* an
+edit rather than what changes.
+
+**Nothing in this repository has ever written a correlation rule.** The
+candidate paths are inferred from the naming of `correlations/get`, not read
+from documentation — the published API pages are JavaScript-rendered and
+currently redirect to the portal root. `--probe` settles it against a tenant,
+using the distinction `pull_lookups.py` documents: a `403` means the route is
+real and the key may not use it, while a `500` mentioning *waitress* is the
+gateway saying no such route exists. Probing sends a body that cannot validate,
+so a real route answers with a schema complaint rather than writing. Until a
+probe has confirmed one, `--commit` refuses to fall back on a guess.
+
+- **The tenant is named on every run.** This script exists because a change is
+  destined for dev, and dev-versus-prod is one `--profile` away. A commit
+  against a profile that does not look like a test tenant asks for the rule id
+  to be typed back before anything is sent.
+- **Placement is derived, not appended.** A tuning filter has to land after the
+  fields it reads are defined and before the aggregation that consumes them.
+  One line too low is valid XQL that silently matches nothing — it reads as a
+  successful tuning change until the noise comes back. A query with no
+  aggregation stage is refused rather than appended to.
+- **Exclusions carry an expiry.** `--add-filter` will not run without a review
+  date, or `--no-expiry` saying out loud that this one is permanent. There is
+  no expiry field on a correlation rule, so the date goes in the comment or
+  nowhere; see [rule_creator/README.md](../rule_creator/README.md) section 6.
+- **Backup, then verify.** A `--commit` writes the rule as it stands to
+  `~/xsiam/output` first, then re-reads it afterwards and compares the query
+  against what was sent. A 200 means the tenant accepted the request, not that
+  the rule changed.
+
+It does not validate XQL. A filter naming a field the query has not defined is
+accepted here and fails, or quietly matches nothing, on the tenant. Baseline the
+edited query in Query Builder first — `--print-query` gives you it to paste.
+
+Endpoints used: `/public_api/v1/correlations/get` (read, confirmed), and a write
+route that `--probe` identifies.
+
+---
+
+## `find_references.py`
+
+Answers "where else does this string appear?" across the tenant's **content** —
+correlation rules, playbooks, automations, lists, jobs, pre-process rules,
+classifiers, incident fields and types, report recipients, integration
+instances and lookup rows. Not events: nothing here is an XQL query, so it
+spends no quota and writes nothing.
+
+The case it was written for: a rule notifies one person and the request is to
+notify a group address instead. Change the rule alone and the address is still
+in the playbook the rule triggers, in the list the playbook reads and on the
+integration instance that sends the mail.
+
+```bash
+python scripts/find_references.py --terms searches/group_email.example.yaml
+python scripts/find_references.py -t "person@corp.example.com" -t atm
+python scripts/find_references.py --terms FILE --surface playbooks --surface lists
+python scripts/find_references.py --list-surfaces
+```
+
+### Terms are a file, not an edit
+
+```yaml
+name: Group-email tuning
+terms:
+  - text: "person@corp.example.com"
+  - text: lastname
+  - text: atm
+    match: boundary
+  - text: "svc_[a-z]+_atm"
+    match: regex
+surfaces: [correlations, playbooks, lists]   # optional
+```
+
+So the next request is a new file, and so the *same* search can be re-run after
+the change to prove the individual address is gone. Copy
+[`searches/group_email.example.yaml`](../searches/group_email.example.yaml) and
+keep the copy out of the history — `.gitignore` denies `searches/*.yaml` except
+the examples, because a file of identifiers to hunt for is a file of somebody's
+name, login and address.
+
+### Short terms
+
+`atm` as a plain substring matches *automation*, *treatment* and *format*. A
+term of three characters or fewer therefore defaults to `match: boundary`:
+it matches where the term touches no other letter or digit, so `atm`,
+`ATM-Ops`, `atm_alerts@corp` and `svc.atm.prod` hit and *automation* does not.
+Underscores and dots count as boundaries, unlike `\b`, because identifiers here
+are written `atm_alert_group` rather than `atm alert group`. The report states
+the mode every term ran in; `match: substring` forces the wide reading back.
+
+| Argument | Description |
+|---|---|
+| `--terms FILE` | YAML file of terms (and optionally surfaces). |
+| `-t, --term TEXT` | A term, repeatable. Works with or without a file. |
+| `--match MODE` | Force every term to `substring`, `boundary` or `regex`. |
+| `--surface KEY` | Restrict to a surface, repeatable. `--list-surfaces` lists them. |
+| `--skip KEY` | Drop a surface, repeatable. `--skip lookups` is the usual one. |
+| `--all-surfaces` | Include the opt-in surfaces (`asm-rules`). |
+| `--max-items N` | Per-surface fetch ceiling, default 5000. Says when it bites. |
+| `--width N` | Cut the context column; `0` for whole values. |
+| `--json` | Raw JSON instead of tables. |
+| `--out [DIR]` | Write JSON results; a bare `--out` means `~/xsiam/output`. |
+| `-p, --profile`, `--timeout` | As elsewhere. |
+
+### What it costs to run
+
+`correlations` and the XSOAR surfaces answer in seconds. `lookups` is the slow
+one: the contents endpoint serves one lookup per request, and a tenant with a
+few hundred lookups takes tens of minutes. Drop it with `--skip lookups` when you
+only need the rule and playbook answer, and run it on its own when you need the
+row-level one.
+
+Two things the tenant does that the output calls out rather than hides:
+
+* **`/automation/search` ignores the page size** and answers every request with
+  its full set — measured at 652 records a page whatever `size` said. Records
+  are therefore deduplicated by id and the pull stops when a page brings
+  nothing new; the run reports the overlap.
+* **The lookup contents endpoint caps a single read** (10,000 rows on the
+  tenant this was built against). A lookup larger than that is reported as
+  partly covered, per lookup, with both numbers.
+
+### Partial coverage is reported as partial
+
+Surfaces come from two APIs and not every key may use every one. A surface that
+was refused (`403`) or that does not exist on this tenant (`404`, or the
+gateway's waitress `500`) is listed as such and **is not folded into "no
+matches"** — a search that could not look and a search that looked and found
+nothing are different answers, and only one of them means the address is gone.
+The run exits non-zero if no surface could be searched at all.
+
+The XSOAR-side surfaces are reached with demisto-py against `<tenant>/xsoar`,
+using the paths demisto-sdk itself uses; the `/public/v1` spelling is tried as a
+fallback and the run prints which one answered. On a live tenant the bare paths
+answered for playbooks, automations, lists, classifiers, incident fields and
+types, integration instances, reports and pre-process rules; `jobs` came back
+403, which is the key's role rather than a wrong path.
+
+That surface only works because `xsoar_client()` hands demisto-py the key under
+the name matching the profile's `auth_type`. An advanced key passed as a
+standard one is answered `401 Public API request unauthorized` on every XSOAR
+endpoint — indistinguishable from "no permission" or "not available on this
+tenant", and neither.
+
+Endpoints used: `correlations/get`, `xql/get_datasets`, `xql/lookups/get_data`,
+`get_attack_surface_rules/` (opt-in), and the XSOAR content endpoints above.
 
 ---
 
@@ -502,3 +885,36 @@ Lookup contents are asset inventories, user lists and exception tables.
   tree that may be synced or backed up.
 - `--show` puts the same data in your terminal scrollback. That is still tenant
   data.
+
+---
+
+## `build_capability_map.py`
+
+Builds [`docs/atlas.html`](../docs/atlas.html) — a page that answers, for every
+command in this toolkit, the question you ask first: *what will this touch?*
+Open it in a browser. It has task-first workflows, a searchable index with
+every tool's real flags, and the four blast radii (offline / reads / spends
+quota / writes) as the organising axis.
+
+```bash
+make ui          # rebuild the page
+make ui-check    # exit 1 if the committed page is out of date
+```
+
+Two sources, and the split is the point:
+
+* **Flags and their help text** are read from each tool by running its
+  `--help` at build time. They are not transcribed anywhere, so they cannot
+  drift.
+* **Everything a tool cannot say about itself** — its blast radius, what it is
+  for, the workflows that chain tools together — lives in
+  [`docs/atlas.yaml`](../docs/atlas.yaml), hand-written.
+
+Presentation is [`docs/atlas.template.html`](../docs/atlas.template.html).
+The generated `atlas.html` is committed and carries no timestamp, so an
+unchanged build is byte-identical and `make ui-check` is a real drift gate.
+
+Adding a tool is one entry in `atlas.yaml`. Give it `script:` or `module:` so
+its `--help` can be read, or `help: false` plus `flags:` for a tool with no
+argparse. The builder never runs a tool marked `help: false` — that exists for
+`sample_call.py`, where the first argument is an endpoint.

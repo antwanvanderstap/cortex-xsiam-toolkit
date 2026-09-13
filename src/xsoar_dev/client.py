@@ -101,7 +101,25 @@ class CortexClient:
     def get(self, endpoint: str, params: dict | None = None) -> dict:
         return self._request("GET", endpoint, params=params)
 
+    def post_text(self, endpoint: str, payload: dict | None = None) -> str:
+        """POST like :meth:`post`, but hand back the body unparsed.
+
+        The XQL results-stream endpoint answers with newline-delimited JSON —
+        one object per line, not one document — so ``resp.json()`` raises on it.
+        Everything else about the request is identical.
+        """
+        body = payload or {}
+        if "request_data" not in body:
+            body = {"request_data": body}
+        return self._send("POST", endpoint, json=body).text
+
     def _request(self, method: str, endpoint: str, **kwargs: Any) -> dict:
+        resp = self._send(method, endpoint, **kwargs)
+        if not resp.content:
+            return {}
+        return resp.json()
+
+    def _send(self, method: str, endpoint: str, **kwargs: Any) -> Any:
         url = self._url(endpoint)
         headers = {
             "Content-Type": "application/json",
@@ -111,9 +129,7 @@ class CortexClient:
         resp = self._session.request(method, url, headers=headers, timeout=self.timeout, **kwargs)
         if not resp.ok:
             raise CortexApiError(resp.status_code, resp.text, url)
-        if not resp.content:
-            return {}
-        return resp.json()
+        return resp
 
     def health_check(self) -> bool:
         """Cheap connectivity + auth probe.
@@ -173,9 +189,23 @@ def xsoar_client(name: str | None = None):
         os.environ.setdefault("HTTPS_PROXY", profile.proxy)
         os.environ.setdefault("HTTP_PROXY", profile.proxy)
     # For XSOAR 8 / XSIAM, auth_id maps to the x-xdr-auth-id header.
+    #
+    # The key goes in under whichever name matches the profile's auth_type, and
+    # the two are not interchangeable. `api_key=` sends the key verbatim;
+    # `advanced_api_key=` makes demisto-py hash (key + nonce + timestamp) per
+    # request, which is the same scheme auth.py implements for CortexClient.
+    # Sending an advanced key verbatim is answered by the tenant with
+    #   401 {"err_code": 401, "err_msg": "Public API request unauthorized"}
+    # on every endpoint — which reads as a permissions problem, or as the
+    # XSOAR API not being available on the tenant, and is neither.
+    key_argument = (
+        {"advanced_api_key": profile.api_key}
+        if profile.auth_type == "advanced"
+        else {"api_key": profile.api_key}
+    )
     return demisto_client.configure(
         base_url=profile.public_api_url,
-        api_key=profile.api_key,
         auth_id=profile.api_key_id,
         verify_ssl=profile.verify,
+        **key_argument,
     )

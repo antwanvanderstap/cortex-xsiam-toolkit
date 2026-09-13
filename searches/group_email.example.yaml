@@ -1,0 +1,52 @@
+# A search definition: the terms, and optionally where to look for them.
+#
+#   .venv/bin/python scripts/find_references.py --terms searches/group_email.example.yaml
+#
+# Copy this file, put the real names in the copy, and keep the copy out of the
+# history: .gitignore keeps `searches/*.yaml` except `*.example.yaml`, because a
+# list of the identifiers you are hunting for is a list of real people. If the
+# copy is one you want to keep, keep it in ~/xsiam/searches/ with the rest of
+# the tenant data.
+#
+# The case this exists for: a rule or playbook notifies one person, and the
+# request is to notify a group address instead. Before the change, find every
+# other place the person appears; after the change, run the same file again and
+# expect the individual terms to come back clean.
+
+name: Group-email tuning — replace an individual recipient
+description: >
+  Everywhere the leaving individual's name, id or address appears in tenant
+  content, so the tuning covers the playbook and the notification list as well
+  as the rule.
+
+terms:
+  # Long enough to be unambiguous — matched anywhere it appears.
+  - text: "first.lastname@corp.example.com"
+
+  # A surname. Substring matching is right here: it also finds
+  # "first.lastname@", "LASTNAME_ONCALL" and "Lastname, First".
+  - text: lastname
+
+  # A given name that is also an English word. Left as a substring
+  # deliberately — noisy, but a notification address is worth reading a few
+  # false hits for.
+  - text: mark
+
+  # Three characters or fewer defaults to `boundary`, which matches
+  # "atm", "ATM-Ops", "atm_alerts@corp" but not "automation" or "treatment".
+  # Set it explicitly when you want to be sure which reading you got.
+  - text: atm
+    match: boundary
+
+  # `regex` when the shape matters more than the text.
+  - text: "svc_[a-z]+_atm"
+    match: regex
+    label: ATM service accounts
+
+# Optional. Omit to search every default surface; `--list-surfaces` lists them
+# all, including the opt-in ones.
+# surfaces:
+#   - correlations
+#   - playbooks
+#   - lists
+#   - integrations
