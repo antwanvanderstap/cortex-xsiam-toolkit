@@ -52,6 +52,10 @@ ignore = []
 "xql_creator/scrub.py" = ["E501", "N818"]
 "xql_creator/ocr.py" = ["N818"]
 "xql_creator/agent.py" = ["N818"]
+# Same reasoning: `raise Refused(...)` is what a guard does, and the word is
+# what the operator sees when one fires. `RefusedError` reads as a failure to
+# refuse.
+"scripts/update_correlation.py" = ["N818"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

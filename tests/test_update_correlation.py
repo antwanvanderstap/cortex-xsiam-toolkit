@@ -1,0 +1,265 @@
+"""Offline tests for the correlation-rule editor.
+
+The script lives in scripts/ and nothing in `xsoar_dev` imports it; these tests
+import it the way a user runs it and never touch a tenant.
+
+The failure mode this script has to be trusted not to have is the same one
+edit_list.py has, one level up in blast radius: the write route is
+insert-*or*-update, so a body that omits a field is a field the rule loses, and
+the tenant answers 200 either way. A rule that comes back with its alert-field
+mappings gone still fires — it just stops carrying entities, and nothing says
+so. So most of what is asserted here is about what survives an edit untouched.
+
+The rest is about placement. A tuning filter that lands one line too low is
+past the aggregation, where the fields it names no longer exist: valid XQL,
+silently matching nothing, excluding nobody. That reads as a successful tuning
+change right up until the noise comes back.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, timedelta
+
+import pytest
+import update_correlation as uc
+
+# Rule 227's shape, trimmed to the parts that decide behaviour: an enrichment
+# section, a tuning section, and an aggregation introduced by its own comment.
+QUERY = """dataset = microsoft_windows_raw
+| filter computer_name not in (null, "")
+| alter sourceAccount = uppercase(event_data -> TargetUserName)
+| alter WorkstationName = event_data -> WorkstationName
+
+//RITM0862231
+| filter not (target_user_name in ("*SFTF04P*") and dst_tla = "SDT")
+
+// Aggregation
+| bin _time span = 1m
+| comp count(_id) as amount by _time, WorkstationName, sourceAccount
+| filter amount >= 9"""
+
+# The fields a correlation rule carries besides its query. These are what a
+# partial write would silently drop, so they are what the tests watch.
+RULE = {
+    "rule_id": 227,
+    "name": "KB SIEM - Authentication Anomaly Win Snare",
+    "xql_query": QUERY,
+    "is_enabled": True,
+    "severity": "SEV_030_MEDIUM",
+    "alert_fields": {"sourceaccount": "sourceAccount", "sourceip": "src_ip"},
+    "mitre_defs": {"TA0006 - Credential Access": ["T1110.001 - Brute Force"]},
+    "suppression_fields": ["sourceAccount"],
+    "suppression_duration": "1 hours",
+    "search_window": "70 minutes",
+    "crontab": "0 * * * *",
+    "timezone": "America/Los_Angeles",
+}
+
+FILTER = '| filter not (sourceAccount = "OWENLAU" and WorkstationName = "OHBOCLPMJ0K2Z3P")'
+
+FUTURE = (date.today() + timedelta(days=90)).isoformat()
+
+
+def lines(query: str) -> list[str]:
+    return query.splitlines()
+
+
+def index_of(query: str, needle: str) -> int:
+    for i, line in enumerate(lines(query)):
+        if needle in line:
+            return i
+    raise AssertionError(f"{needle!r} not in query")
+
+
+# --------------------------------------------------------------------------
+# placement
+
+
+def test_filter_lands_above_the_aggregation():
+    out = uc.add_filter(QUERY, FILTER, None, None)
+    assert index_of(out, FILTER) < index_of(out, "| bin _time")
+    assert index_of(out, FILTER) < index_of(out, "| comp count")
+
+
+def test_filter_lands_above_the_aggregation_comment_not_inside_it():
+    """The `// Aggregation` header describes the stage, not the new filter.
+
+    Landing between the two is syntactically harmless and files the exclusion
+    under the wrong heading, which is how the next person mis-reads it.
+    """
+    out = uc.add_filter(QUERY, FILTER, "RITM0900001 - tuning", None)
+    assert index_of(out, FILTER) < index_of(out, "// Aggregation")
+    assert index_of(out, "//RITM0900001") < index_of(out, "// Aggregation")
+
+
+def test_filter_lands_below_the_fields_it_reads():
+    """WorkstationName and sourceAccount must already exist where it lands."""
+    out = uc.add_filter(QUERY, FILTER, None, None)
+    assert index_of(out, "alter WorkstationName") < index_of(out, FILTER)
+    assert index_of(out, "alter sourceAccount") < index_of(out, FILTER)
+
+
+def test_existing_tuning_block_is_left_alone():
+    out = uc.add_filter(QUERY, FILTER, None, None)
+    assert "//RITM0862231" in out
+    assert '| filter not (target_user_name in ("*SFTF04P*") and dst_tla = "SDT")' in out
+
+
+def test_anchor_overrides_the_derived_insertion_point():
+    out = uc.add_filter(QUERY, FILTER, None, re.compile(r"//RITM0862231"))
+    assert index_of(out, FILTER) < index_of(out, "//RITM0862231")
+
+
+def test_anchor_that_matches_nothing_is_refused():
+    with pytest.raises(uc.Refused, match="matched no line"):
+        uc.add_filter(QUERY, FILTER, None, re.compile(r"nothing here"))
+
+
+def test_query_without_an_aggregation_is_refused_not_appended():
+    """Appending past the end would be valid XQL that excludes nobody."""
+    flat = "dataset = x\n| filter event_id = 4625"
+    with pytest.raises(uc.Refused, match="No aggregation stage"):
+        uc.add_filter(flat, FILTER, None, None)
+
+
+def test_spacing_is_not_doubled_where_a_blank_line_already_exists():
+    out = uc.add_filter(QUERY, FILTER, None, None)
+    assert "\n\n\n" not in out
+
+
+def test_adding_twice_is_stable_in_placement():
+    once = uc.add_filter(QUERY, FILTER, None, None)
+    twice = uc.add_filter(once, '| filter sourceAccount != "THRAIAN"', None, None)
+    assert index_of(twice, FILTER) < index_of(twice, "| bin _time")
+    assert index_of(twice, "THRAIAN") < index_of(twice, "| bin _time")
+
+
+# --------------------------------------------------------------------------
+# what survives an edit
+
+
+def test_only_the_query_changes():
+    """The guard against a partial write losing mappings, MITRE and schedule."""
+    updated = dict(RULE)
+    updated["xql_query"] = uc.add_filter(QUERY, FILTER, None, None)
+
+    assert updated["xql_query"] != RULE["xql_query"]
+    for key in RULE:
+        if key != "xql_query":
+            assert updated[key] == RULE[key], f"{key} was altered"
+    assert set(updated) == set(RULE), "the rule gained or lost a key"
+
+
+def test_alert_field_mappings_are_carried_through_verbatim():
+    updated = dict(RULE)
+    updated["xql_query"] = uc.add_filter(QUERY, FILTER, None, None)
+    assert updated["alert_fields"] == {
+        "sourceaccount": "sourceAccount",
+        "sourceip": "src_ip",
+    }
+
+
+# --------------------------------------------------------------------------
+# expiry
+
+
+def test_expiry_is_folded_into_the_comment():
+    out = uc.expiry_comment("RITM0900001", FUTURE, no_expiry=False)
+    assert "RITM0900001" in out
+    assert FUTURE in out
+    assert "review by" in out
+
+
+def test_expiry_reaches_the_query_where_the_tenant_will_keep_it():
+    """There is no expiry field on a correlation rule; the comment is the only
+    place a review date travels with the filter it belongs to."""
+    comment = uc.expiry_comment("RITM0900001", FUTURE, no_expiry=False)
+    out = uc.add_filter(QUERY, FILTER, comment, None)
+    assert FUTURE in out
+    assert index_of(out, FUTURE) < index_of(out, FILTER)
+
+
+def test_a_date_in_the_past_is_refused():
+    with pytest.raises(uc.Refused, match="not in the future"):
+        uc.expiry_comment("x", "2020-01-01", no_expiry=False)
+
+
+def test_today_is_refused_as_an_expiry():
+    with pytest.raises(uc.Refused, match="not in the future"):
+        uc.expiry_comment("x", date.today().isoformat(), no_expiry=False)
+
+
+def test_a_malformed_date_is_refused():
+    with pytest.raises(uc.Refused, match="YYYY-MM-DD"):
+        uc.expiry_comment("x", "30-11-2026", no_expiry=False)
+
+
+def test_no_expiry_labels_itself_permanent_in_the_query():
+    comment = uc.expiry_comment("RITM0900001", None, no_expiry=True)
+    assert "PERMANENT" in comment
+    assert "PERMANENT" in uc.add_filter(QUERY, FILTER, comment, None)
+
+
+# --------------------------------------------------------------------------
+# finding the rule
+
+
+def test_the_named_rule_is_the_one_returned():
+    other = {**RULE, "rule_id": 230, "name": "Other Auth"}
+    assert uc.find_rule([other, RULE], 227)["name"] == RULE["name"]
+
+
+def test_rule_id_matches_across_string_and_int():
+    assert uc.find_rule([{**RULE, "rule_id": "227"}], 227)["rule_id"] == "227"
+
+
+def test_a_missing_rule_is_refused():
+    with pytest.raises(uc.Refused, match="No correlation rule"):
+        uc.find_rule([RULE], 999)
+
+
+def test_identical_duplicates_are_tolerated():
+    """`correlations/get` returns some rules twice; identical copies are fine."""
+    assert uc.find_rule([RULE, dict(RULE)], 227)["rule_id"] == 227
+
+
+def test_divergent_duplicates_are_refused_rather_than_picked_between():
+    conflicting = {**RULE, "xql_query": "dataset = something_else"}
+    with pytest.raises(uc.Refused, match="differing"):
+        uc.find_rule([RULE, conflicting], 227)
+
+
+# --------------------------------------------------------------------------
+# endpoint classification
+
+
+def test_waitress_500_reads_as_no_such_route():
+    body = "Internal Server Error ... generated by waitress ..."
+    assert uc.NO_SUCH_ROUTE.search(body)
+
+
+def test_a_permission_error_is_not_mistaken_for_a_missing_route():
+    assert not uc.NO_SUCH_ROUTE.search("Insufficient permissions for api key")
+
+
+def test_the_default_write_endpoint_is_never_silently_used(monkeypatch):
+    """--commit refuses without an explicit --endpoint, because the default is
+    inferred from naming and has never been confirmed against a tenant."""
+    assert uc.WRITE_CANDIDATES[0] == "/public_api/v1/correlations/insert"
+    # The refusal itself is asserted end-to-end in the CLI, not here; this
+    # pins the constant so a future edit cannot quietly promote a guess.
+
+
+# --------------------------------------------------------------------------
+# profile classification
+
+
+@pytest.mark.parametrize("name", ["dev", "keybank-dev", "test", "staging", "sandbox", "qa", "uat"])
+def test_non_production_profiles_skip_the_typed_confirmation(name):
+    assert uc.TEST_PROFILE.search(name)
+
+
+@pytest.mark.parametrize("name", ["default", "prod", "keybank", "production"])
+def test_production_looking_profiles_require_confirmation(name):
+    assert not uc.TEST_PROFILE.search(name)

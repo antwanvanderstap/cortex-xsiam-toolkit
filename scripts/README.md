@@ -17,6 +17,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
 | [`edit_list.py`](edit_list.py) | List, read and edit XSOAR lists — where an exemption usually lives | Tenant — **read, and write with `--commit`** |
+| [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL, by round-trip | Tenant — **read, and write with `--commit`** |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
@@ -175,7 +176,6 @@ Settings → Data Sources → Add Data Source → Custom Integrations → HTTP
 Collector, and put it in `~/.xsoar/credentials.yaml` as `ingest_token` under the
 DEV profile (or pass `$XSIAM_INGEST_TOKEN`). Same token `test_correlation.py
 --live` uses.
-
 ---
 
 ## `pull_lookups.py`
@@ -307,6 +307,99 @@ content. Ask `run_xql.py` before you commit.
 Endpoints used: `/lists` (GET), `/lists/save` (POST), both through demisto-py
 against `<tenant>/xsoar`, with `/public/v1` tried as a fallback spelling. Needs
 `demisto-py`; the `public_api` surface does not serve lists.
+
+---
+
+## `update_correlation.py`
+
+Changes the XQL of a correlation rule that is already deployed. The rule is
+read whole, one key is changed, and the rule goes back whole.
+
+```bash
+make correlation-edit ARGS="--rule 227 --show"          # what it is today
+make correlation-edit ARGS="--rule 227 --print-query"   # just the XQL
+
+# add a tuning filter — dry run: prints a diff and the exact payload
+make correlation-edit ARGS='--rule 227 \
+  --add-filter "| filter sourceAccount != \"OWENLAU\"" \
+  --comment "RITM0900001 - cached-credential retry loop" \
+  --expires 2026-11-30'
+
+make correlation-edit ARGS="--probe"                    # is there a write route?
+```
+
+### Selecting and reading
+
+| Flag | Meaning |
+|---|---|
+| `--rule ID` | The rule, by `rule_id`. Required unless `--probe` is given. |
+| `--show` | Print every field, then the query, and stop. |
+| `--print-query` | Print only the XQL, for pasting into Query Builder. |
+| `-p, --profile NAME` | Profile from `~/.xsoar/credentials.yaml`. The tenant URL is printed on every run. |
+| `--timeout SECS` | Per-request timeout (default 90). |
+
+### Changing — dry run by default
+
+| Flag | Meaning |
+|---|---|
+| `--add-filter XQL` | Insert a filter stage above the aggregation. Needs `--expires` or `--no-expiry`. |
+| `--comment TEXT` | Comment line placed above the filter. Put the RITM here — it is the convention the rule already follows. |
+| `--expires YYYY-MM-DD` | Review date, folded into the comment. Refused if not in the future. |
+| `--no-expiry` | Add a permanent exclusion, labelled `PERMANENT` in the query so it reads as a decision. |
+| `--anchor REGEX` | Insert above the first line matching REGEX instead of above the aggregation. |
+| `--set-query-file PATH` | Replace the whole query with a file you edited by hand. |
+| `--enable` / `--disable` | Flip `is_enabled`. |
+| `--commit` | **Actually send it.** Also requires an explicit `--endpoint`. |
+| `--endpoint PATH` | The write route. No default is used for a commit — pass what `--probe` found. |
+| `--rules-field NAME` | Payload field carrying the rules (default `rules`). Escape hatch if the tenant names it differently. |
+| `--drop-field KEY` | Strip a key before sending. Repeatable, for read-only fields a write route rejects. |
+| `--probe` | Classify write-endpoint candidates without writing. |
+
+### Why a round-trip, and why the write endpoint is not assumed
+
+The documented route is *Insert or update Correlation Rules* — one endpoint
+deciding by `rule_id` which it is doing. On a route shaped like that, a body
+carrying only the field you meant to change is the only field you keep. Rule 227
+carries thirteen alert-field mappings, MITRE definitions, suppression config, a
+schedule and a timezone; a rule that loses its mappings still fires, it just
+stops carrying entities, and the API returns 200 either way. So the whole object
+is read and the whole object is written, and the tests assert what *survives* an
+edit rather than what changes.
+
+**Nothing in this repository has ever written a correlation rule.** The
+candidate paths are inferred from the naming of `correlations/get`, not read
+from documentation — the published API pages are JavaScript-rendered and
+currently redirect to the portal root. `--probe` settles it against a tenant,
+using the distinction `pull_lookups.py` documents: a `403` means the route is
+real and the key may not use it, while a `500` mentioning *waitress* is the
+gateway saying no such route exists. Probing sends a body that cannot validate,
+so a real route answers with a schema complaint rather than writing. Until a
+probe has confirmed one, `--commit` refuses to fall back on a guess.
+
+- **The tenant is named on every run.** This script exists because a change is
+  destined for dev, and dev-versus-prod is one `--profile` away. A commit
+  against a profile that does not look like a test tenant asks for the rule id
+  to be typed back before anything is sent.
+- **Placement is derived, not appended.** A tuning filter has to land after the
+  fields it reads are defined and before the aggregation that consumes them.
+  One line too low is valid XQL that silently matches nothing — it reads as a
+  successful tuning change until the noise comes back. A query with no
+  aggregation stage is refused rather than appended to.
+- **Exclusions carry an expiry.** `--add-filter` will not run without a review
+  date, or `--no-expiry` saying out loud that this one is permanent. There is
+  no expiry field on a correlation rule, so the date goes in the comment or
+  nowhere; see [rule_creator/README.md](../rule_creator/README.md) section 6.
+- **Backup, then verify.** A `--commit` writes the rule as it stands to
+  `~/xsiam/output` first, then re-reads it afterwards and compares the query
+  against what was sent. A 200 means the tenant accepted the request, not that
+  the rule changed.
+
+It does not validate XQL. A filter naming a field the query has not defined is
+accepted here and fails, or quietly matches nothing, on the tenant. Baseline the
+edited query in Query Builder first — `--print-query` gives you it to paste.
+
+Endpoints used: `/public_api/v1/correlations/get` (read, confirmed), and a write
+route that `--probe` identifies.
 
 ---
 
