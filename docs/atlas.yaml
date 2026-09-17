@@ -80,6 +80,21 @@ workflows:
       - text: Send it.
         command: make correlation-edit ARGS="--rule 227 --add-filter '…' --expires 2026-12-31 --commit"
 
+  - title: Fill in missing alert-field mappings
+    why: Rules compute the TLA, owner and environment on every run and drop them on every alert. The CSV is the approval, not the script.
+    radius: write
+    steps:
+      - text: Which rules compute a column they never map, and which columns need a decision. Reads; spends no quota.
+        command: make correlation-mappings
+      - text: One rule in full — what it maps, what it should add, and the command that adds it.
+        command: make correlation-mappings ARGS="--rule 565"
+      - text: Write every mapping to a CSV for review. Refused inside the repository.
+        command: make correlation-mappings ARGS="--csv ~/xsiam/output/mappings.csv"
+      - text: Type yes in the apply column, fill in undecided fields, then check the file against the rules as they are now.
+        command: make correlation-mappings ARGS="--check-csv ~/xsiam/output/mappings.csv"
+      - text: Apply one rule's approved rows. A dry run; add --commit and a probed --endpoint to send.
+        command: make correlation-edit ARGS="--rule 565 --mappings-csv ~/xsiam/output/mappings.csv"
+
   - title: Understand a queue before writing anything
     why: Answers "what is actually in this queue?" from an export, with no tenant and no credentials.
     radius: offline
@@ -142,6 +157,22 @@ tools:
     purpose: Test a correlation rule's query against example logs. Offline unless --live.
     call: make correlation FIXTURE=rule_creator/fixtures
     warn: <b>--live writes events</b> into test datasets on the tenant.
+
+  - id: update_correlation.py
+    script: scripts/update_correlation.py
+    group: Rules and datasets
+    radius: write
+    purpose: Change a deployed correlation rule's XQL, or add alert-field mappings, by round-trip.
+    call: make correlation-edit ARGS="--rule 227 --show"
+    warn: <b>--commit writes detection content.</b> Dry run by default; the write endpoint must be confirmed with --probe first.
+
+  - id: audit_correlation_mappings.py
+    script: scripts/audit_correlation_mappings.py
+    group: Rules and datasets
+    radius: read
+    purpose: Find the alert-field mappings correlation rules are missing; propose them from the tenant's own convention, via a CSV for review.
+    call: make correlation-mappings ARGS="--rule 565"
+    warn: Proposes additions only and never writes to the tenant. The CSV holds rule names and is refused inside the repository.
 
   - id: sigma_to_xql.py
     script: scripts/sigma_to_xql.py

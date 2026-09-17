@@ -17,7 +17,8 @@ thing you want to know and the last thing you want to infer from a `--help`.
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
 | [`edit_list.py`](edit_list.py) | List, read and edit XSOAR lists — where an exemption usually lives | Tenant — **read, and write with `--commit`** |
-| [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL, by round-trip | Tenant — **read, and write with `--commit`** |
+| [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL or add alert-field mappings, by round-trip | Tenant — **read, and write with `--commit`** |
+| [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |

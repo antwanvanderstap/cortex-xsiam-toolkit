@@ -263,3 +263,87 @@ def test_non_production_profiles_skip_the_typed_confirmation(name):
 @pytest.mark.parametrize("name", ["default", "prod", "keybank", "production"])
 def test_production_looking_profiles_require_confirmation(name):
     assert not uc.TEST_PROFILE.search(name)
+
+
+# --- adding mappings ------------------------------------------------------
+
+
+def test_a_mapping_is_added_and_the_rest_carried_through():
+    merged = uc.add_mappings(RULE["alert_fields"], ["destinationtla=dst_tla"])
+    assert merged == {**RULE["alert_fields"], "destinationtla": "dst_tla"}
+    assert "destinationtla" not in RULE["alert_fields"]
+
+
+def test_an_existing_mapping_is_refused_not_replaced():
+    with pytest.raises(uc.Refused, match="already mapped"):
+        uc.add_mappings(RULE["alert_fields"], ["sourceip=some_other_column"])
+
+
+def test_a_field_mapped_to_nothing_may_be_filled_in():
+    assert uc.add_mappings({"sourceip": None}, ["sourceip=src_ip"]) == {"sourceip": "src_ip"}
+
+
+@pytest.mark.parametrize("pair", ["destinationtla", "=dst_tla", "destinationtla="])
+def test_a_malformed_pair_is_refused(pair):
+    with pytest.raises(uc.Refused, match="FIELD=COLUMN"):
+        uc.add_mappings({}, [pair])
+
+
+def test_a_rule_with_no_mappings_at_all_can_take_its_first():
+    assert uc.add_mappings(None, ["sourceip=src_ip"]) == {"sourceip": "src_ip"}
+
+
+# --- mappings from a reviewed CSV -----------------------------------------
+
+CSV_HEADER = "rule_id,rule_name,enabled,status,alert_field,xql_column,reason,apply\n"
+
+
+def reviewed(tmp_path, *lines):
+    path = tmp_path / "mappings.csv"
+    path.write_text(CSV_HEADER + "".join(line + "\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def test_only_rows_a_reviewer_approved_are_applied(tmp_path):
+    path = reviewed(
+        tmp_path,
+        "227,Win Snare,True,proposed,destinationtla,dst_tla,why,yes",
+        "227,Win Snare,True,proposed,sourcetla,src_tla,why,",
+        "227,Win Snare,True,proposed,sourceciowner,src_owner,why,no",
+        "227,Win Snare,True,undecided,sourceapplication,src_app,votes, YES ",
+    )
+    assert uc.csv_mappings(path, 227) == ["destinationtla=dst_tla", "sourceapplication=src_app"]
+
+
+def test_a_mapped_row_is_context_and_never_applied_even_if_approved(tmp_path):
+    path = reviewed(tmp_path, "227,Win Snare,True,mapped,sourceip,src_ip,,yes")
+    with pytest.raises(uc.Refused, match="approves no mappings for rule 227"):
+        uc.csv_mappings(path, 227)
+
+
+def test_another_rules_rows_are_not_this_rules(tmp_path):
+    path = reviewed(
+        tmp_path,
+        "565,F5,True,proposed,destinationtla,destinationTLA,why,yes",
+        "227,Win Snare,True,proposed,destinationtla,dst_tla,why,yes",
+    )
+    assert uc.csv_mappings(path, 227) == ["destinationtla=dst_tla"]
+
+
+def test_a_csv_saved_by_excel_with_a_bom_still_reads(tmp_path):
+    path = tmp_path / "mappings.csv"
+    path.write_text(CSV_HEADER + "227,n,True,proposed,sourcetla,src_tla,,y\n", encoding="utf-8-sig")
+    assert uc.csv_mappings(path, 227) == ["sourcetla=src_tla"]
+
+
+def test_a_csv_without_the_needed_columns_is_refused(tmp_path):
+    path = tmp_path / "mappings.csv"
+    path.write_text("rule_id,field\n227,sourcetla\n", encoding="utf-8")
+    with pytest.raises(uc.Refused, match="missing column"):
+        uc.approved_rows(path)
+
+
+def test_an_approved_row_still_cannot_replace_an_existing_mapping(tmp_path):
+    path = reviewed(tmp_path, "227,Win Snare,True,,sourceip,other,,yes")
+    with pytest.raises(uc.Refused, match="already mapped"):
+        uc.add_mappings(RULE["alert_fields"], uc.csv_mappings(path, 227))
