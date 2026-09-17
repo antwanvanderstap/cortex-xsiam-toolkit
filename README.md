@@ -3,13 +3,13 @@
 Four things that make provisioning XSIAM correlation rules reviewable instead
 of click-and-hope:
 
-| Component | What it is |
-|---|---|
-| [`rule_creator/`](rule_creator/) | An intake template that forces dedup key, field mapping, exclusion expiry and acceptance criteria to be written down *before* a rule is built. Plain markdown, no runtime, no dependencies. |
-| [`src/xsoar_dev/`](src/xsoar_dev/) | A thin client over the Cortex `public_api` plus `demisto-py`, so rule state is readable and assertable rather than screenshot-verified. |
-| [`alert_analyzer/`](alert_analyzer/) | Offline profiling of an alert export: `.tsv` in, normalised table plus counts, groupings and time distribution out. Answers "what is actually in this queue?" before a rule gets written. |
-| [`xql_creator/`](xql_creator/) | Local OCR → local redaction → Claude API → local rehydration, so you can ask an LLM about a console screenshot without the screenshot or its identifiers leaving the machine. |
-| [`asm/`](asm/) | The Attack Surface Management module read from the API: the rule configuration (and a snapshot diff of it), and the alerts those rules raised, joined back to the rule that fired. |
+| Component                             | What it is                                                                                                                                                                                   |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`rule_creator/`](rule_creator/)     | An intake template that forces dedup key, field mapping, exclusion expiry and acceptance criteria to be written down*before* a rule is built. Plain markdown, no runtime, no dependencies. |
+| [`src/xsoar_dev/`](src/xsoar_dev/)   | A thin client over the Cortex`public_api` plus `demisto-py`, so rule state is readable and assertable rather than screenshot-verified.                                                   |
+| [`alert_analyzer/`](alert_analyzer/) | Offline profiling of an alert export:`.tsv` in, normalised table plus counts, groupings and time distribution out. Answers "what is actually in this queue?" before a rule gets written.   |
+| [`xql_creator/`](xql_creator/)       | Local OCR → local redaction → Claude API → local rehydration, so you can ask an LLM about a console screenshot without the screenshot or its identifiers leaving the machine.             |
+| [`asm/`](asm/)                       | The Attack Surface Management module read from the API: the rule configuration (and a snapshot diff of it), and the alerts those rules raised, joined back to the rule that fired.           |
 
 The five are independent. The intake template is useful on its own with nothing
 installed; see [docs/DESIGN_RATIONALE.md](docs/DESIGN_RATIONALE.md) for why it
@@ -214,17 +214,18 @@ XSOAR_PROFILE=lab make test          # from another shell
 
 Get them from the tenant: **Settings → Configurations → API Keys**.
 
-| Field        | Where it comes from                                              |
-|--------------|-----------------------------------------------------------------|
+| Field          | Where it comes from                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------- |
 | `base_url`   | "Copy URL" on the API Keys page (`https://api-<tenant>.xdr.<region>.paloaltonetworks.com`) |
-| `api_key`    | the generated key                                               |
-| `api_key_id` | the numeric ID beside the key                                   |
-| `auth_type`  | `advanced` (recommended) or `standard` — match how you created the key |
+| `api_key`    | the generated key                                                                            |
+| `api_key_id` | the numeric ID beside the key                                                                |
+| `auth_type`  | `advanced` (recommended) or `standard` — match how you created the key                  |
 
 Multiple tenants → multiple named profiles in one file. Select with
 `--profile <name>` or `XSOAR_PROFILE=<name>`.
 
 **How secrets stay out of the repo:**
+
 - [`.gitignore`](.gitignore) blocks `credentials.*`, `.env`, `*.key`, `*.pem`.
 - The real file lives in `~/.xsoar/`, which is never read from the source tree.
 - Bootstrap sets `chmod 600` (POSIX) / restrictive ACLs (Windows).

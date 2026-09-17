@@ -1,0 +1,93 @@
+From: Antwan van der Stap <info@casita-orange.com>
+To: 
+Subject: Why XSIAM custom fields are not populating in XSOAR (PushToDev)
+Date: Wed, 16 Sep 2026 16:05:41 -0400
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+Hi all,
+
+Short version: on the XSIAM -> XSOAR path in the toolkit (the PushToDev
+script), the custom fields are being sent in the wrong place in the request
+body, and even when they are in the right place their names do not match what
+the Dev tenant expects. Nothing errors, because XSOAR discards unknown keys
+silently. That is why the incident looks mostly right but the custom fields
+are empty.
+
+Causes, most likely first.
+
+1. The script nests the custom fields one level too deep.
+
+   When PushToDev runs from a layout button, the source object comes from
+   demisto.incident() (PushToDev.py, current_object, line 138). On that object
+   the custom fields live under a nested "CustomFields" dict. The sister script
+   GetParentCaseContext relies on exactly that shape (line 40).
+
+   object_to_incident (PushToDev.py line 480) copies every top-level key of the
+   source into the outgoing "CustomFields", so what reaches Dev looks like:
+
+       "CustomFields": {
+         "name": "...", "severity": "...",
+         "CustomFields": { "yourfield": "the value you expected" },
+         "pushedfromraw": "..."
+       }
+
+   XSOAR only reads the first level of CustomFields. The nested dict is an
+   unknown key and is dropped. This matches the symptom exactly: system fields
+   and the pushedfrom* fields arrive, the XSIAM custom fields do not.
+
+2. When the issue is fetched by id, the key names cannot match.
+
+   With issue_id=..., the object comes from core-get-issues (PushToDev.py
+   line 147), which returns the public API shape: snake_case keys such as
+   host_name or mitre_tactic_id_and_name. An XSOAR incident field's machine
+   name is lowercase alphanumeric with no underscores, so host_name never lines
+   up with a Dev field whose machine name is hostname. The public API alert
+   shape also generally does not carry XSIAM custom issue fields at all, so in
+   this path there is often nothing to forward in the first place.
+
+3. Dev drops keys it has no field for.
+
+   This is documented in the PushToDev README: a custom field only sticks if
+   Dev has an incident field with that exact machine name. Unknown keys are
+   discarded rather than rejected. The field also needs to be associated with
+   the incident type being created. The script defaults the type to
+   "Unclassified" unless the source carries one (line 495), so a field bound
+   only to a specific type will not show in the layout even if it is stored.
+
+4. If the default route is in use, nothing custom crosses by design.
+
+   issue_route=insert_parsed_alerts accepts exactly ten fields (PushToDev.py
+   line 54). Custom fields only travel on issue_route=xsoar_incident. Please
+   confirm which route the button is wired to before chasing the other causes.
+
+How to confirm which one you are hitting
+
+   Run the push with dry_run=true and debug=true on an affected issue.
+   - A "CustomFields" key inside "CustomFields" in the body means cause 1.
+   - Keys that are all snake_case means cause 2.
+   Then open the Dev incident and check the pushedfromraw field. The values
+   are there verbatim, which proves they left prod and were discarded on
+   arrival rather than never read.
+
+If you mean XSIAM -> XSOAR via an integration mirror rather than this script
+
+   The same two rules apply: the incoming mapper must map each XSIAM field to
+   an XSOAR field by machine name, and that field must exist on the XSOAR side.
+   Unmapped fields land in the raw JSON only.
+
+Proposed fix
+
+   Small change in object_to_incident: flatten the source's nested
+   CustomFields into the top level of the outgoing dict, and optionally
+   normalise snake_case keys to XSOAR machine names to cover cause 2. Nothing
+   has been changed yet; I can patch it and add a test once we agree.
+
+Files referenced
+   Packs/KeyBank/Scripts/PushToDev/PushToDev.py
+   Packs/KeyBank/Scripts/PushToDev/README.md
+   Packs/KeyBank/Scripts/GetParentCaseContext/GetParentCaseContext.py
+
+Regards,
+Antwan
