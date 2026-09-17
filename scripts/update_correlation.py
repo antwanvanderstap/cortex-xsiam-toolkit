@@ -14,8 +14,17 @@
     python scripts/update_correlation.py --profile dev --rule 227 \
         --add-filter '...' --comment '...' --expires 2026-11-30 --commit
 
+    # or apply the rows somebody approved in the audit's CSV
+    python scripts/update_correlation.py --rule 565 --mappings-csv ~/xsiam/output/mappings.csv
+
     # replace the whole query from a file you edited by hand
     python scripts/update_correlation.py --rule 227 --set-query-file /tmp/227.xql
+
+    # map a column the query already computes onto an alert field
+    # (audit_correlation_mappings.py --rule 565 prints this command for you)
+    python scripts/update_correlation.py --rule 565 \
+        --add-mapping destinationtla=destinationTLA \
+        --add-mapping destinationenvironment=destinationENV
 
     # find out whether this tenant exposes a write endpoint at all
     python scripts/update_correlation.py --probe
@@ -67,6 +76,10 @@ than a lookup row:
 * **Exclusions carry an expiry.** ``--add-filter`` refuses without ``--expires``
   unless you pass ``--no-expiry`` and say so out loud. Every exclusion in rule
   227 today is permanent by accident; see rule_creator/README.md section 6.
+* **Mappings are added, never replaced.** ``--add-mapping`` refuses a field the
+  rule already maps, even to the same column spelled differently. Which column
+  feeds ``sourceaccount`` was somebody's decision; changing it is a job for the
+  console, where the person doing it can see the alert layout it feeds.
 * **The insertion point is derived, not guessed.** A tuning filter has to land
   after the fields it reads exist and before the aggregation that consumes
   them. The aggregation is found by anchor, and a query without one is refused
@@ -83,6 +96,7 @@ tenant. Run the query in Query Builder first; that is what
 from __future__ import annotations
 
 import argparse
+import csv
 import difflib
 import json
 import os
@@ -255,6 +269,64 @@ def expiry_comment(comment: str | None, expires: str | None, no_expiry: bool) ->
     return f"{base} - review by {when.isoformat()}"
 
 
+# What counts as a yes in the CSV's apply column. Anything else, including
+# blank, is a no: approval is something a reviewer typed, never a default.
+APPROVED = {"yes", "y", "true", "1", "x"}
+
+# A row describing a mapping the rule already has. It is in the CSV so the
+# reviewer can see the rule whole, and is never applied whatever apply says.
+STATUS_MAPPED = "mapped"
+
+
+def approved_rows(path: Path) -> list[dict]:
+    """The CSV's rows a reviewer marked to apply, as dicts with stripped values."""
+    with path.expanduser().open(newline="", encoding="utf-8-sig") as handle:
+        rows = [
+            {k: (v or "").strip() for k, v in row.items() if k} for row in csv.DictReader(handle)
+        ]
+    missing = {"rule_id", "alert_field", "xql_column", "apply"} - set(rows[0] if rows else {})
+    if rows and missing:
+        raise Refused(f"{path} is missing column(s): {', '.join(sorted(missing))}")
+    return [
+        row
+        for row in rows
+        if row["apply"].lower() in APPROVED and row.get("status", "").lower() != STATUS_MAPPED
+    ]
+
+
+def csv_mappings(path: Path, rule_id: int) -> list[str]:
+    """``FIELD=COLUMN`` pairs the CSV approves for one rule."""
+    pairs = [
+        f"{row['alert_field']}={row['xql_column']}"
+        for row in approved_rows(path)
+        if row["rule_id"] == str(rule_id)
+    ]
+    if not pairs:
+        raise Refused(f"{path} approves no mappings for rule {rule_id}.")
+    return pairs
+
+
+def add_mappings(alert_fields: dict | None, pairs: list[str]) -> dict:
+    """The rule's alert_fields with ``field=column`` pairs added. Additions only.
+
+    A field that is present but mapped to nothing is broken rather than chosen,
+    so it may be filled in; any other existing key is refused.
+    """
+    merged = dict(alert_fields or {})
+    for pair in pairs:
+        field, sep, column = pair.partition("=")
+        field, column = field.strip(), column.strip()
+        if not sep or not field or not column:
+            raise Refused(f"--add-mapping takes FIELD=COLUMN, got {pair!r}")
+        if merged.get(field):
+            raise Refused(
+                f"{field} is already mapped to {merged[field]!r}. --add-mapping only "
+                "adds; change an existing mapping in the console."
+            )
+        merged[field] = column
+    return merged
+
+
 # --------------------------------------------------------------------------
 # writing
 
@@ -309,10 +381,12 @@ def confirm_destination(profile_name: str, base_url: str, rule_id: int) -> None:
         raise Refused("Not confirmed. Nothing was sent.")
 
 
-def verify(client: CortexClient, rule_id: int, expected_query: str) -> bool:
-    """Re-read the rule and check the query is the one that was sent."""
+def verify(client: CortexClient, rule_id: int, expected: dict) -> bool:
+    """Re-read the rule and check the query and mappings are the ones sent."""
     fresh = find_rule(fetch_rules(client), rule_id)
-    return (fresh.get("xql_query") or "").strip() == expected_query.strip()
+    same_query = (fresh.get("xql_query") or "").strip() == (expected.get("xql_query") or "").strip()
+    same_mappings = (fresh.get("alert_fields") or {}) == (expected.get("alert_fields") or {})
+    return same_query and same_mappings
 
 
 # --------------------------------------------------------------------------
@@ -346,6 +420,19 @@ def main() -> int:
         "--anchor", metavar="REGEX", help="insert above this line instead of the aggregation"
     )
     edit.add_argument("--set-query-file", type=Path, metavar="PATH", help="replace the whole query")
+    edit.add_argument(
+        "--add-mapping",
+        action="append",
+        default=[],
+        metavar="FIELD=COLUMN",
+        help="map a query column onto an alert field the rule does not map yet; repeatable",
+    )
+    edit.add_argument(
+        "--mappings-csv",
+        type=Path,
+        metavar="PATH",
+        help="add the rows audit_correlation_mappings.py --csv wrote and a reviewer approved",
+    )
     edit.add_argument("--enable", action="store_true", help="set is_enabled true")
     edit.add_argument("--disable", action="store_true", help="set is_enabled false")
 
@@ -429,6 +516,10 @@ def main() -> int:
         new_query = add_filter(new_query, args.add_filter, comment, anchor)
 
     updated["xql_query"] = new_query
+    if args.mappings_csv:
+        args.add_mapping = args.add_mapping + csv_mappings(args.mappings_csv, args.rule)
+    if args.add_mapping:
+        updated["alert_fields"] = add_mappings(rule.get("alert_fields"), args.add_mapping)
     if args.enable:
         updated["is_enabled"] = True
     if args.disable:
@@ -455,6 +546,14 @@ def main() -> int:
         print("===== query diff =====")
         for line in diff:
             print(line)
+        print()
+
+    if args.add_mapping:
+        print("===== alert_fields =====")
+        before = rule.get("alert_fields") or {}
+        for field, column in updated["alert_fields"].items():
+            mark = " " if before.get(field) == column else "+"
+            print(f"{mark} {field} <- {column}")
         print()
 
     if updated.get("is_enabled") != rule.get("is_enabled"):
@@ -500,12 +599,12 @@ def main() -> int:
     print("\ntenant accepted the request:")
     print(json.dumps(reply, indent=2, default=str)[:1000])
 
-    if verify(client, args.rule, new_query):
-        print("\nverified: the rule now carries the query that was sent.")
+    if verify(client, args.rule, updated):
+        print("\nverified: the rule now carries the query and mappings that were sent.")
         return 0
 
     print(
-        "\nNOT VERIFIED: the tenant returned success but the rule's query does "
+        "\nNOT VERIFIED: the tenant returned success but the rule's query or mappings do "
         f"not match what was sent. Check the rule in the console. Backup: {saved}"
     )
     return 1
