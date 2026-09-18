@@ -14,8 +14,10 @@
     python scripts/update_correlation.py --profile dev --rule 227 \
         --add-filter '...' --comment '...' --expires 2026-11-30 --commit
 
-    # or apply the rows somebody approved in the audit's CSV
-    python scripts/update_correlation.py --rule 565 --mappings-csv ~/xsiam/output/mappings.csv
+    # or apply what somebody approved in the audit's CSV — mappings, renames,
+    # enable/disable — for one rule, or for every rule the CSV touches
+    python scripts/update_correlation.py --rule 565 --csv ~/xsiam/output/mappings.csv
+    python scripts/update_correlation.py --csv ~/xsiam/output/mappings.csv
 
     # replace the whole query from a file you edited by hand
     python scripts/update_correlation.py --rule 227 --set-query-file /tmp/227.xql
@@ -25,6 +27,11 @@
     python scripts/update_correlation.py --rule 565 \
         --add-mapping destinationtla=destinationTLA \
         --add-mapping destinationenvironment=destinationENV
+
+    # fix a spelling error in the rule's name, and in the name its alerts carry
+    python scripts/update_correlation.py --rule 1792 \
+        --set-name 'KB SIEM TEST - Suspicious Credential Retrieval' \
+        --set-alert-name 'KB SIEM TEST - Suspicious Credential Retrieval'
 
     # find out whether this tenant exposes a write endpoint at all
     python scripts/update_correlation.py --probe
@@ -83,6 +90,31 @@ than a lookup row:
   rule already maps, even to the same column spelled differently. Which column
   feeds ``sourceaccount`` was somebody's decision; changing it is a job for the
   console, where the person doing it can see the alert layout it feeds.
+* **A CSV is applied whole only after it is built whole.** ``--csv`` without
+  ``--rule`` changes every rule the file approves something for. Every rule's
+  change is built and shown before any is sent, so a refused row stops the
+  batch with the tenant untouched; the commit is confirmed once, by the number
+  of rules; and the first rule that fails or does not verify stops it, saying
+  which rules were changed and which were not attempted. A value set by a flag
+  and set differently by the CSV is refused rather than ordered.
+* **A rule has two names, and they are changed separately.** ``name`` is what
+  the Correlations page lists; ``alert_name`` is what every alert, and the
+  XSOAR incident behind it, is called. They differ on two rules in three, so
+  neither flag implies the other. Renaming the alert is the one with reach:
+  playbook conditions, dedup and dashboards that match on the alert's name
+  stop matching. ``find_references.py`` is where to look first.
+* **Descriptions are text the tenant fills in.** ``alert_description`` (and
+  ``alert_name``) may carry ``$column``, replaced on each alert with that
+  column of the query's output. A variable naming a column the query does not
+  end with is accepted by the tenant and shown to the analyst as the literal
+  ``$whatever``. This script sends what it is given;
+  ``audit_correlation_mappings.py --check-csv`` is what reads the query and
+  checks each variable against it.
+* **A mapped field has to exist.** The write route takes any name, and a
+  mapping onto a field the tenant does not have carries nothing and reports
+  nothing. New fields are looked up in the tenant's alert-field catalog and a
+  missing one is refused, with the nearest real names; ``--no-field-check``
+  is the way past it.
 * **The insertion point is derived, not guessed.** A tuning filter has to land
   after the fields it reads exist and before the aggregation that consumes
   them. The aggregation is found by anchor, and a query without one is refused
@@ -110,6 +142,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from xsoar_dev.alert_fields import Catalog  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
 
@@ -140,6 +173,9 @@ REJECTED_BODY = re.compile(r"list of JSONs|missing", re.I)
 # "Search size must fulfill the requirement: 0 < search_size <= 100".
 PAGE = 100
 
+# What a commit is checked against afterwards: every key this script can change.
+VERIFIED_KEYS = ("name", "alert_name", "description", "alert_description", "is_enabled")
+
 # The gateway's generic 500 when no route matches. Distinct from a real
 # endpoint refusing a bad body, which is the whole point of probing.
 NO_SUCH_ROUTE = re.compile(r"waitress", re.I)
@@ -163,12 +199,16 @@ class Refused(RuntimeError):
 # reading
 
 
-def fetch_rules(client: CortexClient) -> list[dict]:
-    """Every correlation rule on the tenant, paged."""
+def fetch_rules(client: CortexClient, rule_id: int | None = None) -> list[dict]:
+    """Every correlation rule on the tenant, paged — or just the one asked for."""
     out: list[dict] = []
     frm = 0
+    only = [{"field": "rule_id", "operator": "in", "value": [int(rule_id)]}] if rule_id else None
     while True:
-        reply = client.post(GET_ENDPOINT, {"search_from": frm, "search_to": frm + PAGE})
+        request = {"search_from": frm, "search_to": frm + PAGE}
+        if only:
+            request["filters"] = only
+        reply = client.post(GET_ENDPOINT, request)
         body = reply.get("reply", reply)
         objs = body.get("objects") if isinstance(body, dict) else body
         if objs is None and isinstance(body, dict):
@@ -285,6 +325,22 @@ APPROVED = {"yes", "y", "true", "1", "x"}
 # reviewer can see the rule whole, and is never applied whatever apply says.
 STATUS_MAPPED = "mapped"
 
+# Rows about the rule itself rather than one of its mappings: status names the
+# attribute, and the reviewer's new value is in the correction column.
+RULE_STATUSES = {
+    "name": "name",
+    "alert_name": "alert_name",
+    "description": "description",
+    "alert_description": "alert_description",
+    "enabled": "is_enabled",
+}
+
+# Free text, as against a name: may run to several lines.
+TEXT_KEYS = ("description", "alert_description")
+
+TRUE_WORDS = {"true", "yes", "y", "1", "enable", "enabled", "on"}
+FALSE_WORDS = {"false", "no", "n", "0", "disable", "disabled", "off"}
+
 
 def approved_rows(path: Path) -> list[dict]:
     """The CSV's rows a reviewer marked to apply, as dicts with stripped values."""
@@ -302,16 +358,38 @@ def approved_rows(path: Path) -> list[dict]:
     ]
 
 
-def csv_mappings(path: Path, rule_id: int) -> list[str]:
-    """``FIELD=COLUMN`` pairs the CSV approves for one rule."""
-    pairs = [
-        f"{row['alert_field']}={row['xql_column']}"
-        for row in approved_rows(path)
-        if row["rule_id"] == str(rule_id)
-    ]
-    if not pairs:
-        raise Refused(f"{path} approves no mappings for rule {rule_id}.")
-    return pairs
+def parse_enabled(text: str) -> bool:
+    word = text.strip().lower()
+    if word in TRUE_WORDS:
+        return True
+    if word in FALSE_WORDS:
+        return False
+    raise Refused(f"enabled takes true or false, got {text!r}")
+
+
+def csv_changes(rows: list[dict], rule_id: int | str) -> dict:
+    """What the approved rows ask of one rule.
+
+    ``{"mappings": ["FIELD=COLUMN", ...], "name": ..., "alert_name": ...,
+    "is_enabled": ...}`` with only the keys somebody approved. Two approved
+    rows that disagree about the same attribute are refused, not ordered.
+    """
+    changes: dict = {"mappings": []}
+    for row in rows:
+        if row["rule_id"] != str(rule_id):
+            continue
+        key = RULE_STATUSES.get(row.get("status", "").lower())
+        if key is None:
+            changes["mappings"].append(f"{row['alert_field']}={row['xql_column']}")
+            continue
+        text = row.get("correction", "")
+        value = parse_enabled(text) if key == "is_enabled" else set_name(key, text)
+        if changes.get(key, value) != value:
+            raise Refused(f"rule {rule_id}: the CSV approves two different values for {key}.")
+        changes[key] = value
+    if not changes["mappings"]:
+        del changes["mappings"]
+    return changes
 
 
 def add_mappings(alert_fields: dict | None, pairs: list[str]) -> dict:
@@ -333,6 +411,51 @@ def add_mappings(alert_fields: dict | None, pairs: list[str]) -> dict:
             )
         merged[field] = column
     return merged
+
+
+def set_name(key: str, text: str) -> str:
+    """A name or description, refused if blank; a name also if it breaks a line.
+
+    Blank is refused rather than taken as "clear it": an approved row with
+    nothing typed is far likelier a slip than a wish for an empty description.
+    """
+    cleaned = text.strip()
+    if key in TEXT_KEYS:
+        if not cleaned:
+            raise Refused(f"{key} must not be blank")
+        return cleaned.replace("\r\n", "\n")
+    if not cleaned or "\n" in cleaned or "\r" in cleaned:
+        raise Refused(f"{key} must be one non-empty line, got {text!r}")
+    return cleaned
+
+
+def check_fields(
+    client: CortexClient, before: dict | None, after: dict, cache: dict | None = None
+) -> None:
+    """Refuse a new mapping onto an alert field the tenant does not have.
+
+    The write route takes any name, and a mapping to a field that does not
+    exist is accepted and then carries nothing. If the catalog cannot be read
+    the check is skipped out loud rather than failing the run: it is a guard
+    on a typo, not a permission.
+    """
+    added = [field for field in after if field not in (before or {})]
+    cache = cache if cache is not None else {}
+    if "catalog" not in cache:
+        try:
+            cache["catalog"] = Catalog.fetch(client)
+        except (CortexApiError, ValueError) as exc:
+            print(f"alert-field catalog unavailable ({exc}); field names not checked\n")
+            cache["catalog"] = None
+    catalog = cache["catalog"]
+    if catalog is None:
+        return
+    for field in added:
+        errors, warnings = catalog.problems(field)
+        if errors:
+            raise Refused(f"{errors[0]}. --no-field-check sends it anyway.")
+        for text in warnings:
+            print(f"warning: {text}")
 
 
 # --------------------------------------------------------------------------
@@ -387,28 +510,230 @@ def backup(rule: dict, profile_name: str) -> Path:
     return path
 
 
-def confirm_destination(profile_name: str, base_url: str, rule_id: int) -> None:
-    """Make a commit against a production-looking profile deliberate."""
+def confirm_destination(profile_name: str, base_url: str, rule_ids: list[int]) -> None:
+    """Make a commit against a production-looking profile deliberate.
+
+    One rule is confirmed by its id. A batch is confirmed by how many rules it
+    changes — the number a reviewer should already have in their head.
+    """
     if TEST_PROFILE.search(profile_name):
         return
+    if len(rule_ids) == 1:
+        what, ask, token = f"rule {rule_ids[0]}", f"the rule id ({rule_ids[0]})", str(rule_ids[0])
+    else:
+        what = f"{len(rule_ids)} rules ({', '.join(map(str, rule_ids))})"
+        ask, token = f"the number of rules ({len(rule_ids)})", str(len(rule_ids))
     print(
         f"\n  Profile '{profile_name}' does not look like a test tenant.\n"
-        f"  This will change rule {rule_id} on {base_url}\n"
+        f"  This will change {what} on {base_url}\n"
     )
-    typed = input(f"  Type the rule id ({rule_id}) to continue, anything else to stop: ")
-    if typed.strip() != str(rule_id):
+    typed = input(f"  Type {ask} to continue, anything else to stop: ")
+    if typed.strip() != token:
         raise Refused("Not confirmed. Nothing was sent.")
 
 
 def verify(client: CortexClient, rule_id: int, expected: dict) -> bool:
-    """Re-read the rule and check the query and mappings are the ones sent."""
-    fresh = find_rule(fetch_rules(client), rule_id)
+    """Re-read the rule and check the query, mappings and names are the ones sent."""
+    fresh = find_rule(fetch_rules(client, rule_id), rule_id)
     same_query = (fresh.get("xql_query") or "").strip() == (expected.get("xql_query") or "").strip()
     same_mappings = (fresh.get("alert_fields") or {}) == (expected.get("alert_fields") or {})
-    return same_query and same_mappings
+    same_rest = all(fresh.get(key) == expected.get(key) for key in VERIFIED_KEYS)
+    return same_query and same_mappings and same_rest
 
 
 # --------------------------------------------------------------------------
+# one rule, or a CSV of them
+
+
+def build_update(
+    client: CortexClient, rule: dict, args: argparse.Namespace, changes: dict, cache: dict
+) -> dict:
+    """The rule as it would be written: the flags' changes, then the CSV's."""
+    updated = dict(rule)
+    new_query = rule.get("xql_query") or ""
+
+    if args.set_query_file:
+        new_query = args.set_query_file.read_text(encoding="utf-8")
+
+    if args.add_filter:
+        if not (args.expires or args.no_expiry):
+            raise Refused(
+                "--add-filter needs --expires YYYY-MM-DD, or --no-expiry to state "
+                "that the exclusion is permanent. Every exclusion in this rule "
+                "family today is permanent by accident; see rule_creator/README.md "
+                "section 6."
+            )
+        comment = expiry_comment(args.comment, args.expires, args.no_expiry)
+        anchor = re.compile(args.anchor) if args.anchor else None
+        new_query = add_filter(new_query, args.add_filter, comment, anchor)
+
+    updated["xql_query"] = new_query
+
+    pairs = args.add_mapping + changes.get("mappings", [])
+    if pairs:
+        updated["alert_fields"] = add_mappings(rule.get("alert_fields"), pairs)
+        if not args.no_field_check:
+            check_fields(client, rule.get("alert_fields"), updated["alert_fields"], cache)
+
+    if args.enable:
+        updated["is_enabled"] = True
+    if args.disable:
+        updated["is_enabled"] = False
+    texts = {
+        "name": args.set_name,
+        "alert_name": args.set_alert_name,
+        "description": args.set_description,
+        "alert_description": args.set_alert_description,
+    }
+    for key, text in texts.items():
+        if text is not None:
+            updated[key] = set_name(key, text)
+
+    # The CSV last, and never over a flag: two sources for one value is a
+    # disagreement somebody should resolve, not an ordering to rely on.
+    for key in RULE_STATUSES.values():
+        if key not in changes:
+            continue
+        if updated.get(key) != rule.get(key) and updated[key] != changes[key]:
+            raise Refused(f"{key} is set both on the command line and in the CSV, differently.")
+        updated[key] = changes[key]
+
+    for key in args.drop_field:
+        updated.pop(key, None)
+    return updated
+
+
+def show_change(
+    rule: dict, updated: dict, endpoint: str, rules_field: str | None, payload: bool = True
+) -> None:
+    rule_id = rule.get("rule_id")
+    diff = list(
+        difflib.unified_diff(
+            (rule.get("xql_query") or "").splitlines(),
+            (updated.get("xql_query") or "").splitlines(),
+            fromfile=f"rule {rule_id} (tenant)",
+            tofile=f"rule {rule_id} (proposed)",
+            lineterm="",
+        )
+    )
+    if diff:
+        print("===== query diff =====")
+        for line in diff:
+            print(line)
+        print()
+
+    before = rule.get("alert_fields") or {}
+    if (updated.get("alert_fields") or {}) != before:
+        print("===== alert_fields =====")
+        for field, column in updated["alert_fields"].items():
+            mark = " " if before.get(field) == column else "+"
+            print(f"{mark} {field} <- {column}")
+        print()
+
+    for key in VERIFIED_KEYS:
+        if updated.get(key) != rule.get(key):
+            print(f"{key}: {rule.get(key)!r} → {updated.get(key)!r}\n")
+    if updated.get("alert_name") != rule.get("alert_name"):
+        print(
+            "  alert_name is what alerts and their XSOAR incidents are called. Anything\n"
+            "  matching on the old name stops matching; check find_references.py first.\n"
+        )
+
+    if not payload:
+        return
+    print(f"===== payload that would go to {endpoint} =====")
+    body = json.dumps(write_body(updated, rules_field), indent=2, default=str)
+    print(body[:4000])
+    if len(body) > 4000:
+        print(f"\n… {len(body) - 4000} more characters.")
+
+
+def require_endpoint(args: argparse.Namespace) -> None:
+    if not args.endpoint:
+        raise Refused(
+            "--commit needs an explicit --endpoint. The default is inferred from "
+            "naming and has never been confirmed; run --probe and pass what it finds."
+        )
+
+
+def send(
+    client: CortexClient,
+    profile_name: str,
+    rule: dict,
+    updated: dict,
+    endpoint: str,
+    rules_field: str | None,
+) -> int:
+    """Back up, write, re-read. 0 only when the tenant now holds what was sent."""
+    rule_id = rule.get("rule_id")
+    saved = backup(rule, profile_name)
+    print(f"\nbacked up current rule → {saved}")
+
+    try:
+        reply = client.post(endpoint, write_body(updated, rules_field))
+    except CortexApiError as exc:
+        print(f"\nHTTP {exc.status}")
+        print((exc.body or "")[:2000])
+        print(f"\nRule {rule_id} was not changed. Its pre-change state is at {saved}")
+        return 1
+
+    print("\ntenant accepted the request:")
+    print(json.dumps(reply, indent=2, default=str)[:1000])
+
+    if verify(client, rule_id, updated):
+        print(f"\nverified: rule {rule_id} now carries what was sent.")
+        return 0
+
+    print(
+        f"\nNOT VERIFIED: the tenant returned success but rule {rule_id} does not match "
+        f"what was sent. Check the rule in the console. Backup: {saved}"
+    )
+    return 1
+
+
+def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved: list[dict]) -> int:
+    """Every rule the CSV touches, in the CSV's order.
+
+    Everything is built and shown before anything is sent, so a row that is
+    refused stops the batch with the tenant untouched. Once sending, the first
+    rule that fails or does not verify stops it: the rules before are changed
+    and backed up, the rules after are not, and the output says which.
+    """
+    rule_ids = list(dict.fromkeys(int(row["rule_id"]) for row in approved))
+    if not rule_ids:
+        print("Nothing is approved. Type yes in the apply column against what should change.")
+        return 0
+
+    rules = fetch_rules(client)
+    endpoint = args.endpoint or WRITE_CANDIDATES[0]
+    cache: dict = {}
+    planned = []
+    for rule_id in rule_ids:
+        rule = find_rule(rules, rule_id)
+        updated = build_update(client, rule, args, csv_changes(approved, rule_id), cache)
+        print(f"---------- rule {rule_id}: {rule.get('name')}")
+        if updated == rule:
+            print("nothing to change — the rule already looks like this.\n")
+            continue
+        show_change(rule, updated, endpoint, args.rules_field, payload=False)
+        planned.append((rule, updated))
+
+    if not planned:
+        return 0
+    if not args.commit:
+        print(f"Dry run. {len(planned)} rule(s) would change; nothing was sent.")
+        return 0
+
+    require_endpoint(args)
+    ids = [rule.get("rule_id") for rule, _ in planned]
+    confirm_destination(profile.name, profile.public_api_url, ids)
+    for done, (rule, updated) in enumerate(planned):
+        if send(client, profile.name, rule, updated, endpoint, args.rules_field):
+            left = ids[done + 1 :]
+            print(f"\nStopped. Changed: {ids[:done] or 'none'}. Not attempted: {left or 'none'}.")
+            return 1
+    print(f"\n{len(planned)} rule(s) changed and verified.")
+    return 0
 
 
 def main() -> int:
@@ -447,10 +772,28 @@ def main() -> int:
         help="map a query column onto an alert field the rule does not map yet; repeatable",
     )
     edit.add_argument(
+        "--csv",
         "--mappings-csv",
+        dest="csv",
         type=Path,
         metavar="PATH",
-        help="add the rows audit_correlation_mappings.py --csv wrote and a reviewer approved",
+        help="apply what a reviewer approved in audit_correlation_mappings.py's CSV: mappings, "
+        "renames, enable/disable. With --rule, that rule's rows; without, every rule in the file",
+    )
+    edit.add_argument("--set-name", metavar="TEXT", help="rename the rule as the console lists it")
+    edit.add_argument(
+        "--set-alert-name", metavar="TEXT", help="rename the alerts the rule raises; has reach"
+    )
+    edit.add_argument("--set-description", metavar="TEXT", help="the rule's own description")
+    edit.add_argument(
+        "--set-alert-description",
+        metavar="TEXT",
+        help="what its alerts say; $column is filled from the query's output",
+    )
+    edit.add_argument(
+        "--no-field-check",
+        action="store_true",
+        help="add a mapping without checking the alert field exists on the tenant",
     )
     edit.add_argument("--enable", action="store_true", help="set is_enabled true")
     edit.add_argument("--disable", action="store_true", help="set is_enabled false")
@@ -470,7 +813,9 @@ def main() -> int:
         metavar="KEY",
         help="strip a key before sending; repeatable, for read-only fields the write route rejects",
     )
-    wire.add_argument("--timeout", type=int, default=90)
+    wire.add_argument(
+        "--timeout", type=int, default=90, help="seconds to wait on each tenant request"
+    )
 
     args = ap.parse_args()
 
@@ -493,8 +838,26 @@ def main() -> int:
         )
         return 0
 
+    approved = approved_rows(args.csv) if args.csv else []
+
     if args.rule is None:
-        ap.error("--rule is required unless --probe is given")
+        if not args.csv:
+            ap.error("--rule is required unless --probe or --csv is given")
+        per_rule = (
+            "add_filter",
+            "set_query_file",
+            "add_mapping",
+            "set_name",
+            "set_alert_name",
+            "set_description",
+            "set_alert_description",
+        )
+        if any(getattr(args, flag) for flag in per_rule) or args.enable or args.disable:
+            ap.error("a change given as a flag needs --rule; --csv alone applies only the CSV")
+        return apply_csv(client, profile, args, approved)
+
+    if args.csv and not csv_changes(approved, args.rule):
+        raise Refused(f"{args.csv} approves nothing for rule {args.rule}.")
 
     rule = find_rule(fetch_rules(client), args.rule)
     original_query = rule.get("xql_query") or ""
@@ -515,77 +878,12 @@ def main() -> int:
     if args.enable and args.disable:
         ap.error("--enable and --disable are mutually exclusive")
 
-    # ---- build the new object ------------------------------------------
-    updated = dict(rule)
-    new_query = original_query
-
-    if args.set_query_file:
-        new_query = args.set_query_file.read_text(encoding="utf-8")
-
-    if args.add_filter:
-        if not (args.expires or args.no_expiry):
-            raise Refused(
-                "--add-filter needs --expires YYYY-MM-DD, or --no-expiry to state "
-                "that the exclusion is permanent. Every exclusion in this rule "
-                "family today is permanent by accident; see rule_creator/README.md "
-                "section 6."
-            )
-        comment = expiry_comment(args.comment, args.expires, args.no_expiry)
-        anchor = re.compile(args.anchor) if args.anchor else None
-        new_query = add_filter(new_query, args.add_filter, comment, anchor)
-
-    updated["xql_query"] = new_query
-    if args.mappings_csv:
-        args.add_mapping = args.add_mapping + csv_mappings(args.mappings_csv, args.rule)
-    if args.add_mapping:
-        updated["alert_fields"] = add_mappings(rule.get("alert_fields"), args.add_mapping)
-    if args.enable:
-        updated["is_enabled"] = True
-    if args.disable:
-        updated["is_enabled"] = False
-
-    for key in args.drop_field:
-        updated.pop(key, None)
-
+    updated = build_update(client, rule, args, csv_changes(approved, args.rule), {})
     if updated == rule:
         print("Nothing to change — the rule already looks like this.")
         return 0
-
-    # ---- show it --------------------------------------------------------
-    diff = list(
-        difflib.unified_diff(
-            original_query.splitlines(),
-            new_query.splitlines(),
-            fromfile=f"rule {args.rule} (tenant)",
-            tofile=f"rule {args.rule} (proposed)",
-            lineterm="",
-        )
-    )
-    if diff:
-        print("===== query diff =====")
-        for line in diff:
-            print(line)
-        print()
-
-    if args.add_mapping:
-        print("===== alert_fields =====")
-        before = rule.get("alert_fields") or {}
-        for field, column in updated["alert_fields"].items():
-            mark = " " if before.get(field) == column else "+"
-            print(f"{mark} {field} <- {column}")
-        print()
-
-    if updated.get("is_enabled") != rule.get("is_enabled"):
-        print(f"is_enabled: {rule.get('is_enabled')} → {updated.get('is_enabled')}\n")
-
     endpoint = args.endpoint or WRITE_CANDIDATES[0]
-    payload = write_body(updated, args.rules_field)
-
-    print(f"===== payload that would go to {endpoint} =====")
-    body = json.dumps(payload, indent=2, default=str)
-    print(body[:4000])
-    if len(body) > 4000:
-        print(f"\n… {len(body) - 4000} more characters.")
+    show_change(rule, updated, endpoint, args.rules_field)
 
     if not args.commit:
         print(
@@ -595,38 +893,9 @@ def main() -> int:
         )
         return 0
 
-    # ---- send it --------------------------------------------------------
-    if not args.endpoint:
-        raise Refused(
-            "--commit needs an explicit --endpoint. The default is inferred from "
-            "naming and has never been confirmed; run --probe and pass what it finds."
-        )
-
-    confirm_destination(profile.name, profile.public_api_url, args.rule)
-
-    saved = backup(rule, profile.name)
-    print(f"\nbacked up current rule → {saved}")
-
-    try:
-        reply = client.post(endpoint, payload)
-    except CortexApiError as exc:
-        print(f"\nHTTP {exc.status}")
-        print((exc.body or "")[:2000])
-        print(f"\nThe rule was not changed. Its pre-change state is at {saved}")
-        return 1
-
-    print("\ntenant accepted the request:")
-    print(json.dumps(reply, indent=2, default=str)[:1000])
-
-    if verify(client, args.rule, updated):
-        print("\nverified: the rule now carries the query and mappings that were sent.")
-        return 0
-
-    print(
-        "\nNOT VERIFIED: the tenant returned success but the rule's query or mappings do "
-        f"not match what was sent. Check the rule in the console. Backup: {saved}"
-    )
-    return 1
+    require_endpoint(args)
+    confirm_destination(profile.name, profile.public_api_url, [args.rule])
+    return send(client, profile.name, rule, updated, endpoint, args.rules_field)
 
 
 if __name__ == "__main__":

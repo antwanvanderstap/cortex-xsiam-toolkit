@@ -18,6 +18,7 @@ change right up until the noise comes back.
 
 from __future__ import annotations
 
+import argparse
 import re
 from datetime import date, timedelta
 
@@ -319,6 +320,10 @@ def reviewed(tmp_path, *lines):
     return path
 
 
+def mappings(path, rule_id):
+    return uc.csv_changes(uc.approved_rows(path), rule_id).get("mappings", [])
+
+
 def test_only_rows_a_reviewer_approved_are_applied(tmp_path):
     path = reviewed(
         tmp_path,
@@ -327,13 +332,12 @@ def test_only_rows_a_reviewer_approved_are_applied(tmp_path):
         "227,Win Snare,True,proposed,sourceciowner,src_owner,why,no",
         "227,Win Snare,True,undecided,sourceapplication,src_app,votes, YES ",
     )
-    assert uc.csv_mappings(path, 227) == ["destinationtla=dst_tla", "sourceapplication=src_app"]
+    assert mappings(path, 227) == ["destinationtla=dst_tla", "sourceapplication=src_app"]
 
 
 def test_a_mapped_row_is_context_and_never_applied_even_if_approved(tmp_path):
     path = reviewed(tmp_path, "227,Win Snare,True,mapped,sourceip,src_ip,,yes")
-    with pytest.raises(uc.Refused, match="approves no mappings for rule 227"):
-        uc.csv_mappings(path, 227)
+    assert uc.csv_changes(uc.approved_rows(path), 227) == {}
 
 
 def test_another_rules_rows_are_not_this_rules(tmp_path):
@@ -342,13 +346,13 @@ def test_another_rules_rows_are_not_this_rules(tmp_path):
         "565,F5,True,proposed,destinationtla,destinationTLA,why,yes",
         "227,Win Snare,True,proposed,destinationtla,dst_tla,why,yes",
     )
-    assert uc.csv_mappings(path, 227) == ["destinationtla=dst_tla"]
+    assert mappings(path, 227) == ["destinationtla=dst_tla"]
 
 
 def test_a_csv_saved_by_excel_with_a_bom_still_reads(tmp_path):
     path = tmp_path / "mappings.csv"
     path.write_text(CSV_HEADER + "227,n,True,proposed,sourcetla,src_tla,,y\n", encoding="utf-8-sig")
-    assert uc.csv_mappings(path, 227) == ["sourcetla=src_tla"]
+    assert mappings(path, 227) == ["sourcetla=src_tla"]
 
 
 def test_a_csv_without_the_needed_columns_is_refused(tmp_path):
@@ -361,4 +365,189 @@ def test_a_csv_without_the_needed_columns_is_refused(tmp_path):
 def test_an_approved_row_still_cannot_replace_an_existing_mapping(tmp_path):
     path = reviewed(tmp_path, "227,Win Snare,True,,sourceip,other,,yes")
     with pytest.raises(uc.Refused, match="already mapped"):
-        uc.add_mappings(RULE["alert_fields"], uc.csv_mappings(path, 227))
+        uc.add_mappings(RULE["alert_fields"], mappings(path, 227))
+
+
+# --------------------------------------------------------------------------
+# the mapped field has to exist
+
+
+class _Fields:
+    """A client whose only route is the alert-field catalog."""
+
+    def __init__(self, reply):
+        self.reply = reply
+
+    def get(self, endpoint):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+_CATALOG = [{"id": "incident_username", "cliName": "username", "type": "shortText"}]
+
+
+def test_a_new_mapping_onto_a_field_that_does_not_exist_is_refused():
+    with pytest.raises(uc.Refused, match="no alert field named usernme.*did you mean username"):
+        uc.check_fields(_Fields(_CATALOG), {}, {"usernme": "User_Name"})
+
+
+def test_a_new_mapping_onto_a_real_field_passes():
+    uc.check_fields(_Fields(_CATALOG), {}, {"username": "User_Name"})
+
+
+def test_fields_the_rule_already_maps_are_not_second_guessed():
+    uc.check_fields(_Fields(_CATALOG), {"legacyfield": "x"}, {"legacyfield": "x", "username": "u"})
+
+
+def test_an_unreadable_catalog_skips_the_check_out_loud(capsys):
+    uc.check_fields(_Fields(uc.CortexApiError(403, "forbidden", "/x")), {}, {"anything": "c"})
+    assert "not checked" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------
+# the rule's two names
+
+
+def test_a_name_is_trimmed_and_kept():
+    assert uc.set_name("name", "  Suspicious Credential Retrieval ") == (
+        "Suspicious Credential Retrieval"
+    )
+
+
+@pytest.mark.parametrize("text", ["", "   ", "two\nlines"])
+def test_a_blank_or_multi_line_name_is_refused(text):
+    with pytest.raises(uc.Refused, match="one non-empty line"):
+        uc.set_name("alert_name", text)
+
+
+class _Rules:
+    def __init__(self, rule):
+        self.rule = rule
+
+    def post(self, endpoint, payload):
+        return {"reply": {"objects": [self.rule]}}
+
+
+def test_a_rename_the_tenant_did_not_keep_is_not_verified():
+    """A 200 that left the old name in place must not read as success."""
+    sent = {**RULE, "name": "fixed", "alert_name": "fixed"}
+    assert uc.verify(_Rules(sent), RULE["rule_id"], sent)
+    assert not uc.verify(_Rules({**sent, "alert_name": RULE.get("alert_name")}), 227, sent)
+
+
+# --------------------------------------------------------------------------
+# corrections to the rule itself, from the CSV
+
+CSV_V2 = (
+    "rule_id,rule_name,alert_name,enabled,status,alert_field,xql_column,reason,correction,apply\n"
+)
+
+
+def corrected(tmp_path, *lines):
+    path = tmp_path / "mappings.csv"
+    path.write_text(CSV_V2 + "\n".join(lines) + "\n", encoding="utf-8")
+    return uc.approved_rows(path)
+
+
+def flags(**given):
+    base = {
+        "set_query_file": None,
+        "add_filter": None,
+        "add_mapping": [],
+        "no_field_check": True,
+        "enable": False,
+        "disable": False,
+        "set_name": None,
+        "set_alert_name": None,
+        "set_description": None,
+        "set_alert_description": None,
+        "drop_field": [],
+    }
+    return argparse.Namespace(**{**base, **given})
+
+
+def test_a_rename_and_a_disable_are_read_from_their_rows(tmp_path):
+    rows = corrected(
+        tmp_path,
+        "227,Old,Old alert,True,name,,,,New name,yes",
+        "227,Old,Old alert,True,alert_name,,,,New alert,no",
+        "227,Old,Old alert,True,enabled,,,,false,yes",
+        "227,Old,Old alert,True,proposed,sourcetla,src_tla,why,,yes",
+    )
+    assert uc.csv_changes(rows, 227) == {
+        "mappings": ["sourcetla=src_tla"],
+        "name": "New name",
+        "is_enabled": False,
+    }
+
+
+def test_an_approved_correction_left_blank_is_refused(tmp_path):
+    rows = corrected(tmp_path, "227,Old,Old,True,name,,,,,yes")
+    with pytest.raises(uc.Refused, match="one non-empty line"):
+        uc.csv_changes(rows, 227)
+
+
+def test_enabled_takes_only_a_yes_or_a_no(tmp_path):
+    rows = corrected(tmp_path, "227,Old,Old,True,enabled,,,,maybe,yes")
+    with pytest.raises(uc.Refused, match="true or false"):
+        uc.csv_changes(rows, 227)
+
+
+def test_two_approved_names_for_one_rule_are_refused_not_ordered(tmp_path):
+    rows = corrected(
+        tmp_path, "227,Old,Old,True,name,,,,First,yes", "227,Old,Old,True,name,,,,Second,yes"
+    )
+    with pytest.raises(uc.Refused, match="two different values for name"):
+        uc.csv_changes(rows, 227)
+
+
+def test_the_csv_changes_only_what_it_names():
+    changes = {"name": "Fixed", "mappings": ["sourcetla=src_tla"]}
+    updated = uc.build_update(None, RULE, flags(), changes, {})
+    differing = {k for k in updated if updated[k] != RULE.get(k)}
+    assert differing == {"name", "alert_fields"}
+    assert updated["alert_fields"]["sourcetla"] == "src_tla"
+
+
+def test_a_flag_and_the_csv_disagreeing_is_refused():
+    with pytest.raises(uc.Refused, match="both on the command line and in the CSV"):
+        uc.build_update(None, RULE, flags(set_name="From flag"), {"name": "From CSV"}, {})
+
+
+def test_one_rule_is_confirmed_by_id_and_a_batch_by_its_size(monkeypatch):
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda prompt: asked.append(prompt) or "3")
+    uc.confirm_destination("default", "https://t", [7, 8, 9])
+    assert "number of rules (3)" in asked[0]
+    with pytest.raises(uc.Refused, match="Not confirmed"):
+        uc.confirm_destination("default", "https://t", [7])
+
+
+def test_verifying_asks_the_tenant_for_that_rule_only():
+    class Asked(_Rules):
+        def post(self, endpoint, payload):
+            self.request = payload
+            return super().post(endpoint, payload)
+
+    client = Asked(RULE)
+    assert uc.verify(client, RULE["rule_id"], RULE)
+    assert client.request["filters"][0]["value"] == [RULE["rule_id"]]
+
+
+def test_a_description_may_run_to_several_lines_and_a_name_may_not():
+    assert (
+        uc.set_name("alert_description", " $user did it\r\non $_time ") == "$user did it\non $_time"
+    )
+    with pytest.raises(uc.Refused, match="must not be blank"):
+        uc.set_name("description", "  ")
+
+
+def test_an_alert_description_is_read_from_its_row_and_written_to_its_key(tmp_path):
+    rows = corrected(
+        tmp_path, '227,Old,Old,True,alert_description,,,,"$sourceAccount opened $vault",yes'
+    )
+    changes = uc.csv_changes(rows, 227)
+    assert changes == {"alert_description": "$sourceAccount opened $vault"}
+    updated = uc.build_update(None, RULE, flags(), changes, {})
+    assert {k for k in updated if updated[k] != RULE.get(k)} == {"alert_description"}

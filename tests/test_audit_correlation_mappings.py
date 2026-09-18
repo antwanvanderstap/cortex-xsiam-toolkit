@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import audit_correlation_mappings as acm
 
+from xsoar_dev.alert_fields import Catalog
+
 # Rule 565's shape: enrichment columns computed from a join, the join's helper
 # columns dropped afterwards, and no aggregation.
 ENRICHED = """datamodel dataset = f5_ltm_raw
@@ -220,8 +222,8 @@ def test_the_printed_command_adds_and_names_the_profile():
 # it was written. Nothing in it is trusted because the audit once wrote it.
 
 
-def exported(rules):
-    results, _, _ = acm.audit(rules)
+def exported(rules, **kwargs):
+    results, _, _ = acm.audit(rules, **kwargs)
     return acm.csv_rows(results, rules)
 
 
@@ -300,9 +302,232 @@ def test_an_unknown_rule_a_blank_and_a_duplicate_are_errors():
     assert "approved twice" in errors[2]
 
 
-def test_a_field_no_rule_uses_is_a_warning_not_an_error():
+def test_without_a_catalog_a_field_no_rule_uses_is_a_warning_not_an_error():
     errors, warnings = acm.check_rows(
         [approved(1, "brandnewfield", "destinationTLA")], [rule(1, {})]
     )
     assert errors == []
     assert "check the alert field exists" in warnings[0]
+
+
+# --- with the alert-field catalog -----------------------------------------
+
+CATALOG = Catalog.from_reply(
+    [
+        {"id": f"incident_{cli}", "cliName": cli, "type": "shortText", "associatedToAll": True}
+        for cli in ("destinationtla", "destinationenvironment", "sourceenvironment", "username")
+    ]
+)
+
+NAMED = ENRICHED + '| alter User_Name = "x", Base_user_name = "y"\n'
+
+
+def test_a_column_named_after_an_unused_field_is_proposed_from_the_catalog():
+    """No rule maps username, so no vote could ever propose it."""
+    assert "username" not in audited([rule(1, {}, query=NAMED)], 1)["proposals"]
+    column, why = audited([rule(1, {}, query=NAMED)], 1, catalog=CATALOG)["proposals"]["username"]
+    assert column == "User_Name"
+    assert "no rule maps it yet" in why
+
+
+def test_a_near_miss_is_a_candidate_and_never_a_proposal():
+    result = audited([rule(1, {}, query=NAMED)], 1, catalog=CATALOG)
+    assert result["candidates"] == {"Base_user_name": ["username"]}
+    assert "Base_user_name" not in {column for column, _ in result["proposals"].values()}
+
+
+def test_a_column_the_tenant_disagrees_on_stays_a_decision_despite_the_catalog():
+    rules = [
+        *precedent("username", "sourceaccount", 3),
+        *precedent("username", "destinationaccount", 3, start=2000),
+        rule(1, {}, query='dataset = x | alter username = "u"'),
+    ]
+    result = audited(rules, 1, catalog=CATALOG)
+    assert "username" in result["needs_decision"]
+    assert "username" not in result["proposals"]
+
+
+def test_an_existing_mapping_to_a_field_that_does_not_exist_is_reported_broken():
+    rules = [rule(1, {"methodname": "destinationTLA", "agent_hostname": "destinationENV"})]
+    assert audited(rules, 1, catalog=CATALOG)["unknown_fields"] == ["methodname"]
+    rows = acm.csv_rows(acm.audit(rules, catalog=CATALOG)[0], rules)
+    assert ("broken", "methodname", "no such alert field on the tenant") in {
+        (r["status"], r["alert_field"], r["reason"]) for r in rows
+    }
+
+
+def test_with_a_catalog_an_unused_field_that_exists_is_clean():
+    errors, warnings = acm.check_rows(
+        [approved(1, "username", "destinationTLA")], [rule(1, {})], CATALOG
+    )
+    assert (errors, warnings) == ([], [])
+
+
+def test_with_a_catalog_a_field_that_does_not_exist_is_an_error():
+    errors, _ = acm.check_rows([approved(1, "usernme", "destinationTLA")], [rule(1, {})], CATALOG)
+    assert "no alert field named usernme" in errors[0]
+    assert "did you mean username?" in errors[0]
+
+
+# --- corrections to the rule itself ---------------------------------------
+
+
+def corrected(rule_id, status, correction, rule_name=""):
+    return {
+        **approved(rule_id, "", "", status=status),
+        "rule_name": rule_name,
+        "correction": correction,
+    }
+
+
+def test_every_rule_is_exported_with_rows_about_itself_and_what_they_hold_today():
+    rules = [rule(1, {"sourceip": "ip"}, alert_name="alert one", alert_description="saw $x")]
+    rows = exported(rules)
+    assert [r["status"] for r in rows[:5]] == list(acm.RULE_STATUSES)
+    assert {r["status"]: r["current"] for r in rows[:5]} == {
+        "name": "rule 1",
+        "alert_name": "alert one",
+        "description": "",
+        "alert_description": "saw $x",
+        "enabled": "True",
+    }
+    assert {r["current"] for r in rows[5:]} == {""}
+    assert {(r["correction"], r["apply"]) for r in rows} == {("", "")}
+
+
+def test_the_alert_description_row_says_which_columns_it_may_use():
+    reason = next(r for r in exported([rule(1, {})]) if r["status"] == "alert_description")[
+        "reason"
+    ]
+    assert "$destinationTLA" in reason and "$_time" in reason
+    assert "$name" not in reason  # dropped with fields -
+
+
+def test_a_well_formed_rename_passes_and_renaming_alerts_is_called_out():
+    rules = [rule(1, {}, alert_name="old alert")]
+    errors, warnings = acm.check_rows(
+        [corrected(1, "name", "new name"), corrected(1, "alert_name", "new alert")], rules
+    )
+    assert errors == []
+    assert len(warnings) == 1 and "stops matching" in warnings[0]
+
+
+def test_a_blank_correction_and_a_bad_enabled_are_errors():
+    errors, _ = acm.check_rows(
+        [corrected(1, "name", ""), corrected(1, "enabled", "perhaps")], [rule(1, {})]
+    )
+    assert "one non-empty line" in errors[0]
+    assert "true or false" in errors[1]
+
+
+def test_two_different_approved_names_are_an_error():
+    errors, _ = acm.check_rows(
+        [corrected(1, "name", "first"), corrected(1, "name", "second")], [rule(1, {})]
+    )
+    assert any("two different values for name" in e for e in errors)
+
+
+def test_a_correction_the_tenant_already_has_is_only_a_warning():
+    errors, warnings = acm.check_rows([corrected(1, "enabled", "true")], [rule(1, {})])
+    assert errors == []
+    assert "nothing to change" in warnings[0]
+
+
+def test_a_rule_renamed_since_the_export_is_pointed_out():
+    _, warnings = acm.check_rows(
+        [corrected(1, "name", "new", rule_name="what it was called")], [rule(1, {})]
+    )
+    assert "when this was exported" in warnings[0]
+
+
+def test_a_correction_for_a_rule_that_is_gone_is_an_error():
+    errors, _ = acm.check_rows([corrected(9, "name", "new")], [rule(1, {})])
+    assert "rule 9: name — no alert-generating rule" in errors[0]
+
+
+# --- mandatory fields -----------------------------------------------------
+
+MUST = ("destinationtla", "sourcetla", "agent_hostname")
+
+
+def test_a_mandatory_field_the_rule_lacks_is_flagged_and_a_mapped_one_is_not():
+    result = audited([rule(1, {"sourcetla": "x"})], 1, mandatory=MUST)
+    assert result["missing_mandatory"] == ["destinationtla", "agent_hostname"]
+
+
+def test_a_mandatory_field_mapped_to_nothing_still_counts_as_missing():
+    result = audited([rule(1, {"sourcetla": None})], 1, mandatory=("sourcetla",))
+    assert result["missing_mandatory"] == ["sourcetla"]
+    rows = exported([rule(1, {"sourcetla": None})], mandatory=("sourcetla",))
+    assert ("broken", "sourcetla", "mandatory; mapped to nothing") in {
+        (r["status"], r["alert_field"], r["reason"]) for r in rows
+    }
+
+
+def test_the_tenant_fills_native_columns_under_auto_so_they_are_not_missing():
+    auto = rule(1, {}, mapping_strategy="AUTO")
+    assert audited([auto], 1, mandatory=MUST)["missing_mandatory"] == [
+        "destinationtla",
+        "sourcetla",
+    ]
+
+
+def test_a_missing_mandatory_field_is_a_proposal_where_there_is_one_and_a_blank_where_not():
+    rules = [*precedent("destinationTLA", "destinationtla", 6), rule(1, {})]
+    rows = [r for r in exported(rules, mandatory=MUST) if r["rule_id"] == 1]
+    found = {(r["status"], r["alert_field"], r["xql_column"]) for r in rows}
+    assert ("proposed", "destinationtla", "destinationTLA") in found
+    assert ("missing", "sourcetla", "") in found
+    proposed = next(r for r in rows if r["status"] == "proposed")
+    assert proposed["reason"].startswith("mandatory; ")
+
+
+def test_a_mandatory_field_the_tenant_does_not_have_is_refused():
+    import pytest
+
+    with pytest.raises(SystemExit, match="no alert field named sourcetlaa"):
+        acm.mandatory_fields(["sourcetlaa"], CATALOG)
+    assert acm.mandatory_fields(["username", " username "], CATALOG) == ("username",)
+
+
+def test_the_convention_file_carries_the_mandatory_list(tmp_path):
+    path = tmp_path / "convention.yaml"
+    path.write_text("mandatory: [sourcetla]\ncolumns:\n  srcapp: sourceapplication\n")
+    assert acm.load_convention(path) == ({"srcapp": "sourceapplication"}, ["sourcetla"])
+
+
+# --- descriptions the tenant fills in -------------------------------------
+
+
+def test_variables_are_read_with_or_without_braces_and_a_full_stop_ends_one():
+    text = "On $_time. ${destinationTLA} by $xdm.source.user.username, cost $5"
+    assert acm.VARIABLE.findall(text) == ["_time", "destinationTLA", "xdm.source.user.username"]
+
+
+def test_a_variable_the_query_ends_with_resolves_and_a_dropped_one_does_not():
+    assert acm.unresolved_variables(rule(1, {}), "$destinationTLA on $_time from $tla") == ["tla"]
+
+
+def test_a_system_column_is_gone_once_a_comp_has_replaced_the_columns():
+    counted = rule(1, {}, query="dataset = x | comp count() as n by user")
+    assert acm.unresolved_variables(counted, "$n by $user at $_time") == ["_time"]
+
+
+def test_a_description_with_a_variable_that_does_not_resolve_is_a_warning_with_a_hint():
+    errors, warnings = acm.check_rows(
+        [corrected(1, "alert_description", "$destinationTLAA was reached on $_time")],
+        [rule(1, {})],
+    )
+    assert errors == []
+    assert "$destinationTLAA is not a column" in warnings[0]
+    assert "did you mean $destinationTLA" in warnings[0]
+
+
+def test_the_rules_own_description_is_not_a_template():
+    _, warnings = acm.check_rows([corrected(1, "description", "costs $nothing")], [rule(1, {})])
+    assert warnings == []
+
+
+def test_a_variable_that_does_not_resolve_today_is_reported_by_the_audit():
+    broken = rule(1, {}, alert_description="$srcIP did it")
+    assert audited([broken], 1)["unresolved_variables"] == {"alert_description": ["srcIP"]}

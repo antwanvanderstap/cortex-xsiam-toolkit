@@ -162,7 +162,7 @@ tools:
     script: scripts/update_correlation.py
     group: Rules and datasets
     radius: write
-    purpose: Change a deployed correlation rule's XQL, or add alert-field mappings, by round-trip.
+    purpose: Change a deployed correlation rule by round-trip — XQL, alert-field mappings, names, enabled — one rule or a reviewed CSV of them.
     call: make correlation-edit ARGS="--rule 227 --show"
     warn: <b>--commit writes detection content.</b> Dry run by default; the write endpoint must be confirmed with --probe first.
 
@@ -170,7 +170,7 @@ tools:
     script: scripts/audit_correlation_mappings.py
     group: Rules and datasets
     radius: read
-    purpose: Find the alert-field mappings correlation rules are missing; propose them from the tenant's own convention, via a CSV for review.
+    purpose: Find the alert-field mappings correlation rules are missing, flag unmapped mandatory fields, and export a CSV stakeholders review and correct.
     call: make correlation-mappings ARGS="--rule 565"
     warn: Proposes additions only and never writes to the tenant. The CSV holds rule names and is refused inside the repository.
 
