@@ -17,7 +17,7 @@ import json
 
 import pytest
 
-from xsoar_dev.xql import XqlError, _rows_of, _stream_rows
+from xsoar_dev.xql import XqlError, _rows_of, _start, _stream_rows
 
 
 class _FakeClient:
@@ -86,3 +86,15 @@ def test_a_stream_of_one_row_round_trips():
     row = {"alerts": "1", "issue_type": "Missing X-Frame-Options"}
     client = _FakeClient(json.dumps(row))
     assert _stream_rows(client, "s-1") == [row]
+
+
+def test_an_absolute_window_is_sent_as_from_and_to_not_as_minutes_back():
+    sent = {}
+
+    class Client:
+        def post(self, endpoint, request):
+            sent.update(request)
+            return {"reply": "query-id"}
+
+    _start(Client(), "dataset = x", 0, (1000, 2000))
+    assert sent["timeframe"] == {"from": 1000, "to": 2000}
