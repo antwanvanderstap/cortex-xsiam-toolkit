@@ -315,3 +315,25 @@ def test_make_targets_are_counted_the_way_make_help_counts_them(tmp_path: Path) 
     mk = tmp_path / "Makefile"
     mk.write_text("a: ## one\n\tx\nb:\n\ty\nc-d: ## three\n\tz\n", encoding="utf-8")
     assert bcm.count_make_targets(mk) == 2
+
+
+def test_indented_prose_in_an_epilog_is_not_a_flag():
+    """A docstring used as the epilog wraps its bullets two spaces in, exactly
+    where argparse puts an entry. Only a positional section lists bare names."""
+    text = (
+        "usage: tool [-h] [--commit] path\n\n"
+        "positional arguments:\n  path        what to read\n\n"
+        "options:\n  --commit    actually send it\n\n"
+        "The guards:\n* re-read and compared against what was\n  changed.\n"
+    )
+    assert bcm.parse_help(text).flags == [
+        ["path", "what to read"],
+        ["--commit", "actually send it"],
+    ]
+
+
+def test_a_docstring_passed_as_the_epilog_is_not_shown_as_a_closing_line():
+    head = "usage: tool [-h]\n\noptions:\n  --commit    actually send it\n\n"
+    assert bcm.parse_help(head + "Dry run by default.\n").epilog == "Dry run by default."
+    assert bcm.parse_help(head + "Uses ``--commit`` to send.\n").epilog == ""
+    assert bcm.parse_help(head + "word " * 100 + "\n").epilog == ""

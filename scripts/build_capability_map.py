@@ -63,6 +63,7 @@ TOKEN = "__ATLAS_DATA__"
 
 RADII = ("offline", "read", "quota", "write")
 HELP_TIMEOUT = 25
+EPILOG_MAX = 300
 
 # argparse's help layout. Entries are indented two spaces; subcommand entries
 # under a `{a,b,c}` positional are indented four; continuation lines of a help
@@ -152,6 +153,9 @@ def parse_help(text: str) -> ParsedHelp:
             if not help_text and " " in spec and not spec.startswith("-"):
                 current = None  # a section's own description line
                 continue
+            if not spec.startswith("-") and not section.startswith("positional"):
+                current = None  # prose from an epilog, indented like an entry
+                continue
             current = [spec, help_text]
             parsed.flags.append(current)
             continue
@@ -165,7 +169,11 @@ def parse_help(text: str) -> ParsedHelp:
             tail.append(line.strip())
             current = None
 
-    parsed.epilog = " ".join(tail).strip()
+    # An epilog is a closing line. A tool that passes its module docstring as
+    # one hands back pages of reStructuredText, which joined into a sentence is
+    # noise: the page links to the script, and that is where the essay belongs.
+    epilog = " ".join(tail).strip()
+    parsed.epilog = "" if len(epilog) > EPILOG_MAX or "``" in epilog or "**" in epilog else epilog
     return parsed
 
 
