@@ -89,13 +89,18 @@ def run_query(
     minutes: int,
     limit: int = 100,
     wait: int = 180,
+    window: tuple[int, int] | None = None,
 ) -> QueryResult:
     """Submit ``query``, wait for it, and return its rows.
+
+    ``window`` is an absolute ``(from, to)`` in epoch milliseconds and, when
+    given, is used instead of ``minutes`` — for "what happened on Tuesday
+    between two and four", which no count of minutes back from now can say.
 
     Raises :class:`XqlError` if the tenant rejects the query, refuses the
     endpoint, or the query does not finish within ``wait`` seconds.
     """
-    query_id = _start(client, query, minutes)
+    query_id = _start(client, query, minutes, window)
     reply = _poll(client, query_id, limit, wait)
     return QueryResult(
         rows=_rows_of(client, reply),
@@ -118,9 +123,13 @@ def quota(client: CortexClient) -> dict:
 # --------------------------------------------------------------------------
 
 
-def _start(client: CortexClient, query: str, minutes: int) -> str:
+def _start(
+    client: CortexClient, query: str, minutes: int, window: tuple[int, int] | None = None
+) -> str:
     request: dict[str, Any] = {"query": query}
-    if minutes:
+    if window:
+        request["timeframe"] = {"from": int(window[0]), "to": int(window[1])}
+    elif minutes:
         request["timeframe"] = {"relativeTime": minutes * 60_000}
     try:
         response = client.post(START_ENDPOINT, request)

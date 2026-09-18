@@ -124,6 +124,23 @@ workflows:
       - text: Is this dataset modelled into XDM, and which fields carry values?
         command: python scripts/run_xql.py --datamodel panw_ngfw_traffic_raw
 
+  - title: Find out what happened, and when
+    why: Every question about a change or a failure starts with a window. Audit APIs are free; the datasets behind everything else bill by how much of the window they scan.
+    radius: quota
+    steps:
+      - text: What is there to search, and which sources cost quota?
+        command: python scripts/search_logs.py --list
+      - text: Who changed what — a span back from now, or an exact window in your local time. No quota.
+        command: make logs ARGS="management --since 2026-09-17T13:00 --until 2026-09-17T17:00"
+      - text: Narrow on the server by entity, action, person or result before searching text; the audit API reads a hundred rows a request.
+        command: make logs ARGS='management --since 7d --type XSOAR --sub-type "Edit - Playbook" --contains Enrichment'
+      - text: Integration and collector trouble. Check the query and window first; it spends nothing.
+        command: make logs ARGS="integrations --since 8h --where 'classification != \"INFORMATION\"' --print-query"
+      - text: Correlation rules that did not complete, and why.
+        command: make logs ARGS="correlations --since 24h --where 'status != \"Completed\"'"
+      - text: Keep the evidence. Every field of every row, outside the repository.
+        command: make logs ARGS="management --since 24h --user someone@example.com --csv ~/xsiam/output/audit.csv"
+
   - title: The connection does not work
     why: Direct it looks like broken DNS; through a proxy it arrives as 502 on CONNECT. Both send you to debug the network.
     radius: read
@@ -211,6 +228,14 @@ tools:
     radius: quota
     purpose: Run a YAML report of XQL panels; render tables and an HTML dashboard.
     call: make xql-report REPORT=reports/x.yaml ARGS=--html
+
+  - id: search_logs.py
+    script: scripts/search_logs.py
+    group: Querying the tenant
+    radius: quota
+    purpose: Search the tenant's own logs over a time frame you name — management and agent audit, integration and collector logs, correlation rule runs, parsing errors, playbook runs.
+    call: make logs ARGS="management --since 24h"
+    warn: The <b>management</b> and <b>agents</b> sources are audit APIs and cost nothing. Every other source is a dataset read with XQL and <b>spends quota</b> in proportion to the window; --print-query shows the query and the resolved window without sending it.
 
   - id: find_references.py
     script: scripts/find_references.py
