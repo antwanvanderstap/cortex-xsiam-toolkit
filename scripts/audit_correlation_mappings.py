@@ -44,6 +44,16 @@ column proposes a field only when the vote is decisive — ``--min-votes`` rules
 and ``--min-share`` of them agreeing. A column named exactly like a field
 proposes that field without a vote.
 
+The tenant's alert-field catalog (``xsoar_dev.alert_fields``) comes after the
+votes, never before them. Usage cannot propose a field nobody maps yet, so a
+column named after such a field — ``User_Name`` and ``username`` — is proposed
+from the catalog, with a reason that says so. A column that is only *close* to
+a field (``Base_user_name``) is listed as ``undecided`` with the candidates
+named, and is never proposed. The catalog also settles whether a field exists:
+an existing mapping onto one that does not is reported ``broken``, and
+``--check-csv`` turns the same finding into an error. ``--no-catalog`` runs on
+votes alone; ``--fields-file`` reads a saved reply instead of the tenant.
+
 Columns the tenant disagrees on are reported, not guessed. ``agent_hostname``
 is the destination in 85 rules and the source in 28, and both are right: it
 depends on what the rule detects. Those are listed under "needs a decision",
@@ -52,6 +62,25 @@ and a reviewed ``--convention`` file is where the decision goes::
     columns:
       sourceapp: sourceapplication     # decide a split vote
       amount: null                     # never propose this column
+
+Mandatory fields
+----------------
+Some fields every alert has to carry, whatever the rule detects — the ones the
+XSOAR side routes or reports on. Name them with ``--require FIELD`` or in the
+convention file::
+
+    mandatory:
+      - sourcetla
+      - destinationtla
+
+A rule that does not map one is flagged: in the summary, by field and by rule;
+under ``--rule``; and in the CSV, where a mandatory field the audit can propose
+a column for is a ``proposed`` row marked mandatory, and one it cannot is a
+``missing`` row with the column left blank for whoever knows the query. A field
+mapped to nothing does not count as mapped. A native column under the AUTO
+strategy does: the tenant fills those itself. With the catalog loaded, a
+mandatory field the tenant does not have is refused outright — a misspelt
+requirement would flag every rule, for ever.
 
 What it will not do
 -------------------
@@ -67,19 +96,45 @@ What it will not do
 
 The CSV
 -------
-``--csv`` writes one row per mapping — the ones each rule has (``mapped``),
-the additions (``proposed``), the columns waiting on a decision (``undecided``,
-field left blank, the tenant's votes in ``reason``) and fields mapped to nothing
-(``broken``, column left blank). The ``apply`` column is written empty. A
-reviewer fills in the blanks they can, types ``yes`` against what should go in,
-and may add rows of their own; ``mapped`` rows are context and are never applied.
+``--csv`` writes the rules out for review, and is meant to be sent to the
+people who own them. Each rule starts with rows about the rule itself —
+``name``, ``alert_name``, ``description``, ``alert_description`` and
+``enabled`` — with today's value under ``current``; a reviewer types the new
+one under ``correction``.
+``description`` and ``alert_description`` are there too, with today's text under
+``current``. An alert's description (and its name) is a template: ``$column``
+is replaced on every alert with that column of the query's output, which is how
+"$username was seen accessing $vault" becomes a sentence an analyst can act on.
+The row's ``reason`` lists the columns that rule's query ends with, so a
+reviewer can see what there is to say; ``--check-csv`` warns about a variable
+the query does not end with, since the tenant accepts it and the alert shows
+the literal ``$vault``. It is a warning and not an error because the XQL
+reader errs toward too little — see below — and on the tenant this was written
+against it cannot place about one existing variable in ten.
+
+Then one row per mapping: the ones the rule has (``mapped``), the additions
+(``proposed``), the columns waiting on a decision (``undecided``, field left
+blank, the tenant's votes or the catalog's candidates in ``reason``), mappings
+that carry nothing (``broken``: mapped to no column, or onto a field the tenant
+does not have — ``reason`` says which) and mandatory fields with nothing to
+propose (``missing``, column left blank).
+
+The ``apply`` column is written empty. A reviewer fills in the blanks they can,
+types ``yes`` against what should change, and may add rows of their own;
+``mapped`` rows are context and are never applied. What the CSV cannot carry is
+a change to the query or to a mapping somebody already chose: the first is not
+something to take from a spreadsheet cell unvalidated, and the second is a job
+for the console.
 
 The file is an approval, not an instruction to be trusted: it was edited by
 hand, possibly days ago, against rules that have since changed. ``--check-csv``
 re-reads the tenant and holds every approved row to the same standard as a
-proposal — the rule still exists, the field is still free, the column still
-survives to the end of the query — before printing the commands that apply it.
-Rule names are tenant data, so the CSV is refused anywhere inside this repository.
+proposal — the rule still exists, the alert field exists and is still free, the
+column still survives to the end of the query, a correction is well formed and
+is still a change — before printing the one ``update_correlation.py --csv``
+command that applies the file. This script never writes; that one does, dry run
+first. Rule names are tenant data, so the CSV is refused anywhere inside this
+repository.
 
 On reading XQL
 --------------
@@ -97,6 +152,7 @@ from __future__ import annotations
 import argparse
 import collections
 import csv
+import difflib
 import json
 import re
 import shlex
@@ -106,9 +162,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from update_correlation import Refused, approved_rows, fetch_rules  # noqa: E402
+from update_correlation import (  # noqa: E402
+    RULE_STATUSES,
+    Refused,
+    approved_rows,
+    csv_changes,
+    fetch_rules,
+)
 
-from xsoar_dev.client import CortexClient  # noqa: E402
+from xsoar_dev.alert_fields import Catalog, is_native  # noqa: E402
+from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
 
 # Only rules with this action raise an alert; the rest write rows to a dataset
@@ -121,6 +184,15 @@ IDENT = r"[A-Za-z_][\w\.]*"
 # underscore. Custom alert fields are machine names and never contain one,
 # which is what lets the two be told apart without a list of either.
 NATIVE_TOKEN = re.compile(r"(?<![\w\.])[a-z]+(?:_[a-z0-9]+)+(?![\w\.])")
+
+
+# A variable in an alert's name or description: $column, or ${column}. Dots
+# join a path (xdm.source.user.username) and never end one, so the full stop
+# after "$_time." stays a full stop.
+VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*(?:\.\w+)*)\}?")
+
+# Keys whose text the tenant fills in per alert.
+TEMPLATED = ("alert_name", "alert_description")
 
 
 def norm(name: str) -> str:
@@ -285,14 +357,31 @@ def decide(
     return decided, undecided
 
 
-def load_overrides(path: Path) -> dict[str, str | None]:
+def load_convention(path: Path) -> tuple[dict[str, str | None], list[str]]:
+    """(column -> field decisions, mandatory fields) from the convention file."""
     import yaml
 
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    columns = data.get("columns", data)
+    mandatory = data.pop("mandatory", None) or [] if isinstance(data, dict) else []
+    columns = data.get("columns", data) or {}
     if not isinstance(columns, dict):
         raise SystemExit(f"{path}: expected a 'columns:' mapping of column -> field")
-    return columns
+    if not isinstance(mandatory, list) or not all(isinstance(f, str) for f in mandatory):
+        raise SystemExit(f"{path}: expected 'mandatory:' to be a list of alert field names")
+    return columns, mandatory
+
+
+def mandatory_fields(named: list[str], catalog: Catalog | None) -> tuple[str, ...]:
+    """The required fields, once each, refused if the tenant has no such field.
+
+    A misspelt requirement would flag every rule on the tenant, for ever.
+    """
+    fields = tuple(dict.fromkeys(f.strip() for f in named if f.strip()))
+    if catalog:
+        bad = [text for f in fields for text in catalog.problems(f)[0]]
+        if bad:
+            raise SystemExit("mandatory fields: " + "; ".join(bad))
+    return fields
 
 
 # --------------------------------------------------------------------------
@@ -304,8 +393,14 @@ def audit_rule(
     decided: dict[str, tuple[str, str]],
     undecided: dict[str, collections.Counter],
     fields: set[str],
+    catalog: Catalog | None = None,
+    mandatory: tuple[str, ...] = (),
 ) -> dict:
-    """What one rule is missing. Additions only; existing keys are never touched."""
+    """What one rule is missing. Additions only; existing keys are never touched.
+
+    The tenant's own usage is asked first and the catalog last: a column the
+    rules disagree on stays a decision even where a field shares its name.
+    """
     query = rule.get("xql_query") or ""
     columns, replaced, dropped = output_columns(query)
     existing = rule.get("alert_fields") or {}
@@ -314,6 +409,7 @@ def audit_rule(
 
     proposals: dict[str, tuple[str, str]] = {}
     needs_decision: dict[str, collections.Counter] = {}
+    candidates: dict[str, list[str]] = {}
 
     for column in columns:
         key = norm(column)
@@ -323,9 +419,17 @@ def audit_rule(
             field, why = by_name[key], "same name as the alert field"
         elif key in decided:
             field, why = decided[key]
+        elif key in undecided:
+            needs_decision[column] = undecided[key]
+            continue
+        elif catalog and catalog.exact(column):
+            field = catalog.exact(column).cli_name
+            why = "alert field of this name; no rule maps it yet"
         else:
-            if key in undecided:
-                needs_decision[column] = undecided[key]
+            if catalog:
+                near = [f for f in catalog.close(column) if f not in existing]
+                if near:
+                    candidates[column] = near
             continue
         if field not in existing and field not in proposals:
             proposals[field] = (column, why)
@@ -341,6 +445,11 @@ def audit_rule(
                 continue
             proposals[token] = (token, "native column the query reads; CUSTOM strategy")
 
+    # Under AUTO the tenant fills native columns itself, so a mandatory one is
+    # met without a mapping. A custom field never is.
+    auto = rule.get("mapping_strategy") == "AUTO"
+    missing = [f for f in mandatory if f not in mapped_pairs(rule) and not (auto and is_native(f))]
+
     return {
         "rule_id": rule.get("rule_id"),
         "name": rule.get("name"),
@@ -348,8 +457,14 @@ def audit_rule(
         "mapping_strategy": rule.get("mapping_strategy"),
         "mapped": len(existing),
         "null_sources": sorted(f for f in existing if f not in mapped_pairs(rule)),
+        "unknown_fields": sorted(f for f in existing if catalog and catalog.problems(f)[0]),
+        "missing_mandatory": missing,
+        "unresolved_variables": {
+            key: names for key in TEMPLATED if (names := unresolved_variables(rule, rule.get(key)))
+        },
         "proposals": proposals,
         "needs_decision": needs_decision,
+        "candidates": candidates,
     }
 
 
@@ -358,12 +473,15 @@ def audit(
     min_votes: int = 5,
     min_share: float = 0.8,
     overrides: dict[str, str | None] | None = None,
+    catalog: Catalog | None = None,
+    mandatory: tuple[str, ...] = (),
 ) -> tuple[list[dict], dict[str, tuple[str, str]], dict[str, collections.Counter]]:
     scoped = alert_rules(rules)
     votes, fields = tally(scoped)
     decided, undecided = decide(votes, min_votes, min_share, overrides)
     fields |= {field for field, _ in decided.values()}
-    return [audit_rule(r, decided, undecided, fields) for r in scoped], decided, undecided
+    results = [audit_rule(r, decided, undecided, fields, catalog, mandatory) for r in scoped]
+    return results, decided, undecided
 
 
 # --------------------------------------------------------------------------
@@ -377,8 +495,51 @@ CSV_COLUMNS = (
     "alert_field",
     "xql_column",
     "reason",
+    "current",
+    "correction",
     "apply",
 )
+
+# What the reviewer is told on the rows about the rule itself.
+RULE_ROW_HELP = {
+    "name": "the rule's name in the console",
+    "alert_name": "what its alerts and incidents are called; renaming has reach",
+    "description": "what the rule is for, for whoever maintains it",
+    "alert_description": "what the analyst reads on each alert",
+    "enabled": "true or false",
+}
+
+
+def current_value(rule: dict, status: str) -> str:
+    """What a rule-level row's attribute holds today; blank on mapping rows."""
+    key = RULE_STATUSES.get(status)
+    value = rule.get(key) if key else None
+    return "" if value is None else str(value)
+
+
+def rule_row_reason(status: str, rule: dict) -> str:
+    """The help text, and for text the tenant fills in, what it can be filled with."""
+    text = RULE_ROW_HELP[status]
+    if status not in TEMPLATED:
+        return text
+    columns, replaced, _ = output_columns(rule.get("xql_query") or "")
+    names = [*columns, *([] if replaced else ["_time"])]
+    if names:
+        text += f"; may use {', '.join('$' + c for c in dict.fromkeys(names))}"
+    stale = unresolved_variables(rule, rule.get(RULE_STATUSES[status]))
+    if stale:
+        text += f"; today {', '.join('$' + n for n in stale)} may not resolve"
+    return text
+
+
+def existing_status(result: dict, field: str) -> tuple[str, str]:
+    """(status, reason) for a mapping the rule already has."""
+    must = "mandatory; " if field in result["missing_mandatory"] else ""
+    if field in result["null_sources"]:
+        return "broken", must + "mapped to nothing"
+    if field in result["unknown_fields"]:
+        return "broken", "no such alert field on the tenant"
+    return "mapped", ""
 
 
 def csv_rows(results: list[dict], rules: list[dict]) -> list[dict]:
@@ -386,16 +547,28 @@ def csv_rows(results: list[dict], rules: list[dict]) -> list[dict]:
     by_id = {r.get("rule_id"): r for r in alert_rules(rules)}
     rows = []
     for result in results:
-        existing = by_id[result["rule_id"]].get("alert_fields") or {}
+        source = by_id[result["rule_id"]]
+        existing = source.get("alert_fields") or {}
+        must = result["missing_mandatory"]
         found = (
-            [
-                ("broken" if f in result["null_sources"] else "mapped", f, c or "", "")
-                for f, c in existing.items()
+            [(status, rule_row_reason(status, source), "", "") for status in RULE_STATUSES]
+            + [(*existing_status(result, f), f, c or "") for f, c in existing.items()]
+            + [
+                ("proposed", ("mandatory; " if f in must else "") + why, f, c)
+                for f, (c, why) in result["proposals"].items()
             ]
-            + [("proposed", f, c, why) for f, (c, why) in result["proposals"].items()]
-            + [("undecided", "", c, votes_text(v)) for c, v in result["needs_decision"].items()]
+            + [
+                ("missing", "mandatory; not mapped, and no column here suggests itself", f, "")
+                for f in must
+                if f not in existing and f not in result["proposals"]
+            ]
+            + [("undecided", votes_text(v), "", c) for c, v in result["needs_decision"].items()]
+            + [
+                ("undecided", f"no rule maps it; close to {', '.join(near)}", "", c)
+                for c, near in result["candidates"].items()
+            ]
         )
-        for status, field, column, reason in found:
+        for status, reason, field, column in found:
             rows.append(
                 {
                     "rule_id": result["rule_id"],
@@ -405,6 +578,8 @@ def csv_rows(results: list[dict], rules: list[dict]) -> list[dict]:
                     "alert_field": field,
                     "xql_column": column,
                     "reason": reason,
+                    "current": current_value(source, status),
+                    "correction": "",
                     "apply": "",
                 }
             )
@@ -446,8 +621,37 @@ def column_survives(rule: dict, column: str) -> bool:
     )
 
 
-def check_rows(approved: list[dict], rules: list[dict]) -> tuple[list[str], list[str]]:
-    """(errors, warnings) for the approved rows, judged against the rules as they are now."""
+def unresolved_variables(rule: dict, text: str) -> list[str]:
+    """``$variables`` in ``text`` the rule's query does not end with.
+
+    A system column (``_time``) is there without being named, until a ``comp``
+    or a plain ``fields`` replaces the column set.
+    """
+    _, replaced, _ = output_columns(rule.get("xql_query") or "")
+    missing = []
+    for name in dict.fromkeys(VARIABLE.findall(text or "")):
+        if name.startswith("_") and not replaced:
+            continue
+        if not column_survives(rule, name):
+            missing.append(name)
+    return missing
+
+
+def variable_hint(rule: dict, name: str) -> str:
+    columns, _, _ = output_columns(rule.get("xql_query") or "")
+    by_norm = {norm(c): c for c in columns}
+    near = difflib.get_close_matches(norm(name), list(by_norm), n=2, cutoff=0.75)
+    return f" (did you mean {', '.join('$' + by_norm[n] for n in near)}?)" if near else ""
+
+
+def check_rows(
+    approved: list[dict], rules: list[dict], catalog: Catalog | None = None
+) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for the approved rows, judged against the rules as they are now.
+
+    With a catalog a field either exists or it does not. Without one, the only
+    evidence is whether some rule already uses it, and that is only a warning.
+    """
     by_id = {str(r.get("rule_id")): r for r in alert_rules(rules)}
     _, known_fields = tally(list(by_id.values()))
     errors: list[str] = []
@@ -458,8 +662,16 @@ def check_rows(approved: list[dict], rules: list[dict]) -> tuple[list[str], list
         rule_id, field, column = row["rule_id"], row["alert_field"], row["xql_column"]
         where = f"rule {rule_id}: {field or '?'} <- {column or '?'}"
         rule = by_id.get(rule_id)
+        key = RULE_STATUSES.get(row.get("status", "").lower())
+        if key:
+            where = f"rule {rule_id}: {row['status'].lower()}"
         if rule is None:
             errors.append(f"{where} — no alert-generating rule with that id")
+            continue
+        if key:
+            errors_, warnings_ = check_correction(rule, key, row, approved)
+            errors += [f"{where} — {text}" for text in errors_]
+            warnings += [f"{where} — {text}" for text in warnings_]
             continue
         if not field or not column:
             errors.append(f"{where} — approved with a blank field or column")
@@ -473,16 +685,53 @@ def check_rows(approved: list[dict], rules: list[dict]) -> tuple[list[str], list
             )
         if not column_survives(rule, column):
             errors.append(f"{where} — the query does not end with a column named {column}")
-        if field not in known_fields:
+        if catalog:
+            field_errors, field_warnings = catalog.problems(field)
+            errors += [f"{where} — {text}" for text in field_errors]
+            warnings += [f"{where} — {text}" for text in field_warnings]
+        elif field not in known_fields:
             warnings.append(f"{where} — no rule uses {field} today; check the alert field exists")
     return errors, warnings
 
 
-def check_csv(path: Path, rules: list[dict], profile: str | None) -> int:
+def check_correction(
+    rule: dict, key: str, row: dict, approved: list[dict]
+) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for an approved row about the rule itself."""
+    try:
+        value = csv_changes([row], row["rule_id"])[key]
+        csv_changes(approved, row["rule_id"])
+    except Refused as exc:
+        return [str(exc)], []
+    if value == rule.get(key):
+        return [], [f"already {value!r} on the tenant; nothing to change"]
+    warnings = []
+    if row.get("rule_name") and row["rule_name"] != (rule.get("name") or ""):
+        warnings.append(
+            f"the rule was called {row['rule_name']!r} when this was exported and is "
+            f"{rule.get('name')!r} now; check the correction still applies"
+        )
+    if key in TEMPLATED:
+        for name in unresolved_variables(rule, value):
+            warnings.append(
+                f"${name} is not a column this rule's query ends with{variable_hint(rule, name)}; "
+                "the alert would show it as written"
+            )
+    if key == "alert_name":
+        warnings.append(
+            f"renames its alerts {rule.get(key)!r} -> {value!r}; whatever matches on the "
+            "old name stops matching"
+        )
+    return [], warnings
+
+
+def check_csv(
+    path: Path, rules: list[dict], profile: str | None, catalog: Catalog | None = None
+) -> int:
     approved = approved_rows(path)
-    errors, warnings = check_rows(approved, rules)
+    errors, warnings = check_rows(approved, rules, catalog)
     rule_ids = list(dict.fromkeys(row["rule_id"] for row in approved))
-    print(f"{path}: {len(approved)} approved mapping(s) across {len(rule_ids)} rule(s)\n")
+    print(f"{path}: {len(approved)} approved row(s) across {len(rule_ids)} rule(s)\n")
     for line in warnings:
         print(f"  warning  {line}")
     for line in errors:
@@ -494,12 +743,12 @@ def check_csv(path: Path, rules: list[dict], profile: str | None) -> int:
         print("Nothing is approved. Type yes in the apply column against the rows to add.")
         return 0
     flag = f" --profile {shlex.quote(profile)}" if profile else ""
-    print("\nclean. To apply, one rule at a time, each a dry run until --commit:\n")
-    for rule_id in rule_ids:
-        print(
-            f"  python scripts/update_correlation.py{flag} --rule {rule_id} "
-            f"--mappings-csv {shlex.quote(str(path))}"
-        )
+    apply = f"python scripts/update_correlation.py{flag} --csv {shlex.quote(str(path))}"
+    print("\nclean. To see every change it makes, without sending anything:\n")
+    print(f"  {apply}")
+    print("\nand to make them, stopping at the first rule that fails or does not verify:\n")
+    print(f"  {apply} --endpoint /public_api/v1/correlations/insert --commit")
+    print(f"\nAdd --rule ID to either for one rule at a time: {', '.join(rule_ids)}")
     return 0
 
 
@@ -535,8 +784,18 @@ def print_rule(result: dict, rule: dict, profile: str | None) -> None:
         print(f"    + {field:30} <- {column:28} {why}")
     for field in result["null_sources"]:
         print(f"    ! {field:30} mapped to nothing — broken today")
+    for field in result["unknown_fields"]:
+        print(f"    ! {field:30} no such alert field on the tenant — broken today")
+    for key, names in result["unresolved_variables"].items():
+        shown = ", ".join("$" + n for n in names)
+        print(f"    ! {key:30} {shown} — not a column the query ends with")
+    for field in result["missing_mandatory"]:
+        state = "proposed above" if field in result["proposals"] else "nothing here suggests itself"
+        print(f"    ! {field:30} mandatory and not mapped — {state}")
     for column, counter in result["needs_decision"].items():
         print(f"    ? {column:30} tenant disagrees: {votes_text(counter)}")
+    for column, near in result["candidates"].items():
+        print(f"    ~ {column:30} no rule maps it; close to: {', '.join(near)}")
     if result["proposals"]:
         print("\n  to apply (dry run until --commit):\n")
         print("    " + apply_command(result, profile).replace("\n", "\n    "))
@@ -546,14 +805,39 @@ def print_summary(results: list[dict], undecided: dict[str, collections.Counter]
     gaps = [r for r in results if r["proposals"]]
     empty = [r for r in results if not r["mapped"]]
     broken = [r for r in results if r["null_sources"]]
+    unknown = [r for r in results if r["unknown_fields"]]
     print(f"alert-generating rules      : {len(results)}")
     print(f"  with no mappings at all   : {len(empty)}")
     print(f"  with a field mapped to nothing: {len(broken)}  {[r['rule_id'] for r in broken]}")
+    if unknown:
+        names = sorted({f for r in unknown for f in r["unknown_fields"]})
+        print(f"  mapping a field that does not exist: {len(unknown)}  {', '.join(names)}")
+    dangling = [r for r in results if r["unresolved_variables"]]
+    if dangling:
+        print(
+            f"  with a $variable that may not resolve: {len(dangling)}  (see --rule ID, or the CSV)"
+        )
     print(
         f"  with additions to propose : {len(gaps)} "
         f"({sum(1 for r in gaps if r['is_enabled'])} enabled), "
         f"{sum(len(r['proposals']) for r in gaps)} mappings\n"
     )
+
+    lacking = [r for r in results if r["missing_mandatory"]]
+    if lacking:
+        print("mandatory fields not mapped:")
+        per_field = collections.Counter(f for r in lacking for f in r["missing_mandatory"])
+        for field, n in per_field.most_common():
+            rules_ = [r for r in lacking if field in r["missing_mandatory"]]
+            fixable = sum(1 for r in rules_ if field in r["proposals"])
+            live = sum(1 for r in rules_ if r["is_enabled"])
+            print(f"  {field:28} {n:>3} rule(s), {live} enabled; {fixable} have a proposal")
+        print(f"\n  rules missing at least one: {len(lacking)} of {len(results)}")
+        for r in sorted(lacking, key=lambda r: (-len(r["missing_mandatory"]), r["rule_id"])):
+            state = "" if r["is_enabled"] else "  [disabled]"
+            print(f"  {r['rule_id']:>5}  {r['name']}{state}")
+            print(f"         {', '.join(r['missing_mandatory'])}")
+        print()
 
     print("rules, most additions first:")
     for r in sorted(gaps, key=lambda r: -len(r["proposals"])):
@@ -577,12 +861,37 @@ def emit_convention(
 ) -> None:
     print("# Alert-field convention, learned from the tenant's mapped correlation rules.")
     print("# column (case and punctuation removed) -> alert field. null = never propose.")
+    print("#")
+    print("# Fields every alert-generating rule must map; rules without them are flagged.")
+    print("# mandatory:")
+    print("#   - sourcetla")
     print("columns:")
     for column, (field, why) in sorted(decided.items()):
         print(f"  {column}: {field}    # {why}")
     print("\n  # --- undecided: pick a field, or null. Commented out until someone does. ---")
     for column, counter in sorted(undecided.items()):
         print(f"  # {column}:     # {votes_text(counter)}")
+
+
+def load_catalog(args: argparse.Namespace, client: CortexClient | None) -> Catalog | None:
+    """The alert-field catalog, or None — the audit is still worth running without it.
+
+    A saved rules file is not paired with a live catalog: the two would
+    describe different moments, or different tenants.
+    """
+    if args.no_catalog:
+        return None
+    if args.fields_file:
+        return Catalog.from_reply(json.loads(args.fields_file.read_text(encoding="utf-8")))
+    if client is None:
+        return None
+    try:
+        catalog = Catalog.fetch(client)
+    except (CortexApiError, ValueError) as exc:
+        print(f"alert-field catalog unavailable ({exc}); tenant votes only\n", file=sys.stderr)
+        return None
+    print(f"catalog: {len(catalog)} alert fields\n", file=sys.stderr)
+    return catalog
 
 
 def main() -> int:
@@ -601,10 +910,24 @@ def main() -> int:
     ap.add_argument("--min-share", type=float, default=0.8, help="agreement needed among them")
     ap.add_argument("--csv", type=Path, metavar="PATH", help="write every mapping for review")
     ap.add_argument("--check-csv", type=Path, metavar="PATH", help="validate a reviewed CSV")
+    ap.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="FIELD",
+        help="an alert field every rule must map; repeatable, added to the convention's mandatory:",
+    )
+    ap.add_argument("--fields-file", type=Path, help="a saved incidentfields reply, not the tenant")
+    ap.add_argument(
+        "--no-catalog", action="store_true", help="skip the alert-field catalog; tenant votes only"
+    )
     ap.add_argument("--json", action="store_true", help="print the per-rule results as JSON")
-    ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument(
+        "--timeout", type=int, default=120, help="seconds to wait on each tenant request"
+    )
     args = ap.parse_args()
 
+    client = None
     if args.from_file:
         rules = json.loads(args.from_file.read_text(encoding="utf-8"))
         rules = rules.get("reply", rules) if isinstance(rules, dict) else rules
@@ -613,17 +936,22 @@ def main() -> int:
         profile = load_profile(args.profile)
         print(f"tenant : {profile.public_api_url}", file=sys.stderr)
         print(f"profile: {profile.name}\n", file=sys.stderr)
-        rules = fetch_rules(CortexClient(profile, timeout=args.timeout))
+        client = CortexClient(profile, timeout=args.timeout)
+        rules = fetch_rules(client)
 
-    overrides = load_overrides(args.convention) if args.convention else None
-    results, decided, undecided = audit(rules, args.min_votes, args.min_share, overrides)
+    catalog = load_catalog(args, client)
+    overrides, listed = load_convention(args.convention) if args.convention else (None, [])
+    mandatory = mandatory_fields(listed + args.require, catalog)
+    results, decided, undecided = audit(
+        rules, args.min_votes, args.min_share, overrides, catalog, mandatory
+    )
 
     if args.emit_convention:
         emit_convention(decided, undecided)
         return 0
 
     if args.check_csv:
-        return check_csv(args.check_csv, rules, args.profile)
+        return check_csv(args.check_csv, rules, args.profile, catalog)
 
     if args.csv:
         path = safe_csv_path(args.csv)
