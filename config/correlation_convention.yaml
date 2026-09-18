@@ -1,0 +1,186 @@
+# The convention correlation rules on this tenant are held to.
+#
+#   make correlation-mappings ARGS="--convention config/correlation_convention.yaml"
+#   make correlation-mappings ARGS="--convention config/correlation_convention.yaml --csv ~/xsiam/output/mappings.csv"
+#
+# mandatory: the alert ("issue") fields every alert-generating rule must map.
+# A rule that does not is flagged, and its CSV row carries a `recommended`
+# column to map the field to.
+#
+#   field     the alert field, by machine name or by the name the console shows
+#   column    what to call the column when the query has to be changed to
+#             compute it. One name per field, so the next audit can find it.
+#   look_for  what the column is called in rules that already compute it, most
+#             preferred first. Compared with case and punctuation removed, so
+#             src_ip, srcIP and SrcIp are one name. The first one a rule's
+#             query ends with is recommended — to be confirmed, not applied:
+#             whether sourceAccount is the user or the target depends on what
+#             the rule detects.
+#   when      makes the field required only of rules tagged, in their MITRE
+#             ATT&CK mapping, with one of these tactics or techniques. A parent
+#             technique covers its sub-techniques. No when: means every rule.
+#             A rule with no ATT&CK tags meets no condition and is reported as
+#             not assessed. The lists below were seeded from
+#               make correlation-mappings ARGS="--convention … --attack-matrix"
+#             which shows, per tactic, the share of rules that already carry
+#             each field: a remote side is part of what Lateral Movement (83%),
+#             Initial Access (46%) and Credential Access (40-49%) look like, and
+#             of almost no Defense Evasion (7%) or Persistence (4%) rule. They
+#             are a starting point for whoever owns the detection standard.
+#
+# The look_for lists are the names this tenant's rules use today, most common
+# first within each meaning. "Local" is read as the side the activity came
+# from and "remote" as the side it went to, which is how the rules that
+# already compute Local_IP and Remote_IP use them.
+#
+# Local Host, Targeted User and Vault Name were not alert fields on the tenant
+# when this was written (2026-09-18). Until they are created, every rule is
+# flagged for them and every flag says so.
+
+# exclude_rules: rules whose name starts with one of these are left out of the
+# audit and the CSV. RQ rules are vendor-managed and are not edited here. They
+# still count as evidence of how the tenant maps a column.
+exclude_rules:
+  - RQ
+
+mandatory:
+  - field: User name
+    column: User_Name
+    look_for:
+      - sourceAccount
+      - srcAccount
+      - source_user
+      - suser
+      - SubjectUserName
+      - actor_effective_username
+      - actor_username
+      - Base_user_name
+
+  - field: Host Name
+    column: Host_Name
+    look_for:
+      - agent_hostname
+      - AgentHostname
+      - devicehostname
+      - endpoint_name
+
+  - field: Local IP
+    column: Local_IP
+    look_for:
+      - action_local_ip
+      - sourceIP
+      - srcIP
+      - source_ip
+      - src_ip
+      - callerIpAddress
+      - client_ip
+
+  - field: Remote IP
+    column: Remote_IP
+    when: &has_a_remote_side
+      tactics:
+        - TA0001 - Initial Access
+        - TA0006 - Credential Access
+        - TA0007 - Discovery
+        - TA0008 - Lateral Movement
+        - TA0010 - Exfiltration
+        - TA0011 - Command and Control
+        - TA0043 - Reconnaissance
+    look_for:
+      - action_remote_ip
+      - destinationIP
+      - dstIP
+      - dst_ip
+      - destIP
+
+  - field: Local Host
+    column: Local_Host
+    look_for:
+      - sourceHostname
+      - source_hostname
+      - sourceHost
+      - srcHost
+
+  - field: Remote Host
+    column: Remote_Host
+    when: *has_a_remote_side
+    look_for:
+      - destinationHostname
+      - destinationHost
+      - dstHost
+      - dhost
+      - action_external_hostname
+
+  - field: Targeted User
+    column: Targeted_User
+    when:
+      techniques:
+        - T1098 - Account Manipulation
+        - T1110 - Brute Force
+        - T1136 - Create Account
+        - T1531 - Account Access Removal
+        - T1556 - Modify Authentication Process
+    look_for:
+      - TargetUserName
+      - destinationAccount
+      - dst_user
+      - TargetOutboundUserName
+
+  - field: Vault Name
+    column: Vault_Name
+    when:
+      techniques:
+        - T1552 - Unsecured Credentials
+        - T1555 - Credentials from Password Stores
+    look_for:
+      - Safe_Name
+
+# sources: fields known to hold a mandatory value on a source, for rules where
+# no sibling rule on the same source already computes it. How the tenant's own
+# rules compute a column is always asked first — 26 rules read the GCP account
+# from protoPayload -> authenticationInfo.principalEmail, and that is what a GCP
+# rule lacking it is told. This table is for what is left.
+#
+#   match    kind:name of what the query reads, with * as a wildcard —
+#            preset:xdr_process, dataset:xdr_data, datamodel:*
+#   columns  mandatory field (machine or console name) -> XQL expression
+#
+# A bare field is mapped directly where nothing has replaced the source's
+# columns — no query change. Anything else, or any query with a comp or a plain
+# fields stage, gets an `| alter` suggested, placed by the query's shape.
+#
+# Endpoint presets carry the agent's identity on every row; only network
+# activity carries a remote side, so those are listed for it alone.
+sources:
+  - name: XDR network activity
+    match: ["preset:network_story", "preset:xdr_network*", "dataset:xdr_data"]
+    columns:
+      User name: actor_effective_username
+      Host Name: agent_hostname
+      Local Host: agent_hostname
+      Local IP: action_local_ip
+      Remote IP: action_remote_ip
+      Remote Host: action_external_hostname
+
+  - name: XDR endpoint data
+    match: ["preset:xdr_*"]
+    columns:
+      User name: actor_effective_username
+      Host Name: agent_hostname
+      Local Host: agent_hostname
+      Local IP: agent_ip_addresses
+
+  - name: the XDM datamodel
+    match: ["datamodel:*"]
+    columns:
+      User name: xdm.source.user.username
+      Host Name: xdm.source.host.hostname
+      Local Host: xdm.source.host.hostname
+      Local IP: xdm.source.ipv4
+      Remote IP: xdm.target.ipv4
+      Remote Host: xdm.target.host.hostname
+      Targeted User: xdm.target.user.username
+
+# columns: decisions about which alert field a query column belongs to, where
+# the tenant's rules disagree. `--emit-convention` prints a starting point.
+columns: {}

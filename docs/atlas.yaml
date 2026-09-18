@@ -81,19 +81,19 @@ workflows:
         command: make correlation-edit ARGS="--rule 227 --add-filter '…' --expires 2026-12-31 --commit"
 
   - title: Fill in missing alert-field mappings
-    why: Rules compute the TLA, owner and environment on every run and drop them on every alert. The CSV is the approval, not the script.
+    why: Rules compute the TLA, owner and environment on every run and drop them on every alert — and every alert has to carry the mandatory fields. The CSV is the approval, not the script.
     radius: write
     steps:
-      - text: Which rules compute a column they never map, and which columns need a decision. Reads; spends no quota.
-        command: make correlation-mappings
-      - text: One rule in full — what it maps, what it should add, and the command that adds it.
-        command: make correlation-mappings ARGS="--rule 565"
-      - text: Write every mapping to a CSV for review. Refused inside the repository.
-        command: make correlation-mappings ARGS="--csv ~/xsiam/output/mappings.csv"
-      - text: Type yes in the apply column, fill in undecided fields, then check the file against the rules as they are now.
-        command: make correlation-mappings ARGS="--check-csv ~/xsiam/output/mappings.csv"
-      - text: Apply one rule's approved rows. A dry run; add --commit and a probed --endpoint to send.
-        command: make correlation-edit ARGS="--rule 565 --mappings-csv ~/xsiam/output/mappings.csv"
+      - text: Which rules lack a mandatory field, which compute a column they never map, and which columns need a decision. Reads; spends no quota.
+        command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml"
+      - text: One rule in full — what it maps, what it should add, the column recommended for each mandatory field, and the command that adds them.
+        command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --rule 565"
+      - text: Write every rule to a CSV for its owners. A missing mandatory field has a column under recommended and, where the query has to change first, the XQL under suggested_xql. Refused inside the repository.
+        command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --csv ~/xsiam/output/mappings.csv"
+      - text: Reviewers copy a recommendation into xql_column to accept it, type corrections, and yes under apply. Then check the file against the rules as they are now.
+        command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --check-csv ~/xsiam/output/mappings.csv"
+      - text: See every change the file makes. A dry run; add --commit and a probed --endpoint to send, and --rule ID for one rule.
+        command: make correlation-edit ARGS="--csv ~/xsiam/output/mappings.csv"
 
   - title: Understand a queue before writing anything
     why: Answers "what is actually in this queue?" from an export, with no tenant and no credentials.
@@ -123,6 +123,21 @@ workflows:
         command: make xql ARGS='-q "dataset = xdr_data | limit 5" --minutes 60'
       - text: Is this dataset modelled into XDM, and which fields carry values?
         command: python scripts/run_xql.py --datamodel panw_ngfw_traffic_raw
+
+  - title: Decide which fields every alert must carry
+    why: A field required of every rule is flagged on rules it cannot apply to. ATT&CK says what a rule detects, the rules say what they already carry, and XDM is what makes one mapping hold for every vendor.
+    radius: quota
+    steps:
+      - text: Per ATT&CK tactic, the share of rules that already carry each mandatory field. The evidence for the when — conditions in the convention file. Reads; no quota.
+        command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --attack-matrix"
+      - text: Which datasets are modelled into XDM, and which universal fields they fill. See the plan first; the run spends quota and takes a while.
+        command: make xdm-coverage ARGS=--plan
+      - text: Measure it. Writes ~/xsiam/output/xdm_coverage.json.
+        command: make xdm-coverage
+      - text: Audit with both. Where a dataset fills the XDM path, the universal mapping is recommended; where it does not, the row says which modeling rule to write or extend.
+        command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --xdm-coverage ~/xsiam/output/xdm_coverage.json"
+      - text: A dataset with no modeling rule — scaffold one.
+        command: make new-modeling-rule ARGS="--pack KeyBank --name CloudAuditLogs --dataset cloud_audit_logs"
 
   - title: Find out what happened, and when
     why: Every question about a change or a failure starts with a window. Audit APIs are free; the datasets behind everything else bill by how much of the window they scan.
@@ -187,9 +202,17 @@ tools:
     script: scripts/audit_correlation_mappings.py
     group: Rules and datasets
     radius: read
-    purpose: Find the alert-field mappings correlation rules are missing, flag unmapped mandatory fields, and export a CSV stakeholders review and correct.
+    purpose: Find the alert-field mappings correlation rules are missing, flag unmapped mandatory fields with a recommended column for each, and export a CSV stakeholders review and correct.
     call: make correlation-mappings ARGS="--rule 565"
     warn: Proposes additions only and never writes to the tenant. The CSV holds rule names and is refused inside the repository.
+
+  - id: xdm_coverage.py
+    script: scripts/xdm_coverage.py
+    group: Rules and datasets
+    radius: quota
+    purpose: Measure which datasets the correlation rules read are modelled into XDM, and which universal fields — user, host, source and target address — actually carry values.
+    call: make xdm-coverage ARGS=--plan
+    warn: One datamodel query per dataset, polled to completion — <b>spends quota</b> and takes tens of minutes for sixty datasets. --plan lists the queries and sends none.
 
   - id: sigma_to_xql.py
     script: scripts/sigma_to_xql.py

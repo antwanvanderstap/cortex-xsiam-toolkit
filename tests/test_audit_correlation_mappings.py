@@ -482,18 +482,44 @@ def test_a_missing_mandatory_field_is_a_proposal_where_there_is_one_and_a_blank_
     assert proposed["reason"].startswith("mandatory; ")
 
 
-def test_a_mandatory_field_the_tenant_does_not_have_is_refused():
-    import pytest
+def test_a_mandatory_field_the_tenant_does_not_have_is_kept_and_marked():
+    needs = acm.mandatory_fields(["Vault Name", "username", " username "], CATALOG)
+    assert [(n.field, n.exists, n.column) for n in needs] == [
+        ("vaultname", False, "Vault_Name"),
+        ("username", True, "Username"),
+    ]
 
-    with pytest.raises(SystemExit, match="no alert field named sourcetlaa"):
-        acm.mandatory_fields(["sourcetlaa"], CATALOG)
-    assert acm.mandatory_fields(["username", " username "], CATALOG) == ("username",)
+
+def test_a_mandatory_field_may_be_named_as_the_console_shows_it():
+    catalog = Catalog.from_reply(
+        [
+            {
+                "id": "incident_remoteip",
+                "cliName": "remoteip",
+                "name": "Remote IP",
+                "type": "shortText",
+            }
+        ]
+    )
+    (need,) = acm.mandatory_fields(["Remote IP"], catalog)
+    assert (need.field, need.label, need.column, need.exists) == (
+        "remoteip",
+        "Remote IP",
+        "Remote_IP",
+        True,
+    )
 
 
 def test_the_convention_file_carries_the_mandatory_list(tmp_path):
     path = tmp_path / "convention.yaml"
     path.write_text("mandatory: [sourcetla]\ncolumns:\n  srcapp: sourceapplication\n")
-    assert acm.load_convention(path) == ({"srcapp": "sourceapplication"}, ["sourcetla"])
+    assert acm.load_convention(path) == ({"srcapp": "sourceapplication"}, ["sourcetla"], [], [])
+
+
+def test_the_convention_file_carries_the_excluded_prefixes(tmp_path):
+    path = tmp_path / "convention.yaml"
+    path.write_text("exclude_rules: [RQ]\n")
+    assert acm.load_convention(path) == ({}, [], ["RQ"], [])
 
 
 # --- descriptions the tenant fills in -------------------------------------
@@ -531,3 +557,367 @@ def test_the_rules_own_description_is_not_a_template():
 def test_a_variable_that_does_not_resolve_today_is_reported_by_the_audit():
     broken = rule(1, {}, alert_description="$srcIP did it")
     assert audited([broken], 1)["unresolved_variables"] == {"alert_description": ["srcIP"]}
+
+
+# --- what to map a missing mandatory field to -----------------------------
+
+HOST = acm.Requirement(
+    "hostname", "Host Name", "Host_Name", ("agent_hostname", "destinationHostname")
+)
+
+
+def test_a_column_the_query_already_ends_with_is_recommended_to_be_confirmed():
+    column, why, xql = acm.recommend(rule(1, {}), HOST)
+    assert xql == ""
+    assert column == "destinationHostname"
+    assert "already ends with" in why and "confirm it is the Host Name" in why
+
+
+def test_the_requirements_own_column_name_wins_over_anything_it_looks_for():
+    named = rule(1, {}, query=ENRICHED + '| alter Host_Name = "h"\n')
+    assert acm.recommend(named, HOST)[0] == "Host_Name"
+
+
+def test_look_for_is_tried_in_the_order_it_is_written():
+    reads = rule(1, {}, query="dataset = x | filter agent_hostname != null" + ENRICHED[30:])
+    assert acm.recommend(reads, HOST)[0] == "agent_hostname"
+
+
+def test_a_native_column_is_not_recommended_once_a_comp_has_replaced_it():
+    counted = rule(1, {}, query="dataset = x | filter agent_hostname != null | comp count() as n")
+    column, why, xql = acm.recommend(counted, HOST)
+    assert column == "Host_Name"
+    assert "needs someone who knows the data" in why
+    assert xql == "| alter Host_Name = <source field>"
+
+
+def test_a_column_the_query_dropped_is_not_recommended():
+    need = acm.Requirement("hostname", "Host Name", "Host_Name", ("name",))
+    assert acm.recommend(rule(1, {}), need)[0] == "Host_Name"
+
+
+def test_a_field_that_does_not_exist_is_recommended_a_name_and_told_to_be_created():
+    need = acm.Requirement("vaultname", "Vault Name", "Vault_Name", exists=False)
+    column, why, _ = acm.recommend(rule(1, {}), need)
+    assert column == "Vault_Name" and "create it first" in why
+
+
+def test_a_field_that_does_not_exist_still_gets_the_column_it_will_want():
+    need = acm.Requirement("vaultname", "Vault Name", "Vault_Name", ("destinationTLA",), False)
+    column, why, _ = acm.recommend(rule(1, {}), need)
+    assert column == "destinationTLA"
+    assert why.startswith("no alert field named vaultname") and "already ends with" in why
+
+
+def test_the_csv_carries_the_recommendation_on_the_missing_row_and_nowhere_else():
+    rows = exported([rule(1, {"sourceip": "ip"})], mandatory=(HOST,))
+    missing = next(r for r in rows if r["status"] == "missing")
+    assert (missing["alert_field"], missing["xql_column"], missing["recommended"]) == (
+        "hostname",
+        "",
+        "destinationHostname",
+    )
+    assert missing["reason"].startswith("mandatory; the query already ends with")
+    assert {r["recommended"] for r in rows if r["status"] != "missing"} == {""}
+
+
+def test_a_proposed_mandatory_field_recommends_the_column_it_proposes():
+    rules = [*precedent("destinationHostname", "hostname", 6), rule(1, {})]
+    row = next(
+        r
+        for r in exported(rules, mandatory=(HOST,))
+        if r["rule_id"] == 1 and r["status"] == "proposed"
+    )
+    assert row["xql_column"] == row["recommended"] == "destinationHostname"
+
+
+def test_approving_a_missing_row_without_copying_the_column_says_what_to_do():
+    row = {**approved(1, "hostname", "", status="missing"), "recommended": "Host_Name"}
+    errors, _ = acm.check_rows([row], [rule(1, {})])
+    assert "copy it from recommended into xql_column" in errors[0]
+
+
+def test_accepting_a_recommended_name_the_query_does_not_compute_is_still_refused():
+    errors, _ = acm.check_rows(
+        [approved(1, "hostname", "Host_Name", status="missing")], [rule(1, {})]
+    )
+    assert "does not end with a column named Host_Name" in errors[0]
+
+
+# --- rules that are somebody else's ---------------------------------------
+
+
+def test_rules_named_with_an_excluded_prefix_are_not_reported():
+    rules = [rule(1, {}), {**rule(2, {}), "name": "RQ-SM-002078-06 - Something"}]
+    results, _, _ = acm.audit(rules, exclude=("RQ",))
+    assert [r["rule_id"] for r in results] == [1]
+    assert {r["rule_id"] for r in acm.csv_rows(results, rules)} == {1}
+
+
+def test_the_prefix_is_matched_at_the_start_of_the_name_and_case_is_ignored():
+    assert acm.is_excluded({"name": "rq-sh-1 - x"}, ("RQ",))
+    assert not acm.is_excluded({"name": "KB SIEM - RQ handoff"}, ("RQ",))
+    assert not acm.is_excluded({"name": "RQ-1"}, ())
+    assert not acm.is_excluded({"name": "RQ-1"}, (" ",))
+
+
+def test_an_excluded_rules_mappings_still_vote():
+    vendor = [
+        {**r, "name": f"RQ-{r['rule_id']}"}
+        for r in precedent("destinationTLA", "destinationtla", 6)
+    ]
+    assert "destinationtla" in audited([*vendor, rule(1, {})], 1, exclude=("RQ",))["proposals"]
+
+
+# --- the XQL that would populate a missing field --------------------------
+
+GCP = "dataset = google_cloud_logging_raw\n"
+ACCOUNT = "protoPayload -> authenticationInfo.principalEmail"
+USER = acm.Requirement("username", "User name", "User_Name", ("sourceAccount",))
+
+
+def gcp_rules(n):
+    """n rules on the GCP dataset that compute the account the same way."""
+    query = GCP + f"| alter sourceAccount = {ACCOUNT}\n"
+    return [rule(1000 + i, {}, query=query) for i in range(n)]
+
+
+def test_what_a_query_reads_is_found_past_a_config_stage():
+    assert acm.source_of("config case_sensitive = false | preset = xdr_process | limit 1") == (
+        "preset",
+        "xdr_process",
+    )
+    assert acm.source_of("datamodel dataset = okta_sso_raw") == ("datamodel", "okta_sso_raw")
+
+
+def test_the_shape_is_whichever_stage_last_replaced_the_columns():
+    assert acm.shape_of("dataset = x | alter a = b") == "open"
+    assert acm.shape_of("dataset = x | fields - a") == "open"
+    assert acm.shape_of("dataset = x | fields a, b") == "fields"
+    assert acm.shape_of("dataset = x | fields a | comp count() as n by a") == "comp"
+
+
+def test_expressions_are_learned_per_source_and_counted():
+    learned = acm.learn_expressions(gcp_rules(3))
+    assert learned["google_cloud_logging_raw"]["sourceaccount"] == {ACCOUNT: 3}
+
+
+def test_a_constant_and_an_expression_built_on_another_alter_are_not_learned():
+    query = GCP + '| alter ip = "127.0.0.1", raw = src\n| alter sourceAccount = lowercase(raw)\n'
+    learned = acm.learn_expressions([rule(1, {}, query=query)])["google_cloud_logging_raw"]
+    assert "ip" not in learned and "sourceaccount" not in learned
+    assert learned["raw"] == {"src": 1}
+
+
+def test_a_rule_is_told_how_its_siblings_compute_the_value():
+    lacking = rule(1, {}, query=GCP + '| filter severity = "ERROR"\n')
+    learned = acm.learn_expressions([*gcp_rules(3), lacking])
+    column, why, xql = acm.recommend(lacking, USER, learned, [])
+    assert column == "User_Name"
+    assert "3 rule(s) on google_cloud_logging_raw compute sourceAccount this way" in why
+    assert xql.startswith(f"| alter User_Name = {ACCOUNT}") and "append to the query" in xql
+
+
+def test_the_suggestion_is_placed_by_the_shape_of_the_query():
+    learned = acm.learn_expressions(gcp_rules(2))
+    counted = rule(1, {}, query=GCP + "| comp count() as n by resource\n")
+    listed = rule(2, {}, query=GCP + "| fields resource\n")
+    assert "before the comp" in acm.recommend(counted, USER, learned, [])[2]
+    assert "values(User_Name) as User_Name" in acm.recommend(counted, USER, learned, [])[2]
+    assert "add User_Name to that stage" in acm.recommend(listed, USER, learned, [])[2]
+
+
+XDR = [
+    {
+        "name": "XDR endpoint data",
+        "match": ["preset:xdr_*"],
+        "columns": {"Host Name": "agent_hostname", "User name": "lowercase(actor_username)"},
+    }
+]
+
+
+def test_a_bare_field_of_the_source_is_mapped_directly_with_no_query_change():
+    endpoint = rule(1, {}, query='preset = xdr_process | filter action_process_image_name = "x"')
+    column, why, xql = acm.recommend(endpoint, HOST, {}, XDR)
+    assert (column, xql) == ("agent_hostname", "")
+    assert "no query change" in why and "XDR endpoint data carries it" in why
+
+
+def test_a_bare_field_is_not_mapped_directly_once_a_comp_has_replaced_the_columns():
+    counted = rule(1, {}, query="preset = xdr_process | comp count() as n by action_file_name")
+    column, _, xql = acm.recommend(counted, HOST, {}, XDR)
+    assert column == "Host_Name"
+    assert xql.startswith("| alter Host_Name = agent_hostname") and "before the comp" in xql
+
+
+def test_an_expression_from_the_table_is_suggested_as_an_alter_not_mapped_directly():
+    endpoint = rule(1, {}, query="preset = xdr_process | limit 5")
+    column, _, xql = acm.recommend(endpoint, USER, {}, XDR)
+    assert column == "User_Name"
+    assert xql.startswith("| alter User_Name = lowercase(actor_username)")
+
+
+def test_the_table_does_not_apply_to_a_source_it_does_not_match():
+    other = rule(1, {}, query="dataset = okta_sso_raw | limit 5")
+    assert "needs someone who knows the data" in acm.recommend(other, HOST, {}, XDR)[1]
+
+
+def siblings(n):
+    query = "preset = xdr_process | alter Host_Name = lowercase(agent_hostname)"
+    return [rule(2000 + i, {}, query=query) for i in range(n)]
+
+
+def test_siblings_that_agree_are_asked_before_the_table():
+    lacking = rule(1, {}, query="preset = xdr_process | limit 5")
+    learned = acm.learn_expressions([*siblings(2), lacking])
+    assert "lowercase(agent_hostname)" in acm.recommend(lacking, HOST, learned, XDR)[2]
+
+
+def test_one_sibling_does_not_outrank_the_table_but_is_better_than_nothing():
+    lacking = rule(1, {}, query="preset = xdr_process | limit 5")
+    learned = acm.learn_expressions([*siblings(1), lacking])
+    assert acm.recommend(lacking, HOST, learned, XDR)[0] == "agent_hostname"
+    assert "lowercase(agent_hostname)" in acm.recommend(lacking, HOST, learned, [])[2]
+
+
+def test_a_directly_mapped_source_field_passes_the_csv_check():
+    endpoint = rule(1, {}, query="preset = xdr_process | limit 5")
+    row = approved(1, "hostname", "agent_hostname", status="missing")
+    assert acm.check_rows([row], [endpoint], families=XDR)[0] == []
+    assert "does not end with" in acm.check_rows([row], [endpoint])[0][0]
+
+
+def test_the_csv_carries_the_suggested_xql_on_missing_rows_only():
+    lacking = rule(1, {}, query=GCP + "| limit 5\n")
+    rows = exported([*gcp_rules(3), lacking], mandatory=(USER,))
+    mine = next(r for r in rows if r["rule_id"] == 1 and r["status"] == "missing")
+    assert mine["recommended"] == "User_Name"
+    assert mine["suggested_xql"].startswith(f"| alter User_Name = {ACCOUNT}")
+    assert {r["suggested_xql"] for r in rows if r["status"] != "missing"} == {""}
+
+
+def test_the_convention_file_carries_the_known_sources(tmp_path):
+    path = tmp_path / "convention.yaml"
+    path.write_text(
+        "sources:\n  - match: 'preset:xdr_*'\n    columns:\n      Host Name: agent_hostname\n"
+    )
+    (family,) = acm.load_convention(path).sources
+    assert family["match"] == ["preset:xdr_*"] and family["name"] == "preset:xdr_*"
+
+
+# --- required by ATT&CK tactic or technique -------------------------------
+
+LATERAL = {"TA0008 - Lateral Movement": ["T1021.001 - Remote Services: Remote Desktop Protocol"]}
+BRUTE = {"TA0006 - Credential Access": ["T1110.001 - Brute Force: Password Guessing"]}
+REMOTE = acm.Requirement("remoteip", "Remote IP", "Remote_IP", tactics=("TA0008",))
+TARGET = acm.Requirement("targeteduser", "Targeted User", "Targeted_User", techniques=("T1110",))
+
+
+def test_a_rules_attack_tags_are_read_as_ids():
+    assert acm.attack_of(rule(1, {}, mitre_defs=LATERAL)) == (["TA0008"], ["T1021.001"])
+    assert acm.attack_of(rule(1, {})) == ([], [])
+
+
+def test_a_requirement_without_a_condition_applies_to_every_rule():
+    assert acm.applies(HOST, rule(1, {}))
+
+
+def test_a_tactic_condition_applies_only_to_rules_tagged_with_it():
+    assert acm.applies(REMOTE, rule(1, {}, mitre_defs=LATERAL))
+    assert not acm.applies(REMOTE, rule(1, {}, mitre_defs=BRUTE))
+
+
+def test_a_parent_technique_covers_its_sub_techniques_and_not_its_neighbours():
+    assert acm.applies(TARGET, rule(1, {}, mitre_defs=BRUTE))
+    neighbour = {"TA0006 - Credential Access": ["T1111 - Multi-Factor Authentication Interception"]}
+    assert not acm.applies(TARGET, rule(1, {}, mitre_defs=neighbour))
+
+
+def test_a_rule_with_no_tags_meets_no_condition_and_is_reported_not_assessed():
+    result = audited([rule(1, {})], 1, mandatory=(HOST, REMOTE, TARGET))
+    assert result["missing_mandatory"] == ["hostname"]
+    assert result["unassessed"] == ["remoteip", "targeteduser"]
+
+
+def test_a_conditional_field_is_flagged_only_where_it_applies():
+    rules = [rule(1, {}, mitre_defs=LATERAL), rule(2, {}, mitre_defs=BRUTE)]
+    assert audited(rules, 1, mandatory=(REMOTE,))["missing_mandatory"] == ["remoteip"]
+    assert audited(rules, 2, mandatory=(REMOTE,))["missing_mandatory"] == []
+
+
+def test_conditions_are_read_from_the_convention_by_id_whatever_follows_it():
+    (need,) = acm.mandatory_fields(
+        [
+            {
+                "field": "remoteip",
+                "when": {"tactics": ["ta0008 - Lateral Movement"], "techniques": "T1021"},
+            }
+        ],
+        None,
+    )
+    assert (need.tactics, need.techniques, need.conditional) == (("TA0008",), ("T1021",), True)
+
+
+def test_a_condition_that_is_not_an_attack_id_is_refused():
+    import pytest
+
+    with pytest.raises(SystemExit, match="not an ATT&CK id"):
+        acm.mandatory_fields(
+            [{"field": "remoteip", "when": {"tactics": ["Lateral Movement"]}}], None
+        )
+
+
+def test_the_matrix_counts_rules_that_carry_a_field_per_tactic_ignoring_conditions():
+    carries = rule(1, {"remoteip": "destinationTLA"}, mitre_defs=LATERAL)
+    lacks = rule(2, {}, mitre_defs=LATERAL)
+    untagged = rule(3, {})
+    _, matrix = acm.attack_matrix([carries, lacks, untagged], (REMOTE,))
+    assert matrix["TA0008 - Lateral Movement"]["rules"] == 2
+    assert matrix["TA0008 - Lateral Movement"]["carry"]["remoteip"] == 1
+    assert matrix["(no ATT&CK tags)"]["rules"] == 1
+
+
+# --- the universal answer: XDM, where it has been measured to hold --------
+
+XDM = [
+    {
+        "name": "the XDM datamodel",
+        "match": ["datamodel:*"],
+        "columns": {"Host Name": "xdm.source.host.hostname"},
+    }
+]
+PATH = "xdm.source.host.hostname"
+OKTA = "dataset = okta_sso_raw | limit 5"
+
+
+def measured(state, share=0.0):
+    return {"datasets": {"okta_sso_raw": {"state": state, "populated": {PATH: share}}}}
+
+
+def test_a_modelled_dataset_that_fills_the_path_is_recommended_the_universal_mapping():
+    column, why, xql = acm.recommend(
+        rule(1, {}, query=OKTA), HOST, {}, XDM, measured("modelled", 0.9)
+    )
+    assert column == PATH
+    assert "universal:" in why and "90%" in why
+    assert xql.startswith("datamodel dataset = okta_sso_raw")
+
+
+def test_a_modelled_dataset_that_leaves_the_path_empty_is_told_to_extend_its_modeling_rule():
+    _, why, _ = acm.recommend(rule(1, {}, query=OKTA), HOST, {}, XDM, measured("modelled", 0.0))
+    assert "modelled but leaves xdm.source.host.hostname empty" in why
+
+
+def test_an_unmodelled_dataset_is_told_a_modeling_rule_would_make_it_universal():
+    column, why, _ = acm.recommend(rule(1, {}, query=OKTA), HOST, {}, XDM, measured("not modelled"))
+    assert column == "Host_Name"
+    assert "has no modeling rule" in why
+
+
+def test_without_a_measurement_xdm_is_not_mentioned():
+    assert "XDM" not in acm.recommend(rule(1, {}, query=OKTA), HOST, {}, XDM)[1]
+
+
+def test_a_column_the_query_already_ends_with_still_wins_over_the_universal_path():
+    has = rule(1, {}, query=OKTA + ' | alter Host_Name = "h"')
+    assert acm.recommend(has, HOST, {}, XDM, measured("modelled", 0.9))[0] == "Host_Name"

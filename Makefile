@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql xdm-coverage logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -154,6 +154,9 @@ check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift
 # here and becomes a native XSIAM dashboard via dashboard-from-report, so a
 # query is written once and cannot drift between the two.
 # `report` was already taken by the alert-analyzer PDF target above.
+xdm-coverage: ## Which datasets are modelled into XDM, and which universal fields fill (spends quota)
+	$(PY) scripts/xdm_coverage.py --convention config/correlation_convention.yaml $(ARGS)
+
 logs: ## Search tenant logs over a time frame: make logs ARGS="management --since 24h"
 	$(PY) scripts/search_logs.py $(ARGS)
 
