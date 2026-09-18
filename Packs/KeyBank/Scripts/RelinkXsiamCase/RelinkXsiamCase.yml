@@ -1,0 +1,72 @@
+commonfields:
+  id: RelinkXsiamCase
+  version: -1
+name: RelinkXsiamCase
+script: ''
+type: python
+subtype: python3
+tags:
+- Utility
+comment: |-
+  Unlinks an XSOAR case from its XSIAM incident, reruns the case's playbook, and confirms the incident is starred again.
+  The link is the xsoarid custom field on the XSIAM incident, written by the Key - XSIAM Incident Tagging sub-playbook; a XSIAM-side playbook stars the incident when that write lands and records a Star claim in the actionledger field, so a plain rerun does not re-star. This blanks xsoarid, drops the Star claim, reopens the case if it is closed, and starts the playbook again through the Core REST API instance that points at this tenant. Run with dry_run=true first.
+enabled: true
+args:
+- name: xsiam_incident_id
+  description: The XSIAM incident id, e.g. 470442. The XSOAR case is found through its xsiamparentincident field. Leave empty to run on the case this script is started from.
+- name: case_id
+  description: The XSOAR case id, if known. Takes precedence over xsiam_incident_id for choosing the case.
+- name: playbook
+  description: Playbook id to run. Defaults to the playbook already attached to the case.
+- name: unlink
+  description: What to clear on the XSIAM incident before the rerun.
+  auto: PREDEFINED
+  predefined:
+  - xsoarid
+  - ledger
+  isArray: true
+  defaultValue: xsoarid,ledger
+- name: rerun
+  description: Start the playbook after unlinking.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'true'
+- name: reopen
+  description: Reopen the case first when it is closed. A playbook cannot run on a closed investigation.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'true'
+- name: wait
+  description: Seconds to poll the XSIAM incident afterwards until xsoarid is set and it is starred. 0 skips the check.
+  defaultValue: '0'
+- name: xsiam_instance
+  description: Core REST API instance configured against the XSIAM tenant.
+  defaultValue: Core REST API_XSIAM
+- name: xsoar_instance
+  description: Core REST API instance configured against this XSOAR tenant.
+  defaultValue: Core REST API_instance_1
+- name: dry_run
+  description: Read everything and print what would be sent, without sending anything.
+  auto: PREDEFINED
+  predefined:
+  - 'true'
+  - 'false'
+  defaultValue: 'false'
+outputs:
+- contextPath: RelinkXsiamCase.ok
+  description: Whether every step completed.
+  type: Boolean
+- contextPath: RelinkXsiamCase.steps
+  description: One row per step with what was done or would be done.
+scripttarget: 0
+dockerimage: demisto/python3:3.12.14.12343672
+fromversion: 6.10.0
+marketplaces:
+- xsoar
+- marketplacev2
+tests:
+- No tests (auto formatted)

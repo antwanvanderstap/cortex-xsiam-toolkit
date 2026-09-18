@@ -243,6 +243,21 @@ def test_a_permission_error_is_not_mistaken_for_a_missing_route():
     assert not uc.NO_SUCH_ROUTE.search("Insufficient permissions for api key")
 
 
+def test_a_body_shape_complaint_reads_as_a_real_route():
+    """What correlations/insert says to a body that is not a bare list."""
+    body = '{"reply": {"err_extra": "The request should contain only a list of JSONs"}}'
+    assert uc.REJECTED_BODY.search(body)
+    assert not uc.NO_SUCH_ROUTE.search(body)
+
+
+def test_request_data_is_the_bare_list_of_rules():
+    assert uc.write_body(RULE) == {"request_data": [RULE]}
+
+
+def test_rules_field_wraps_the_list_when_asked_for():
+    assert uc.write_body(RULE, "rules") == {"request_data": {"rules": [RULE]}}
+
+
 def test_the_default_write_endpoint_is_never_silently_used(monkeypatch):
     """--commit refuses without an explicit --endpoint, because the default is
     inferred from naming and has never been confirmed against a tenant."""

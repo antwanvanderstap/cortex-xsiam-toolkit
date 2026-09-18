@@ -55,7 +55,10 @@ distinction pull_lookups.py already documents:
   error, and no permission will ever make it work.
 
 Probing sends a body that cannot validate, so a route that does exist answers
-with a schema complaint rather than writing anything.
+with a schema complaint rather than writing anything. That is how the body
+shape was learned: ``correlations/insert`` answered a ``{"rules": [...]}`` body
+with "The request should contain only a list of JSONs", so ``request_data`` is
+the bare list of rule objects. A successful write is still unobserved.
 
 The guards, and why each is here
 --------------------------------
@@ -123,10 +126,15 @@ WRITE_CANDIDATES = (
     "/public_api/v1/correlations/create",
 )
 
-# The field carrying the rule objects in a write body. Unconfirmed, same as
-# ROWS_FIELD in pull_lookups.py — --rules-field overrides it so a tenant that
-# spells it differently needs no code change.
-RULES_FIELD = "rules"
+# The field carrying the rule objects in a write body. None means there isn't
+# one: correlations/insert answers a wrapped body with "The request should
+# contain only a list of JSONs" — request_data is the list of rules itself.
+# --rules-field wraps it again for a tenant that turns out to differ.
+RULES_FIELD = None
+
+# A real route refusing the shape of the body, as opposed to the gateway not
+# knowing the route at all.
+REJECTED_BODY = re.compile(r"list of JSONs|missing", re.I)
 
 # get is capped server-side; asking for more earns
 # "Search size must fulfill the requirement: 0 < search_size <= 100".
@@ -334,13 +342,14 @@ def add_mappings(alert_fields: dict | None, pairs: list[str]) -> dict:
 def probe(client: CortexClient, candidates: tuple[str, ...]) -> list[tuple[str, str, str]]:
     """Classify each candidate route without writing anything.
 
-    The body is deliberately the wrong type for a rules field, so a route that
-    exists rejects it on validation. Returns (endpoint, verdict, detail).
+    The body is deliberately a string where the list of rules belongs, so a
+    route that exists rejects it on validation. Returns (endpoint, verdict,
+    detail).
     """
     results = []
     for endpoint in candidates:
         try:
-            client.post(endpoint, {RULES_FIELD: "not-a-list"})
+            client.post(endpoint, {"request_data": "not-a-list"})
             # A 2xx here would mean the tenant accepted a body that cannot be
             # meaningful. Report it rather than treating it as success.
             results.append((endpoint, "ANSWERED 2xx", "unexpected — inspect by hand"))
@@ -350,11 +359,21 @@ def probe(client: CortexClient, candidates: tuple[str, ...]) -> list[tuple[str, 
                 results.append((endpoint, "EXISTS (forbidden)", detail))
             elif NO_SUCH_ROUTE.search(exc.body or ""):
                 results.append((endpoint, "no such route", detail))
-            elif exc.status in (400, 422) or "missing" in detail.lower():
+            elif exc.status in (400, 422) or REJECTED_BODY.search(exc.body or ""):
                 results.append((endpoint, "EXISTS (rejected body)", detail))
             else:
                 results.append((endpoint, f"HTTP {exc.status}", detail))
     return results
+
+
+def write_body(rule: dict, rules_field: str | None = RULES_FIELD) -> dict:
+    """The full body for a write: request_data is the list of rules itself.
+
+    Built here with the request_data key already present so CortexClient.post
+    sends it as is rather than wrapping a dict around it.
+    """
+    rules = [rule]
+    return {"request_data": {rules_field: rules} if rules_field else rules}
 
 
 def backup(rule: dict, profile_name: str) -> Path:
@@ -442,7 +461,7 @@ def main() -> int:
     wire.add_argument(
         "--rules-field",
         default=RULES_FIELD,
-        help=f"body field holding rules (default: {RULES_FIELD})",
+        help="wrap the rules in this field (default: none — request_data is the bare list)",
     )
     wire.add_argument(
         "--drop-field",
@@ -560,10 +579,10 @@ def main() -> int:
         print(f"is_enabled: {rule.get('is_enabled')} → {updated.get('is_enabled')}\n")
 
     endpoint = args.endpoint or WRITE_CANDIDATES[0]
-    payload = {args.rules_field: [updated]}
+    payload = write_body(updated, args.rules_field)
 
     print(f"===== payload that would go to {endpoint} =====")
-    body = json.dumps({"request_data": payload}, indent=2, default=str)
+    body = json.dumps(payload, indent=2, default=str)
     print(body[:4000])
     if len(body) > 4000:
         print(f"\n… {len(body) - 4000} more characters.")
