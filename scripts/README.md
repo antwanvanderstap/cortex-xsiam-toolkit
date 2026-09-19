@@ -19,6 +19,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`edit_list.py`](edit_list.py) | List, read and edit XSOAR lists — where an exemption usually lives | Tenant — **read, and write with `--commit`** |
 | [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL or add alert-field mappings, by round-trip | Tenant — **read, and write with `--commit`** |
 | [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
+| [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |

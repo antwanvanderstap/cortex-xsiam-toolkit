@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 from xsoar_dev.alert_fields import Catalog, is_native
+from xsoar_dev.alert_fields import definition as definition_of
 
 
 def definition(cli, name="", kind="incident", **extra):
@@ -140,3 +141,37 @@ def test_a_typo_is_a_candidate(catalog):
 def test_loose_resemblance_is_not_a_candidate(catalog, column):
     """A short field ending a column, or a field that merely starts one, means nothing."""
     assert catalog.close(column) == []
+
+
+# --- creating a field -----------------------------------------------------
+
+
+def test_a_new_definition_gets_the_machine_name_the_audit_looks_for():
+    body = definition_of("Local Host")
+    assert (body["id"], body["cliName"], body["name"]) == (
+        "incident_localhost",
+        "localhost",
+        "Local Host",
+    )
+
+
+def test_a_new_definition_can_only_be_a_create_and_fits_every_alert_type():
+    body = definition_of("Vault Name")
+    assert body["version"] == -1
+    assert body["associatedToAll"] is True
+
+
+@pytest.mark.parametrize(
+    "label, kind", [("Evidence", "grid"), ("!!!", "shortText"), ("9 Lives", "shortText")]
+)
+def test_a_definition_no_column_could_fill_or_name_is_refused(label, kind):
+    with pytest.raises(ValueError):
+        definition_of(label, type=kind)
+
+
+def test_a_name_is_taken_by_any_field_however_it_is_spelled(catalog):
+    """Read-only and system fields hold their names too; proposable is not the test."""
+    assert catalog.named("closing user id").cli_name == "closinguserid"
+    assert catalog.named("Type").cli_name == "type"
+    assert catalog.named("domainname").cli_name == "domainname"
+    assert catalog.named("Vault Name") is None

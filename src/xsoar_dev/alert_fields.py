@@ -54,9 +54,62 @@ SCALAR_TYPES = frozenset(
 )
 
 
+# The write path is the singular of the read path, and takes one definition.
+SAVE_ENDPOINT = "/xsoar/public/v1/incidentfield"
+
+# What the server takes as "this is new": any other version is an update of a
+# definition that has to exist already.
+NEW_VERSION = -1
+
+
 def norm(name: str) -> str:
     """A name with case and punctuation removed, for comparing."""
     return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def definition(label: str, *, type: str = "shortText", description: str = "") -> dict[str, Any]:
+    """The definition of a new alert field, shaped like the ones made in the console.
+
+    The machine name is the display name with case and punctuation removed,
+    which is what the console derives and what the audit already looks for:
+    ``Local Host`` is ``localhost``. Associated to every alert type, because a
+    correlation rule's alert has whatever type the rule gives it and a field
+    tied to some types is silently empty on the rest.
+    """
+    cli_name = norm(label)
+    if not cli_name or not cli_name[0].isalpha():
+        raise ValueError(f"{label!r} does not make a machine name; it has to start with a letter")
+    if type not in SCALAR_TYPES:
+        raise ValueError(f"{type} is not a type one query column can fill: {sorted(SCALAR_TYPES)}")
+    return {
+        "id": f"{ALERT_PREFIX}{cli_name}",
+        "version": NEW_VERSION,
+        "cliName": cli_name,
+        "name": label,
+        "type": type,
+        "description": description,
+        "associatedToAll": True,
+        "associatedTypes": None,
+        "group": 0,
+        "caseInsensitive": True,
+        "editForm": True,
+        "closeForm": False,
+        "required": False,
+        "hidden": False,
+        "isReadOnly": False,
+        "unsearchable": False,
+        "useAsKpi": False,
+        "locked": False,
+        "system": False,
+        "content": False,
+        # A multiSelect a rule fills has no fixed list of values to pick from.
+        "openEnded": type == "multiSelect",
+    }
+
+
+def create(client: Any, body: dict[str, Any]) -> Any:
+    """Send one new definition. The reply is the definition as the tenant stored it."""
+    return client.post_json(SAVE_ENDPOINT, body)
 
 
 def is_native(name: str) -> bool:
@@ -135,6 +188,19 @@ class Catalog:
 
     def __contains__(self, name: str) -> bool:
         return name in self.fields
+
+    def named(self, label: str) -> AlertField | None:
+        """The field with this machine name or display name, proposable or not.
+
+        What a new field has to be checked against: a hidden or read-only field
+        holds its name as firmly as any other.
+        """
+        key = norm(label)
+        return (
+            self.fields.get(label)
+            or self.fields.get(key)
+            or next((f for f in self.fields.values() if norm(f.name) == key), None)
+        )
 
     def exact(self, column: str) -> AlertField | None:
         """The proposable field this column is named after, if there is one."""
