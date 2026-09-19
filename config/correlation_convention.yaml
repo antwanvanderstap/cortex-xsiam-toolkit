@@ -35,7 +35,12 @@
 #
 # Local Host, Targeted User and Vault Name were not alert fields on the tenant
 # when this was written (2026-09-18). Until they are created, every rule is
-# flagged for them and every flag says so.
+# flagged for them and every flag says so. `make alert-fields` creates whatever
+# on this list the tenant lacks (a dry run until ARGS=--commit), and reads two
+# more keys the audit ignores:
+#
+#   type         the new field's type; shortText unless said
+#   description  what the console's field list shows for it
 
 # exclude_rules: rules whose name starts with one of these are left out of the
 # audit and the CSV. RQ rules are vendor-managed and are not edited here. They
@@ -95,6 +100,7 @@ mandatory:
 
   - field: Local Host
     column: Local_Host
+    description: The host the activity came from. Set by correlation rules.
     look_for:
       - sourceHostname
       - source_hostname
@@ -113,6 +119,7 @@ mandatory:
 
   - field: Targeted User
     column: Targeted_User
+    description: The account the activity was aimed at, as distinct from the user who acted. Set by correlation rules.
     when:
       techniques:
         - T1098 - Account Manipulation
@@ -128,6 +135,7 @@ mandatory:
 
   - field: Vault Name
     column: Vault_Name
+    description: The credential vault or safe the activity touched. Set by correlation rules.
     when:
       techniques:
         - T1552 - Unsecured Credentials

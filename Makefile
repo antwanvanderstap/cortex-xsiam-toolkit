@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page xdm-coverage logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields xdm-coverage logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -157,6 +157,11 @@ check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift
 REVIEW_PAGE ?= $(HOME)/xsiam/output/rule-review.html
 review-page: ## Write the correlation-rule review as a browser page, outside the repo: make review-page
 	$(PY) scripts/audit_correlation_mappings.py --convention config/correlation_convention.yaml --html $(REVIEW_PAGE) $(ARGS)
+
+# The write path for the audit's "mandatory field … does not exist" warning.
+# A dry run until ARGS=--commit; only ever creates, never modifies a field.
+alert-fields: ## Create the mandatory alert fields the tenant lacks: make alert-fields ARGS=--commit
+	$(PY) scripts/create_alert_fields.py --convention config/correlation_convention.yaml $(ARGS)
 
 xdm-coverage: ## Which datasets are modelled into XDM, and which universal fields fill (spends quota)
 	$(PY) scripts/xdm_coverage.py --convention config/correlation_convention.yaml $(ARGS)

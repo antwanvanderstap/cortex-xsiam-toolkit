@@ -1616,7 +1616,8 @@ def main() -> int:
             hint = f" Did you mean {', '.join(near)}?" if near else ""
             print(
                 f"warning: mandatory field {need.field} ({need.label}) does not exist on the "
-                f"tenant. Every rule will be flagged until it is created.{hint}",
+                f"tenant. Every rule will be flagged until it is created "
+                f"(make alert-fields).{hint}",
                 file=sys.stderr,
             )
     results, decided, undecided = audit(

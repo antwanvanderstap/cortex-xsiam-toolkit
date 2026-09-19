@@ -101,6 +101,14 @@ class CortexClient:
     def get(self, endpoint: str, params: dict | None = None) -> dict:
         return self._request("GET", endpoint, params=params)
 
+    def post_json(self, endpoint: str, body: Any) -> Any:
+        """POST a body exactly as given, with no ``request_data`` wrapper.
+
+        The ``/xsoar/public/v1`` routes are XSOAR's own and take the object
+        itself; wrapped, they read an object with every field missing.
+        """
+        return self._request("POST", endpoint, json=body)
+
     def post_text(self, endpoint: str, payload: dict | None = None) -> str:
         """POST like :meth:`post`, but hand back the body unparsed.
 
