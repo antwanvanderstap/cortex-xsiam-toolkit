@@ -90,6 +90,8 @@ workflows:
         command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --rule 565"
       - text: Write every rule to a CSV for its owners. A missing mandatory field has a column under recommended and, where the query has to change first, the XQL under suggested_xql. Refused inside the repository.
         command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --csv ~/xsiam/output/mappings.csv"
+      - text: Or write it as a page to open in a browser — one card per rule, filters by owner, tactic, dataset and field, approvals ticked in place. It loads nothing from the network and exports the same CSV. Refused inside the repository.
+        command: make review-page
       - text: Reviewers copy a recommendation into xql_column to accept it, type corrections, and yes under apply. Then check the file against the rules as they are now.
         command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --check-csv ~/xsiam/output/mappings.csv"
       - text: See every change the file makes. A dry run; add --commit and a probed --endpoint to send, and --rule ID for one rule.

@@ -13,6 +13,7 @@ mapping somebody already chose is never touched.
 from __future__ import annotations
 
 import audit_correlation_mappings as acm
+import pytest
 
 from xsoar_dev.alert_fields import Catalog
 
@@ -715,16 +716,17 @@ def test_a_rule_is_told_how_its_siblings_compute_the_value():
     column, why, xql = acm.recommend(lacking, USER, learned, [])
     assert column == "User_Name"
     assert "3 rule(s) on google_cloud_logging_raw compute sourceAccount this way" in why
-    assert xql.startswith(f"| alter User_Name = {ACCOUNT}") and "append to the query" in xql
+    assert xql == f"| alter User_Name = {ACCOUNT}" and "appends it to the query" in why
 
 
 def test_the_suggestion_is_placed_by_the_shape_of_the_query():
     learned = acm.learn_expressions(gcp_rules(2))
     counted = rule(1, {}, query=GCP + "| comp count() as n by resource\n")
     listed = rule(2, {}, query=GCP + "| fields resource\n")
-    assert "before the comp" in acm.recommend(counted, USER, learned, [])[2]
-    assert "values(User_Name) as User_Name" in acm.recommend(counted, USER, learned, [])[2]
-    assert "add User_Name to that stage" in acm.recommend(listed, USER, learned, [])[2]
+    assert "before the comp" in acm.recommend(counted, USER, learned, [])[1]
+    assert "values(User_Name)" in acm.recommend(counted, USER, learned, [])[1]
+    assert "names User_Name in that stage" in acm.recommend(listed, USER, learned, [])[1]
+    assert acm.recommend(counted, USER, learned, [])[2] == f"| alter User_Name = {ACCOUNT}"
 
 
 XDR = [
@@ -747,14 +749,14 @@ def test_a_bare_field_is_not_mapped_directly_once_a_comp_has_replaced_the_column
     counted = rule(1, {}, query="preset = xdr_process | comp count() as n by action_file_name")
     column, _, xql = acm.recommend(counted, HOST, {}, XDR)
     assert column == "Host_Name"
-    assert xql.startswith("| alter Host_Name = agent_hostname") and "before the comp" in xql
+    assert xql == "| alter Host_Name = agent_hostname"
 
 
 def test_an_expression_from_the_table_is_suggested_as_an_alter_not_mapped_directly():
     endpoint = rule(1, {}, query="preset = xdr_process | limit 5")
     column, _, xql = acm.recommend(endpoint, USER, {}, XDR)
     assert column == "User_Name"
-    assert xql.startswith("| alter User_Name = lowercase(actor_username)")
+    assert xql == "| alter User_Name = lowercase(actor_username)"
 
 
 def test_the_table_does_not_apply_to_a_source_it_does_not_match():
@@ -792,7 +794,7 @@ def test_the_csv_carries_the_suggested_xql_on_missing_rows_only():
     rows = exported([*gcp_rules(3), lacking], mandatory=(USER,))
     mine = next(r for r in rows if r["rule_id"] == 1 and r["status"] == "missing")
     assert mine["recommended"] == "User_Name"
-    assert mine["suggested_xql"].startswith(f"| alter User_Name = {ACCOUNT}")
+    assert mine["suggested_xql"] == f"| alter User_Name = {ACCOUNT}"
     assert {r["suggested_xql"] for r in rows if r["status"] != "missing"} == {""}
 
 
@@ -921,3 +923,133 @@ def test_without_a_measurement_xdm_is_not_mentioned():
 def test_a_column_the_query_already_ends_with_still_wins_over_the_universal_path():
     has = rule(1, {}, query=OKTA + ' | alter Host_Name = "h"')
     assert acm.recommend(has, HOST, {}, XDM, measured("modelled", 0.9))[0] == "Host_Name"
+
+
+# --- the review page ------------------------------------------------------
+
+
+def page_data(rules, **kwargs):
+    results, _, _ = acm.audit(rules, **kwargs)
+    _, matrix = acm.attack_matrix(rules, kwargs.get("mandatory", ()))
+    meta = {"generated": "2026-09-18T12:00:00-04:00", "tenant": "https://tenant.example"}
+    return acm.review_data(results, rules, kwargs.get("mandatory", ()), matrix, meta)
+
+
+def test_the_page_carries_the_csvs_rows_grouped_by_rule():
+    rules = [rule(1, {"sourceip": "ip"}, mitre_defs=LATERAL), rule(2, {})]
+    data = page_data(rules, mandatory=(HOST,))
+    assert [card["id"] for card in data["rules"]] == [1, 2]
+    first = data["rules"][0]
+    assert first["tactics"] == ["TA0008 - Lateral Movement"] and first["shape"] == "open"
+    assert "destinationTLA" in first["may_use"] and "_time" in first["may_use"]
+    exported_rows = [r for r in exported(rules, mandatory=(HOST,)) if r["rule_id"] == 1]
+    assert [r["status"] for r in first["rows"]] == [r["status"] for r in exported_rows]
+    assert data["columns"] == list(acm.CSV_COLUMNS)
+    assert data["fields"] == [{"field": "hostname", "label": "Host Name", "exists": True}]
+
+
+def test_what_the_page_exports_is_what_the_csv_check_reads(tmp_path):
+    """A row as the page writes it: the CSV's columns, the reviewer's column, apply=yes."""
+    import csv as csvlib
+
+    import update_correlation as uc
+
+    data = page_data([rule(1, {})], mandatory=(HOST,))
+    row = next(r for r in data["rules"][0]["rows"] if r["status"] == "missing")
+    out = {**row, "rule_id": 1, "rule_name": "rule 1", "enabled": "True", "apply": "yes"}
+    out["xql_column"] = row["recommended"]
+    path = tmp_path / "rule-review-approvals.csv"
+    with path.open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csvlib.DictWriter(handle, fieldnames=data["columns"])
+        writer.writeheader()
+        writer.writerow(out)
+    (read,) = uc.approved_rows(path)
+    assert (read["alert_field"], read["xql_column"]) == ("hostname", "destinationHostname")
+    assert acm.check_rows([read], [rule(1, {})])[0] == []
+
+
+def test_a_rule_name_cannot_close_the_script_it_is_embedded_in(tmp_path):
+    hostile = rule(1, {}, alert_description="</script><script>alert(1)</script><!-- x")
+    hostile["name"] = "evil </script> name"
+    path = tmp_path / "review.html"
+    acm.write_review(path, page_data([hostile]))
+    page = path.read_text(encoding="utf-8")
+    assert acm.REVIEW_TOKEN not in page
+    assert page.count("</script>") == acm.REVIEW_TEMPLATE.read_text().count("</script>")
+    assert "evil <\\/script> name" in page
+    assert oct(path.stat().st_mode)[-3:] == "600"
+
+
+def test_the_template_has_one_token_and_loads_nothing_from_the_network():
+    template = acm.REVIEW_TEMPLATE.read_text(encoding="utf-8")
+    assert template.count(acm.REVIEW_TOKEN) == 1
+    for loads in ("http://", "https://", "<link", "src=", "@import", "url("):
+        assert loads not in template, loads
+
+
+def test_the_page_is_refused_inside_the_repository():
+    import pytest
+
+    with pytest.raises(SystemExit, match="inside the repository"):
+        acm.safe_csv_path(acm.Path(acm.__file__).parent.parent / "docs" / "review.html")
+
+
+# --- XQL approved alongside a mapping -------------------------------------
+
+LISTED = "dataset = cloud_audit_logs\n| alter who = identity_name\n| fields who\n"
+
+
+def with_xql(rule_id, field, column, xql):
+    return {**approved(rule_id, field, column, status="missing"), "suggested_xql": xql}
+
+
+def test_a_mapping_is_judged_against_the_query_as_the_approved_xql_will_leave_it():
+    row = with_xql(1, "username", "User_Name", "| alter User_Name = identity_name")
+    errors, warnings = acm.check_rows([row], [rule(1, {}, query=LISTED)])
+    assert errors == []
+    assert "changes the query: adds | alter User_Name = identity_name" in warnings[0]
+
+
+def test_without_the_xql_the_same_mapping_is_refused():
+    row = approved(1, "username", "User_Name", status="missing")
+    assert "does not end with" in acm.check_rows([row], [rule(1, {}, query=LISTED)])[0][0]
+
+
+def test_two_columns_approved_for_one_rule_are_both_threaded_through():
+    rows = [
+        with_xql(1, "username", "User_Name", "| alter User_Name = identity_name"),
+        with_xql(1, "localip", "Local_IP", "| alter Local_IP = caller_ip"),
+    ]
+    assert acm.check_rows(rows, [rule(1, {}, query=LISTED)])[0] == []
+
+
+def test_xql_for_a_column_the_query_already_ends_with_is_left_alone():
+    row = with_xql(1, "username", "who", "| alter who = something_else")
+    errors, warnings = acm.check_rows([row], [rule(1, {}, query=LISTED)])
+    assert errors == []
+    assert not any("changes the query" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    "xql, why",
+    [
+        ("| alter User_Name = <source field>", "placeholder"),
+        ("| alter Other_Name = identity_name", "computes Other_Name, and the row maps User_Name"),
+        ("| alter User_Name = a | filter a = 1", "second stage"),
+        ("datamodel dataset = cloud_audit_logs", "not something a CSV applies"),
+    ],
+)
+def test_xql_the_script_will_not_apply_is_an_error_that_says_why(xql, why):
+    errors, _ = acm.check_rows(
+        [with_xql(1, "username", "User_Name", xql)], [rule(1, {}, query=LISTED)]
+    )
+    assert "the XQL cannot be applied" in errors[0] and why in errors[0]
+
+
+def test_a_query_that_replaces_its_columns_twice_is_left_to_its_owner():
+    twice = "dataset = x | comp count() as n by who | fields who, n"
+    errors, _ = acm.check_rows(
+        [with_xql(1, "username", "User_Name", "| alter User_Name = who")],
+        [rule(1, {}, query=twice)],
+    )
+    assert "change it by hand" in errors[0]

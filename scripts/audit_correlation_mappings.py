@@ -195,10 +195,18 @@ propose (``missing``, column left blank).
 
 The ``apply`` column is written empty. A reviewer fills in the blanks they can,
 types ``yes`` against what should change, and may add rows of their own;
-``mapped`` rows are context and are never applied. What the CSV cannot carry is
-a change to the query or to a mapping somebody already chose: the first is not
-something to take from a spreadsheet cell unvalidated, and the second is a job
-for the console.
+``mapped`` rows are context and are never applied.
+
+A ``missing`` row whose field needs the query changed first carries that change
+under ``suggested_xql`` — one ``| alter Column = expression`` — and approving
+the row approves both: the script adds the column to the query, placed by the
+query's shape, and maps it, in one write. A reviewer may edit the expression,
+and has to where it still says ``<source field>``. That is the one change to a
+query a CSV can make. It cannot carry any other stage, a rewrite onto the
+datamodel, or a change to a mapping somebody already chose; and a query that
+replaces its columns more than once is left to whoever owns it.
+``update_correlation.py`` shows the splice as a diff and runs the changed query
+on the tenant before committing it.
 
 The file is an approval, not an instruction to be trusted: it was edited by
 hand, possibly days ago, against rules that have since changed. ``--check-csv``
@@ -209,6 +217,27 @@ is still a change — before printing the one ``update_correlation.py --csv``
 command that applies the file. This script never writes; that one does, dry run
 first. Rule names are tenant data, so the CSV is refused anywhere inside this
 repository.
+
+The review as a page
+--------------------
+``--html PATH`` writes the same review as one self-contained file to open in a
+browser: a card per rule, filters by owner, ATT&CK tactic, dataset and missing
+field, the ATT&CK matrix with cells that filter, recommendations accepted with
+a click, corrections typed in place with their ``$variables`` checked as they
+are typed against that rule's columns. It is a better way to fill the review
+in, and nothing more. The page holds no credentials and never reaches a
+tenant; what a reviewer decides is kept in that browser until **Export
+approvals** downloads it — as this CSV, approved rows only — and that file goes
+through ``--check-csv`` and ``update_correlation.py --csv`` like any other.
+
+What is in the repository is the framework:
+``scripts/templates/mapping_review.html`` holds presentation and no data. What
+is generated holds rule names, users and hosts, so like the CSV it is refused
+anywhere inside the repository and written with owner-only permissions. The
+template loads nothing from the network — no fonts, no scripts — so the page
+works offline and opening it tells nobody; a test holds it to that. Tenant text
+is embedded as JSON with ``</`` escaped, so no rule name or description can
+close the script element it sits in.
 
 On reading XQL
 --------------
@@ -233,6 +262,7 @@ import re
 import shlex
 import sys
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -250,12 +280,23 @@ from update_correlation import (  # noqa: E402
 from xsoar_dev.alert_fields import Catalog, is_native  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
+from xsoar_dev.xql_edit import (  # noqa: E402, F401
+    IDENT,
+    XqlEditError,
+    add_column,
+    norm,
+    output_columns,
+    parse_alter,
+    shape_of,
+    source_of,
+    split_top,
+    strip_comments,
+)
 
 # Only rules with this action raise an alert; the rest write rows to a dataset
 # and have no alert for a mapping to land on.
 ALERT_ACTION = "ALERTS"
 
-IDENT = r"[A-Za-z_][\w\.]*"
 
 # A native XDR column as it appears in a query: snake_case, at least one
 # underscore. Custom alert fields are machine names and never contain one,
@@ -272,108 +313,8 @@ VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*(?:\.\w+)*)\}?")
 TEMPLATED = ("alert_name", "alert_description")
 
 
-def norm(name: str) -> str:
-    """A column name with case and punctuation removed, for comparing."""
-    return re.sub(r"[^a-z0-9]", "", name.lower())
-
-
 # --------------------------------------------------------------------------
 # reading XQL
-
-
-def strip_comments(query: str) -> str:
-    """Drop ``/* */`` and ``//`` comments, leaving ``//`` inside strings alone.
-
-    Rule descriptions quote URLs, and a commented-out ``| alter`` is not a
-    column the query ends with.
-    """
-    query = re.sub(r"/\*.*?\*/", " ", query, flags=re.S)
-    out = []
-    for line in query.splitlines():
-        in_string = False
-        cut = len(line)
-        for i in range(len(line) - 1):
-            if line[i] == '"':
-                in_string = not in_string
-            elif not in_string and line[i : i + 2] == "//":
-                cut = i
-                break
-        out.append(line[:cut])
-    return "\n".join(out)
-
-
-def split_top(text: str, sep: str) -> list[str]:
-    """Split on ``sep`` outside strings and brackets, so a join's subquery
-    stays one stage and a function's arguments stay one expression."""
-    parts: list[str] = []
-    current: list[str] = []
-    depth = 0
-    in_string = False
-    for ch in text:
-        if ch == '"':
-            in_string = not in_string
-        elif not in_string:
-            if ch in "([":
-                depth += 1
-            elif ch in ")]":
-                depth -= 1
-            elif ch == sep and depth == 0:
-                parts.append("".join(current))
-                current = []
-                continue
-        current.append(ch)
-    parts.append("".join(current))
-    return parts
-
-
-def output_columns(query: str) -> tuple[list[str], bool, set[str]]:
-    """(columns the query defines and ends with, replaced?, dropped).
-
-    ``replaced`` is true once a ``comp`` or a plain ``fields`` has run: from
-    there on the dataset's own columns are gone and only what is listed
-    survives. ``dropped`` holds normalised names removed with ``fields -``.
-    """
-    columns: list[str] = []
-    dropped: set[str] = set()
-    replaced = False
-
-    for stage in split_top(strip_comments(query), "|"):
-        match = re.match(r"\s*(\w+)\b(.*)", stage, re.S)
-        if not match:
-            continue
-        keyword, rest = match.group(1).lower(), match.group(2)
-
-        if keyword == "alter":
-            for part in split_top(rest, ","):
-                named = re.match(rf"\s*({IDENT})\s*=", part)
-                if named:
-                    columns.append(named.group(1))
-                    dropped.discard(norm(named.group(1)))
-
-        elif keyword == "comp":
-            halves = re.split(r"\bby\b", rest, flags=re.I)
-            survivors = re.findall(rf"\bas\s+({IDENT})", halves[0], flags=re.I)
-            if len(halves) > 1:
-                group_by = re.split(r"\b(?:addrawdata|span)\b", halves[-1], flags=re.I)[0]
-                survivors += [
-                    p.strip() for p in split_top(group_by, ",") if re.fullmatch(IDENT, p.strip())
-                ]
-            columns, replaced = survivors, True
-
-        elif keyword == "fields":
-            if rest.strip().startswith("-"):
-                gone = {norm(p) for p in split_top(rest.strip()[1:], ",")}
-                dropped |= gone
-                columns = [c for c in columns if norm(c) not in gone]
-            elif "*" not in rest:
-                kept = []
-                for part in split_top(rest, ","):
-                    named = re.match(rf"\s*({IDENT})(?:\s+as\s+({IDENT}))?\s*$", part, flags=re.I)
-                    if named:
-                        kept.append(named.group(2) or named.group(1))
-                columns, replaced = kept, True
-
-    return list(dict.fromkeys(columns)), replaced, dropped
 
 
 # --------------------------------------------------------------------------
@@ -602,40 +543,11 @@ def as_requirements(mandatory: tuple) -> tuple[Requirement, ...]:
     )
 
 
-SOURCE_STAGE = re.compile(
-    r"\s*(datamodel\s+dataset|dataset|preset)\s*(?:=|in)\s*\(?\s*([\w\*]+)", re.I
-)
 BARE_FIELD = re.compile(rf"^{IDENT}$")
 
 # Sibling rules that must agree before how they compute a value outranks the
 # convention's table of known source fields.
 MIN_SIBLINGS = 2
-
-
-def source_of(query: str) -> tuple[str, str]:
-    """(kind, name) of what the query reads: ``("preset", "xdr_process")``."""
-    for stage in split_top(strip_comments(query), "|"):
-        found = SOURCE_STAGE.match(stage)
-        if found:
-            kind = "datamodel" if found.group(1).lower().startswith("datamodel") else found.group(1)
-            return kind.lower(), found.group(2)
-    return "", ""
-
-
-def shape_of(query: str) -> str:
-    """``open`` (the source's columns survive), ``fields`` or ``comp`` — whichever
-    stage last replaced the column set. It decides where a new column has to go."""
-    shape = "open"
-    for stage in split_top(strip_comments(query), "|"):
-        found = re.match(r"\s*(\w+)\b(.*)", stage, re.S)
-        if not found:
-            continue
-        keyword, rest = found.group(1).lower(), found.group(2).strip()
-        if keyword == "comp":
-            shape = "comp"
-        elif keyword == "fields" and not rest.startswith("-") and "*" not in rest:
-            shape = "fields"
-    return shape
 
 
 def learn_expressions(rules: list[dict]) -> dict[str, dict[str, collections.Counter]]:
@@ -711,17 +623,16 @@ def source_expression(
     return "", ""
 
 
-def placement(shape: str, column: str, expression: str) -> str:
-    """The XQL to add, and where, for a query of this shape."""
-    alter = f"| alter {column} = {expression}"
+def placement(shape: str, column: str) -> str:
+    """What approving the suggested ``alter`` does to a query of this shape."""
     if shape == "comp":
         return (
-            f"{alter}   -- before the comp; then carry it through: add {column} to the "
-            f"comp's by-clause, or values({column}) as {column} to list them all"
+            f"approving adds it before the comp and carries it through as values({column}), "
+            "an aggregate: the grouping, and so what fires, is unchanged"
         )
     if shape == "fields":
-        return f"{alter}   -- before the final fields stage, and add {column} to that stage"
-    return f"{alter}   -- append to the query"
+        return f"approving adds it before the final fields stage and names {column} in that stage"
+    return "approving appends it to the query"
 
 
 def universal_path(families: list[dict], need: Requirement) -> str:
@@ -819,13 +730,14 @@ def recommend(
         return (
             need.column,
             f"{first}the query does not compute the {need.label} ({evidence}); "
-            "add the XQL, then map it",
-            placement(shape_of(query), need.column, expression),
+            f"add the XQL, then map it — {placement(shape_of(query), need.column)}",
+            f"| alter {need.column} = {expression}",
         )
     return (
         need.column,
         f"{first}nothing in the query looks like the {need.label}, and no rule on "
-        f"{name or 'this source'} computes it; needs someone who knows the data",
+        f"{name or 'this source'} computes it; needs someone who knows the data — name the "
+        f"source field in the XQL and {placement(shape_of(query), need.column)}",
         f"| alter {need.column} = <source field>",
     )
 
@@ -1178,6 +1090,79 @@ def write_csv(path: Path, rows: list[dict]) -> None:
     path.chmod(0o600)
 
 
+# --------------------------------------------------------------------------
+# the review page
+
+REVIEW_TEMPLATE = Path(__file__).resolve().parent / "templates" / "mapping_review.html"
+REVIEW_TOKEN = "__REVIEW_DATA__"
+
+
+def review_data(
+    results: list[dict], rules: list[dict], mandatory: tuple, matrix: dict, meta: dict
+) -> dict:
+    """Everything the review page shows: the CSV's rows, grouped by rule, with
+    what a card needs around them. The rows are the CSV's rows exactly, so what
+    the page exports is what --check-csv already knows how to read."""
+    by_id = {r.get("rule_id"): r for r in alert_rules(rules)}
+    grouped: dict = collections.defaultdict(list)
+    for row in csv_rows(results, rules):
+        grouped[row["rule_id"]].append(
+            {k: v for k, v in row.items() if k not in ("rule_id", "rule_name", "enabled", "apply")}
+        )
+    cards = []
+    for result in results:
+        source = by_id[result["rule_id"]]
+        query = source.get("xql_query") or ""
+        columns, replaced, _ = output_columns(query)
+        cards.append(
+            {
+                "id": result["rule_id"],
+                "name": result["name"] or "",
+                "enabled": bool(result["is_enabled"]),
+                "dataset": source_of(query)[1],
+                "shape": shape_of(query),
+                "tactics": [str(t).strip() for t in (source.get("mitre_defs") or {})],
+                "techniques": [
+                    str(t).strip()
+                    for listed in (source.get("mitre_defs") or {}).values()
+                    for t in listed
+                ],
+                "may_use": list(dict.fromkeys([*columns, *([] if replaced else ["_time"])])),
+                "rows": grouped[result["rule_id"]],
+            }
+        )
+    return {
+        "meta": meta,
+        "columns": list(CSV_COLUMNS),
+        "fields": [
+            {"field": n.field, "label": n.label or n.field, "exists": n.exists}
+            for n in as_requirements(mandatory)
+        ],
+        "matrix": {
+            tactic: {"rules": row["rules"], "carry": dict(row["carry"])}
+            for tactic, row in matrix.items()
+        },
+        "rules": cards,
+    }
+
+
+def write_review(path: Path, data: dict) -> None:
+    """Fill the template's one token with ``data`` and write the page.
+
+    ``</`` is escaped so that no rule name or description can close the script
+    element it is embedded in; ``<!--`` likewise. The page reads it back as the
+    same text.
+    """
+    template = REVIEW_TEMPLATE.read_text(encoding="utf-8")
+    if template.count(REVIEW_TOKEN) != 1:
+        raise SystemExit(f"{REVIEW_TEMPLATE}: expected {REVIEW_TOKEN} exactly once")
+    payload = json.dumps(data, default=str, ensure_ascii=False)
+    payload = payload.replace("</", "<\\/").replace("<!--", "<\\!--")
+    payload = payload.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    path.write_text(template.replace(REVIEW_TOKEN, payload), encoding="utf-8")
+    path.chmod(0o600)
+
+
 def column_survives(rule: dict, column: str, known: set[str] | None = None) -> bool:
     """Can a mapping to ``column`` resolve? Defined and kept, or — while nothing
     has replaced the column set — named by the query, or ``known`` to be a field
@@ -1232,6 +1217,9 @@ def check_rows(
     by_id = {str(r.get("rule_id")): r for r in alert_rules(rules)}
     _, known_fields = tally(list(by_id.values()))
     learned = learn_expressions(list(by_id.values()))
+    # Each rule's query as it will stand once the XQL approved so far is in it:
+    # a mapping is judged against what the rule will compute, not what it does.
+    working: dict[str, str] = {}
     errors: list[str] = []
     warnings: list[str] = []
     taken: set[tuple[str, str]] = set()
@@ -1267,7 +1255,19 @@ def check_rows(
             errors.append(
                 f"{where} — already mapped to {mapped_pairs(rule)[field]!r} on the tenant"
             )
-        if not column_survives(rule, column, known_source_fields(rule, learned, families or [])):
+        rule = {**rule, "xql_query": working.get(rule_id, rule.get("xql_query") or "")}
+        known = known_source_fields(rule, learned, families or [])
+        xql = row.get("suggested_xql", "")
+        if xql and not column_survives(rule, column, known):
+            try:
+                rule["xql_query"] = working[rule_id] = approved_xql(rule["xql_query"], column, xql)
+                warnings.append(
+                    f"{where} — changes the query: adds {xql.split('   -- ')[0].strip()}"
+                )
+            except XqlEditError as exc:
+                errors.append(f"{where} — the XQL cannot be applied: {exc}")
+                continue
+        if not column_survives(rule, column, known):
             errors.append(f"{where} — the query does not end with a column named {column}")
         if catalog:
             field_errors, field_warnings = catalog.problems(field)
@@ -1276,6 +1276,19 @@ def check_rows(
         elif field not in known_fields:
             warnings.append(f"{where} — no rule uses {field} today; check the alert field exists")
     return errors, warnings
+
+
+def approved_xql(query: str, column: str, xql: str) -> str:
+    """``query`` with the row's approved ``alter`` in it, held to the row's own column."""
+    if xql.strip().lower().startswith("datamodel"):
+        raise XqlEditError(
+            "reading a rule through the datamodel rewrites the whole query, and is not "
+            "something a CSV applies; change the query by hand, then map the xdm path"
+        )
+    named, expression = parse_alter(xql)
+    if norm(named) != norm(column):
+        raise XqlEditError(f"the XQL computes {named}, and the row maps {column}")
+    return add_column(query, named, expression)
 
 
 def check_correction(
@@ -1537,6 +1550,12 @@ def main() -> int:
     ap.add_argument("--csv", type=Path, metavar="PATH", help="write every mapping for review")
     ap.add_argument("--check-csv", type=Path, metavar="PATH", help="validate a reviewed CSV")
     ap.add_argument(
+        "--html",
+        type=Path,
+        metavar="PATH",
+        help="write the review as a page to open in a browser; exports the same CSV",
+    )
+    ap.add_argument(
         "--xdm-coverage",
         type=Path,
         metavar="PATH",
@@ -1572,6 +1591,7 @@ def main() -> int:
     args = ap.parse_args()
 
     client = None
+    tenant = f"file: {args.from_file.name}" if args.from_file else ""
     if args.from_file:
         rules = json.loads(args.from_file.read_text(encoding="utf-8"))
         rules = rules.get("reply", rules) if isinstance(rules, dict) else rules
@@ -1582,6 +1602,7 @@ def main() -> int:
         print(f"profile: {profile.name}\n", file=sys.stderr)
         client = CortexClient(profile, timeout=args.timeout)
         rules = fetch_rules(client)
+        tenant = profile.public_api_url
 
     catalog = load_catalog(args, client)
     overrides, listed, excluded, families = (
@@ -1631,6 +1652,21 @@ def main() -> int:
 
     if args.check_csv:
         return check_csv(args.check_csv, rules, args.profile, catalog, families)
+
+    if args.html:
+        path = safe_csv_path(args.html)
+        _, matrix = attack_matrix(rules, mandatory, families, exclude) if mandatory else ([], {})
+        meta = {
+            "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "tenant": tenant,
+        }
+        write_review(path, review_data(results, rules, mandatory, matrix, meta))
+        print(f"wrote {len(results)} rules to {path}")
+        print(
+            "\nOpen it in a browser. It loads nothing from the network and never reaches the "
+            "tenant.\nExport approvals from the page, then --check-csv the file it downloads."
+        )
+        return 0
 
     if args.csv:
         path = safe_csv_path(args.csv)

@@ -97,6 +97,17 @@ than a lookup row:
   of rules; and the first rule that fails or does not verify stops it, saying
   which rules were changed and which were not attempted. A value set by a flag
   and set differently by the CSV is refused rather than ordered.
+* **A CSV may add a column to a query, and only that.** A mapping row may carry
+  one ``| alter Column = expression``, approved with the mapping it serves.
+  ``xsoar_dev.xql_edit`` places it by the query's shape — appended, or before a
+  final ``fields`` stage and named in it, or before a ``comp`` and carried
+  through as ``values()``, an aggregate, so the grouping and what fires are
+  unchanged — and refuses a query that replaces its columns more than once, a
+  placeholder, a second stage or a second column. The query and the mapping go
+  in one write; the diff shows exactly what was spliced in; and before a
+  commit the changed query is **run on the tenant** (one row, the last hour, a
+  little quota) so a query that does not parse is never written to a rule.
+  ``--validate-xql`` does that on a dry run; ``--no-validate-xql`` skips it.
 * **A rule has two names, and they are changed separately.** ``name`` is what
   the Correlations page lists; ``alert_name`` is what every alert, and the
   XSOAR incident behind it, is called. They differ on two rules in three, so
@@ -145,6 +156,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from xsoar_dev.alert_fields import Catalog  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
+from xsoar_dev.xql import XqlError, run_query  # noqa: E402
+from xsoar_dev.xql_edit import (  # noqa: E402
+    XqlEditError,
+    add_column,
+    norm,
+    output_columns,
+    parse_alter,
+)
 
 GET_ENDPOINT = "/public_api/v1/correlations/get"
 
@@ -381,6 +400,8 @@ def csv_changes(rows: list[dict], rule_id: int | str) -> dict:
         key = RULE_STATUSES.get(row.get("status", "").lower())
         if key is None:
             changes["mappings"].append(f"{row['alert_field']}={row['xql_column']}")
+            if row.get("suggested_xql"):
+                changes.setdefault("xql", []).append((row["xql_column"], row["suggested_xql"]))
             continue
         text = row.get("correction", "")
         value = parse_enabled(text) if key == "is_enabled" else set_name(key, text)
@@ -567,6 +588,20 @@ def build_update(
         anchor = re.compile(args.anchor) if args.anchor else None
         new_query = add_filter(new_query, args.add_filter, comment, anchor)
 
+    # XQL a reviewer approved alongside a mapping: the column has to exist before
+    # it can be mapped, so both travel in one write. A column the query already
+    # ends with needs nothing — the XQL was applied some other way, or already.
+    for column, text in changes.get("xql", []):
+        if norm(column) in {norm(c) for c in output_columns(new_query)[0]}:
+            continue
+        try:
+            named, expression = parse_alter(text)
+            if norm(named) != norm(column):
+                raise XqlEditError(f"the XQL computes {named}, and the row maps {column}")
+            new_query = add_column(new_query, named, expression)
+        except XqlEditError as exc:
+            raise Refused(f"rule {rule.get('rule_id')}: {column}: {exc}") from exc
+
     updated["xql_query"] = new_query
 
     pairs = args.add_mapping + changes.get("mappings", [])
@@ -601,6 +636,25 @@ def build_update(
     for key in args.drop_field:
         updated.pop(key, None)
     return updated
+
+
+def validate_query(client: CortexClient, rule: dict, updated: dict) -> None:
+    """Run the changed query on the tenant before it is written to a rule.
+
+    The write route stores what it is given; a query that no longer parses, or
+    names a field its dataset does not have, would be found out by the rule
+    failing on its next run. One row over the last hour finds it now. It
+    **spends XQL quota**, a little, and says how much.
+    """
+    if (updated.get("xql_query") or "") == (rule.get("xql_query") or ""):
+        return
+    try:
+        result = run_query(client, updated["xql_query"], minutes=60, limit=1, wait=180)
+    except XqlError as exc:
+        raise Refused(
+            f"rule {rule.get('rule_id')}: the changed query does not run on the tenant: {exc}"
+        ) from exc
+    print(f"rule {rule.get('rule_id')}: the changed query runs (quota cost {result.cost:g})\n")
 
 
 def show_change(
@@ -716,6 +770,8 @@ def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved:
             print("nothing to change — the rule already looks like this.\n")
             continue
         show_change(rule, updated, endpoint, args.rules_field, payload=False)
+        if args.validate_xql or (args.commit and not args.no_validate_xql):
+            validate_query(client, rule, updated)
         planned.append((rule, updated))
 
     if not planned:
@@ -814,6 +870,16 @@ def main() -> int:
         help="strip a key before sending; repeatable, for read-only fields the write route rejects",
     )
     wire.add_argument(
+        "--validate-xql",
+        action="store_true",
+        help="on a dry run too, run a changed query on the tenant (spends a little quota)",
+    )
+    wire.add_argument(
+        "--no-validate-xql",
+        action="store_true",
+        help="commit a changed query without running it on the tenant first",
+    )
+    wire.add_argument(
         "--timeout", type=int, default=90, help="seconds to wait on each tenant request"
     )
 
@@ -884,6 +950,8 @@ def main() -> int:
         return 0
     endpoint = args.endpoint or WRITE_CANDIDATES[0]
     show_change(rule, updated, endpoint, args.rules_field)
+    if args.validate_xql or (args.commit and not args.no_validate_xql):
+        validate_query(client, rule, updated)
 
     if not args.commit:
         print(
