@@ -1,0 +1,394 @@
+<!doctype html>
+<!-- Template for the correlation-rule review page.
+     scripts/audit_correlation_mappings.py --html PATH replaces the data token on
+     the `const REVIEW =` line with JSON and writes the result OUTSIDE the
+     repository: the data names rules, users and hosts. This file holds none.
+
+     The page is a way to fill in the review, not a way to apply it. It never
+     talks to a tenant. "Export approvals" downloads a CSV in the audit's own
+     format; that file goes through --check-csv and update_correlation.py --csv
+     like one edited in a spreadsheet.
+
+     Nothing is loaded from the network — no fonts, no scripts — so it opens
+     from disk, offline, and tells nobody it was opened. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Correlation Rule Review</title>
+<style>
+  :root {
+    --ground:#F2F3F7; --surface:#FFFFFF; --surface-2:#EAECF3; --ink:#12141C; --ink-2:#333849;
+    --muted:#5A5F72; --rule:#DBDEE8; --rule-soft:#E7E9F1; --accent:#3340B8; --accent-soft:#E6E8FA;
+    --accent-ink:#2A35A0; --ok:#2F6B4A; --ok-bg:#E1F0E7; --warn:#96620A; --warn-bg:#F7EBD5;
+    --bad:#A93520; --bad-bg:#F8E3DE; --info:#3F6285; --info-bg:#E2EAF2;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ground:#0E0F14; --surface:#171922; --surface-2:#1E2130; --ink:#E9EAF2; --ink-2:#C3C7D6;
+      --muted:#949AB0; --rule:#2A2E3C; --rule-soft:#232733; --accent:#98A0FF; --accent-soft:#232842;
+      --accent-ink:#B4BAFF; --ok:#7FCB9E; --ok-bg:#172A20; --warn:#E2A93C; --warn-bg:#2E2515;
+      --bad:#F2856C; --bad-bg:#33201B; --info:#8FB0D0; --info-bg:#1C2735;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.5 var(--sans); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px 120px; }
+  header { padding: 34px 0 18px; border-bottom: 1px solid var(--rule); }
+  .eyebrow { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  h1 { font-size: 30px; line-height: 1.15; margin: 6px 0 8px; letter-spacing: -.02em; }
+  h2 { font-size: 18px; margin: 34px 0 4px; letter-spacing: -.01em; }
+  .lede { color: var(--ink-2); max-width: 760px; margin: 0; }
+  .note { color: var(--muted); font-size: 13px; max-width: 800px; margin: 2px 0 12px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 26px; margin-top: 18px; }
+  .stat b { display: block; font-size: 22px; font-weight: 700; }
+  .stat span { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  code, .mono { font-family: var(--mono); font-size: 12.3px; }
+
+  .filters { position: sticky; top: 0; z-index: 5; background: var(--ground); padding: 12px 0; border-bottom: 1px solid var(--rule); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .filters input[type=search] { flex: 1 1 240px; min-width: 0; }
+  input[type=search], input[type=text], select, textarea {
+    font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 9px; min-width: 0;
+  }
+  textarea { width: 100%; font-family: var(--mono); font-size: 12.3px; resize: vertical; min-height: 58px; }
+  input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); padding: 6px 11px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) button.primary { color: #0E0F14; } }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  .tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); }
+  table.matrix { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  .matrix th, .matrix td { padding: 6px 9px; text-align: right; white-space: nowrap; border-top: 1px solid var(--rule-soft); }
+  .matrix thead th { border-top: 0; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .matrix th:first-child, .matrix td:first-child { text-align: left; }
+  .matrix td.cell { cursor: pointer; font-variant-numeric: tabular-nums; }
+  .matrix td.cell:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  #count { color: var(--muted); font-size: 13px; margin: 16px 0 8px; }
+  .rule { background: var(--surface); border: 1px solid var(--rule); border-left: 4px solid var(--rule); border-radius: 8px; margin-bottom: 8px; }
+  .rule.off { opacity: .8; }
+  .rule.touched { border-left-color: var(--accent); }
+  .rule > summary { list-style: none; cursor: pointer; padding: 11px 14px; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 12px; align-items: center; }
+  .rule > summary::-webkit-details-marker { display: none; }
+  .rule-name { font-weight: 600; overflow-wrap: anywhere; }
+  .rule-name .id { font-family: var(--mono); font-weight: 500; color: var(--muted); margin-right: 8px; }
+  .rule-meta { grid-column: 1; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .pills { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; grid-row: 1 / span 2; grid-column: 2; }
+  .pill { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; white-space: nowrap; background: var(--surface-2); color: var(--ink-2); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); } .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); } .pill.info { background: var(--info-bg); color: var(--info); }
+  .body { padding: 2px 14px 16px; border-top: 1px solid var(--rule-soft); }
+  .sec { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 16px 0 6px; }
+  .row { display: grid; grid-template-columns: 26px minmax(0, 190px) minmax(0, 1fr); gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--rule-soft); align-items: start; }
+  .row:first-of-type { border-top: 0; }
+  .row input[type=checkbox] { width: 16px; height: 16px; margin-top: 3px; }
+  .row .what { font-family: var(--mono); font-size: 12.3px; overflow-wrap: anywhere; }
+  .row .what small { display: block; font-family: var(--sans); color: var(--muted); font-size: 11.5px; }
+  .row .how { min-width: 0; }
+  .why { color: var(--muted); font-size: 12.5px; margin-top: 3px; overflow-wrap: anywhere; }
+  .current { color: var(--ink-2); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 5px; }
+  .xql { display: flex; gap: 8px; align-items: flex-start; background: var(--surface-2); border: 1px solid var(--rule-soft); border-radius: 5px; padding: 6px 8px; margin-top: 6px; }
+  .xql code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .inline input[type=text] { flex: 1 1 180px; font-family: var(--mono); font-size: 12.3px; padding: 5px 8px; }
+  .vars { font-size: 12px; margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
+  .vars .bad { color: var(--bad); font-weight: 600; }
+  .mapped { font-family: var(--mono); font-size: 12.3px; color: var(--ink-2); display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 2px 14px; }
+  .mapped .broken { color: var(--bad); }
+
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--rule); padding: 10px 16px; z-index: 6; }
+  .bar-in { max-width: 1180px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .bar-in .grow { flex: 1 1 200px; color: var(--ink-2); font-size: 13px; }
+  @media (max-width: 640px) { .row { grid-template-columns: 26px minmax(0,1fr); } .row .how { grid-column: 2; } .pills { grid-column: 1; grid-row: auto; justify-content: flex-start; } .rule > summary { grid-template-columns: minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Cortex XSIAM · correlation rules</div>
+    <h1>Correlation Rule Review</h1>
+    <p class="lede">What each alert-generating rule maps onto its alerts, what it should, and what its name and descriptions say. Tick what should change, type corrections, then export. Nothing here reaches the tenant: the export is checked against the live rules before anything is applied.</p>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <section id="matrix-sec" hidden>
+    <h2>Which fields belong to which ATT&amp;CK tactic</h2>
+    <p class="note">Share of each tactic's rules that already carry the field — mapped, or mappable with no query change. Click a cell for that tactic's rules that lack the field.</p>
+    <div class="tablewrap"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <h2>Rules</h2>
+  <div class="filters">
+    <input type="search" id="q" placeholder="search name, id, dataset, field, column …" aria-label="Search rules">
+    <select id="f-owner" aria-label="Owner"></select>
+    <select id="f-tactic" aria-label="ATT&CK tactic"></select>
+    <select id="f-dataset" aria-label="Dataset"></select>
+    <select id="f-field" aria-label="Missing field"></select>
+    <label class="chk"><input type="checkbox" id="f-enabled"> enabled only</label>
+    <label class="chk"><input type="checkbox" id="f-xql"> needs a query change</label>
+    <label class="chk"><input type="checkbox" id="f-touched"> with approvals</label>
+    <button class="small" id="clear" type="button">Clear</button>
+  </div>
+  <div id="count"></div>
+  <div id="rules"></div>
+</div>
+
+<div class="bar"><div class="bar-in">
+  <div class="grow" id="tally"></div>
+  <button id="reset" type="button">Discard my changes</button>
+  <button class="primary" id="export" type="button">Export approvals (CSV)</button>
+</div></div>
+
+<script>
+const REVIEW = __REVIEW_DATA__;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const $ = id => document.getElementById(id);
+const RULE_ROWS = ["name", "alert_name", "description", "alert_description", "enabled"];
+const TEMPLATED = ["alert_name", "alert_description"];
+const VARIABLE = /\$\{?([A-Za-z_]\w*(?:\.\w+)*)\}?/g;
+const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// ---- what the reviewer has changed, kept in this browser only ---------------
+const STORE = "rule-review:" + REVIEW.meta.tenant + ":" + REVIEW.meta.generated;
+let edits = {};
+try { edits = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (e) { edits = {}; }
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(edits)); } catch (e) { /* private window */ } };
+const key = (rule, i) => rule.id + "|" + i;
+const edit = (rule, i) => edits[key(rule, i)] || {};
+function setEdit(rule, i, patch) {
+  const next = { ...edit(rule, i), ...patch };
+  Object.keys(next).forEach(k => { if (next[k] === "" || next[k] === false || next[k] == null) delete next[k]; });
+  if (Object.keys(next).length) edits[key(rule, i)] = next; else delete edits[key(rule, i)];
+  save(); tally();
+}
+const approved = (rule, i) => !!edit(rule, i).apply;
+const touched = rule => rule.rows.some((_, i) => approved(rule, i));
+
+// ---- derived facts about a rule ------------------------------------------
+REVIEW.rules.forEach(r => {
+  r.owner = (r.name.replace(/^[^A-Za-z]*/, "").split(/\s*[-–]\s*|\s+/).slice(0, 2).join(" ") || "other").toUpperCase();
+  r.missing = r.rows.filter(x => x.status === "missing" || (x.status === "proposed" && /^mandatory/.test(x.reason)));
+  r.needsXql = r.rows.some(x => x.suggested_xql);
+  r.text = [r.id, r.name, r.dataset, r.tactics.join(" "), r.techniques.join(" "),
+            ...r.rows.map(x => [x.alert_field, x.xql_column, x.recommended].join(" "))].join(" ").toLowerCase();
+});
+
+// ---- header ----------------------------------------------------------------
+const all = REVIEW.rules;
+$("stats").innerHTML = [
+  [all.length, "rules"], [all.filter(r => r.enabled).length, "enabled"],
+  [all.filter(r => r.missing.length).length, "missing a mandatory field"],
+  [all.filter(r => r.needsXql).length, "need a query change"],
+  [all.filter(r => !r.tactics.length).length, "no ATT&CK tags"],
+].map(([n, l]) => `<div class="stat"><b>${n}</b><span>${esc(l)}</span></div>`).join("")
+  + `<div class="stat"><b class="mono" style="font-size:13px;font-weight:500">${esc(REVIEW.meta.generated)}</b><span>${esc(REVIEW.meta.tenant)}</span></div>`;
+
+function options(select, label, values) {
+  select.innerHTML = `<option value="">${esc(label)}</option>` + values.map(v => `<option>${esc(v)}</option>`).join("");
+}
+const uniq = list => [...new Set(list)].sort();
+options($("f-owner"), "any owner", uniq(all.map(r => r.owner)));
+options($("f-tactic"), "any tactic", uniq(all.flatMap(r => r.tactics)).concat("(no ATT&CK tags)"));
+options($("f-dataset"), "any dataset", uniq(all.map(r => r.dataset).filter(Boolean)));
+options($("f-field"), "missing any field", REVIEW.fields.map(f => f.field));
+
+// ---- the ATT&CK matrix -----------------------------------------------------
+if (REVIEW.fields.length && Object.keys(REVIEW.matrix).length) {
+  $("matrix-sec").hidden = false;
+  const heat = p => `background: color-mix(in srgb, var(--accent) ${Math.round(p * 0.55)}%, transparent)`;
+  const rows = Object.entries(REVIEW.matrix).sort((a, b) => b[1].rules - a[1].rules);
+  $("matrix").innerHTML = `<thead><tr><th>tactic</th><th>rules</th>${REVIEW.fields.map(f => `<th>${esc(f.label)}</th>`).join("")}</tr></thead><tbody>`
+    + rows.map(([tactic, row]) => `<tr><td>${esc(tactic)}</td><td>${row.rules}</td>` + REVIEW.fields.map(f => {
+        const p = Math.round(100 * (row.carry[f.field] || 0) / row.rules);
+        return `<td class="cell" tabindex="0" role="button" data-tactic="${esc(tactic)}" data-field="${esc(f.field)}" style="${heat(p)}" title="${esc(tactic)} rules lacking ${esc(f.label)}">${p}%</td>`;
+      }).join("") + "</tr>").join("") + "</tbody>";
+  const pick = e => {
+    const cell = e.target.closest("td.cell"); if (!cell || (e.type === "keydown" && e.key !== "Enter")) return;
+    $("f-tactic").value = cell.dataset.tactic; $("f-field").value = cell.dataset.field; render();
+    $("rules").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  $("matrix").addEventListener("click", pick); $("matrix").addEventListener("keydown", pick);
+}
+
+// ---- one rule --------------------------------------------------------------
+const checkbox = (rule, i, label) => `<input type="checkbox" data-r="${rule.id}" data-i="${i}" data-k="apply" ${approved(rule, i) ? "checked" : ""} aria-label="approve ${esc(label)}">`;
+
+function variableNote(rule, status, text) {
+  if (!TEMPLATED.includes(status)) return "";
+  const have = new Set(rule.may_use.map(norm));
+  const used = [...String(text || "").matchAll(VARIABLE)].map(m => m[1]);
+  const bad = [...new Set(used)].filter(v => !have.has(norm(v)));
+  const list = rule.may_use.length ? "may use " + rule.may_use.map(c => "$" + esc(c)).join(", ") : "this query names no columns to use";
+  return `<div class="vars">${bad.length ? `<span class="bad">${bad.map(v => "$" + esc(v)).join(", ")} — not a column this query ends with.</span> ` : ""}${list}</div>`;
+}
+
+// What the script will accept: one alter, one column, no placeholder left in it.
+function xqlNote(text) {
+  const t = String(text || "").trim();
+  if (/^datamodel\b/i.test(t)) return `<div class="vars"><span class="bad">A rewrite onto the datamodel is not applied from here.</span> Change the query by hand, then map the xdm path.</div>`;
+  if (!/^\|?\s*alter\s+[A-Za-z_]\w*\s*=\s*\S/i.test(t)) return `<div class="vars"><span class="bad">Must be one stage: | alter Column = expression</span></div>`;
+  if (/<[^<>]*>/.test(t.replace(/"[^"]*"/g, ""))) return `<div class="vars"><span class="bad">Name the source field</span> — replace the &lt;placeholder&gt; before approving.</div>`;
+  return `<div class="vars">Placed by the script where this query needs it; shown as a diff in the dry run, and run on the tenant before any commit.</div>`;
+}
+
+function aboutRow(rule, row, i) {
+  const value = edit(rule, i).correction ?? "";
+  const field = row.status === "enabled"
+    ? `<select data-r="${rule.id}" data-i="${i}" data-k="correction"><option value="">no change</option><option ${value === "true" ? "selected" : ""}>true</option><option ${value === "false" ? "selected" : ""}>false</option></select>`
+    : (row.status.endsWith("description")
+        ? `<textarea data-r="${rule.id}" data-i="${i}" data-k="correction" placeholder="new text">${esc(value)}</textarea>`
+        : `<input type="text" style="width:100%" data-r="${rule.id}" data-i="${i}" data-k="correction" placeholder="new text" value="${esc(value)}">`);
+  return `<div class="row">${checkbox(rule, i, row.status)}
+    <div class="what">${esc(row.status)}<small>${esc(row.reason.split(";")[0])}</small></div>
+    <div class="how"><div class="current">${row.current ? esc(row.current) : "<i>(empty)</i>"}</div>${field}
+      <div data-vars="${rule.id}|${i}">${variableNote(rule, row.status, value)}</div></div></div>`;
+}
+
+function mappingRow(rule, row, i) {
+  const column = edit(rule, i).xql_column ?? row.xql_column;
+  const fieldName = edit(rule, i).alert_field ?? row.alert_field;
+  const fieldBox = row.status === "undecided"
+    ? `<input type="text" data-r="${rule.id}" data-i="${i}" data-k="alert_field" placeholder="alert field" value="${esc(fieldName)}">` : "";
+  const use = row.recommended && row.recommended !== column
+    ? `<button class="small" type="button" data-use="${rule.id}|${i}">use ${esc(row.recommended)}</button>` : "";
+  const text = edit(rule, i).suggested_xql ?? row.suggested_xql;
+  const xql = row.suggested_xql
+    ? `<div class="sec" style="margin:10px 0 4px">Query change — approving this row makes it, and maps the column</div>
+       <textarea data-r="${rule.id}" data-i="${i}" data-k="suggested_xql" spellcheck="false" aria-label="XQL to add">${esc(text)}</textarea>
+       <div data-xql="${rule.id}|${i}">${xqlNote(text)}</div>` : "";
+  return `<div class="row">${checkbox(rule, i, row.alert_field || row.xql_column)}
+    <div class="what">${esc(row.alert_field || "—")}<small>${esc(row.status)}</small></div>
+    <div class="how"><div class="inline">${fieldBox}<span class="mono">←</span>
+      <input type="text" data-r="${rule.id}" data-i="${i}" data-k="xql_column" placeholder="query column" value="${esc(column)}">${use}</div>
+      <div class="why">${esc(row.reason)}</div>${xql}</div></div>`;
+}
+
+function body(rule) {
+  const pick = test => rule.rows.map((row, i) => [row, i]).filter(([row]) => test(row));
+  const about = pick(r => RULE_ROWS.includes(r.status));
+  const mandatory = pick(r => r.status === "missing" || r.status === "broken" || (r.status === "proposed" && /^mandatory/.test(r.reason)));
+  const proposed = pick(r => r.status === "proposed" && !/^mandatory/.test(r.reason));
+  const undecided = pick(r => r.status === "undecided");
+  const mapped = pick(r => r.status === "mapped");
+  const block = (title, rows, draw) => rows.length ? `<div class="sec">${esc(title)}</div>` + rows.map(([row, i]) => draw(rule, row, i)).join("") : "";
+  return block("Mandatory fields and broken mappings", mandatory, mappingRow)
+    + block("Other additions proposed", proposed, mappingRow)
+    + block("Columns waiting on a decision — name the field", undecided, mappingRow)
+    + block("About the rule", about, aboutRow)
+    + (mapped.length ? `<div class="sec">Mapped today — context, never changed from here</div><div class="mapped">`
+        + mapped.map(([row]) => `<span>${esc(row.alert_field)}</span><span>← ${esc(row.xql_column)}</span>`).join("") + "</div>" : "");
+}
+
+function card(rule) {
+  const pills = [
+    rule.enabled ? "" : `<span class="pill">disabled</span>`,
+    rule.missing.length ? `<span class="pill bad">${rule.missing.length} mandatory missing</span>` : `<span class="pill ok">mandatory ok</span>`,
+    rule.needsXql ? `<span class="pill warn">query change</span>` : "",
+    rule.tactics.length ? "" : `<span class="pill info">no ATT&amp;CK</span>`,
+  ].join("");
+  return `<details class="rule ${rule.enabled ? "" : "off"} ${touched(rule) ? "touched" : ""}" data-id="${rule.id}">
+    <summary><span class="rule-name"><span class="id">${rule.id}</span>${esc(rule.name)}</span><span class="pills">${pills}</span>
+      <span class="rule-meta">${esc([rule.dataset, rule.shape, ...rule.tactics].filter(Boolean).join(" · "))}</span></summary>
+    <div class="body"></div></details>`;
+}
+
+// ---- filtering and drawing -------------------------------------------------
+const byId = new Map(all.map(r => [String(r.id), r]));
+function shown() {
+  const q = $("q").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const owner = $("f-owner").value, tactic = $("f-tactic").value, dataset = $("f-dataset").value, field = $("f-field").value;
+  return all.filter(r =>
+    q.every(w => r.text.includes(w)) && (!owner || r.owner === owner) && (!dataset || r.dataset === dataset)
+    && (!tactic || (tactic === "(no ATT&CK tags)" ? !r.tactics.length : r.tactics.includes(tactic)))
+    && (!field || r.missing.some(x => x.alert_field === field))
+    && (!$("f-enabled").checked || r.enabled) && (!$("f-xql").checked || r.needsXql) && (!$("f-touched").checked || touched(r)));
+}
+function render() {
+  const list = shown();
+  $("count").textContent = `${list.length} of ${all.length} rules`;
+  $("rules").innerHTML = list.map(card).join("") || `<p class="note">No rule matches these filters.</p>`;
+}
+function tally() {
+  let rows = 0; const rules = new Set();
+  all.forEach(r => r.rows.forEach((_, i) => { if (approved(r, i)) { rows++; rules.add(r.id); } }));
+  $("tally").textContent = rows ? `${rows} change(s) approved across ${rules.size} rule(s) — kept in this browser until exported.` : "Nothing approved yet. Open a rule, tick what should change.";
+  $("export").disabled = !rows; $("reset").disabled = !Object.keys(edits).length;
+}
+
+$("rules").addEventListener("toggle", e => {
+  const d = e.target; if (!d.matches || !d.matches("details.rule") || !d.open) return;
+  const holder = d.querySelector(".body"); if (!holder.innerHTML) holder.innerHTML = body(byId.get(d.dataset.id));
+}, true);
+
+function changed(el) {
+  const rule = byId.get(el.dataset.r), i = +el.dataset.i, k = el.dataset.k; if (!rule || !k) return;
+  setEdit(rule, i, { [k]: el.type === "checkbox" ? el.checked : el.value });
+  // Typing a value is the start of approving it; an empty one cannot be approved.
+  if (k !== "apply" && k !== "suggested_xql" && el.value && !approved(rule, i)) {
+    setEdit(rule, i, { apply: true });
+    const box = el.closest(".row").querySelector('input[data-k="apply"]'); if (box) box.checked = true;
+  }
+  // Approving a row that needs XQL approves the column it computes.
+  const row = rule.rows[i];
+  if (k === "apply" && el.checked && row.recommended && !(edit(rule, i).xql_column ?? row.xql_column)) {
+    setEdit(rule, i, { xql_column: row.recommended });
+    const input = el.closest(".row").querySelector('input[data-k="xql_column"]'); if (input) input.value = row.recommended;
+  }
+  const xqlNoteBox = document.querySelector(`[data-xql="${rule.id}|${i}"]`);
+  if (xqlNoteBox) xqlNoteBox.innerHTML = xqlNote(edit(rule, i).suggested_xql ?? row.suggested_xql);
+  const note = document.querySelector(`[data-vars="${rule.id}|${i}"]`);
+  if (note) note.innerHTML = variableNote(rule, rule.rows[i].status, edit(rule, i).correction);
+  el.closest("details.rule").classList.toggle("touched", touched(rule));
+}
+$("rules").addEventListener("input", e => changed(e.target));
+$("rules").addEventListener("change", e => changed(e.target));
+$("rules").addEventListener("click", e => {
+  const use = e.target.closest("[data-use]"), copy = e.target.closest("[data-copy]");
+  if (use) {
+    const [id, i] = use.dataset.use.split("|"), rule = byId.get(id), row = rule.rows[+i];
+    const input = use.parentElement.querySelector('input[data-k="xql_column"]');
+    input.value = row.recommended; changed(input);
+  }
+  if (copy && navigator.clipboard) navigator.clipboard.writeText(copy.dataset.copy).then(() => { copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy", 1200); });
+});
+
+["q", "f-owner", "f-tactic", "f-dataset", "f-field", "f-enabled", "f-xql", "f-touched"].forEach(id => $(id).addEventListener("input", render));
+$("clear").addEventListener("click", () => {
+  ["q", "f-owner", "f-tactic", "f-dataset", "f-field"].forEach(id => $(id).value = "");
+  ["f-enabled", "f-xql", "f-touched"].forEach(id => $(id).checked = false); render();
+});
+$("reset").addEventListener("click", () => { if (confirm("Discard every approval and correction made on this page?")) { edits = {}; save(); tally(); render(); } });
+
+// ---- export: the audit's own CSV, approved rows only --------------------------
+const cell = v => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function exportRows() {
+  const out = [];
+  all.forEach(r => r.rows.forEach((row, i) => {
+    if (!approved(r, i)) return;
+    const e = edit(r, i);
+    out.push({ ...row, rule_id: r.id, rule_name: r.name, enabled: r.enabled ? "True" : "False",
+               alert_field: e.alert_field ?? row.alert_field, xql_column: e.xql_column ?? row.xql_column,
+               suggested_xql: e.suggested_xql ?? row.suggested_xql,
+               correction: e.correction ?? "", apply: "yes" });
+  }));
+  return out;
+}
+$("export").addEventListener("click", () => {
+  const lines = [REVIEW.columns.join(",")].concat(exportRows().map(r => REVIEW.columns.map(c => cell(r[c])).join(",")));
+  const blob = new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "rule-review-approvals.csv";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+render(); tally();
+</script>
+</body>
+</html>

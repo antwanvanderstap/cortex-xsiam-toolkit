@@ -551,3 +551,76 @@ def test_an_alert_description_is_read_from_its_row_and_written_to_its_key(tmp_pa
     assert changes == {"alert_description": "$sourceAccount opened $vault"}
     updated = uc.build_update(None, RULE, flags(), changes, {})
     assert {k for k in updated if updated[k] != RULE.get(k)} == {"alert_description"}
+
+
+# --------------------------------------------------------------------------
+# a column added to the query, from the CSV
+
+QUERY_227 = RULE["xql_query"]
+
+
+def test_an_approved_alter_travels_with_its_mapping():
+    row = {
+        "rule_id": "227",
+        "status": "missing",
+        "alert_field": "username",
+        "xql_column": "User_Name",
+        "suggested_xql": "| alter User_Name = identity_name",
+    }
+    changes = uc.csv_changes([row], 227)
+    assert changes["xql"] == [("User_Name", "| alter User_Name = identity_name")]
+    assert changes["mappings"] == ["username=User_Name"]
+
+
+def test_the_query_gains_the_column_and_the_rule_gains_the_mapping_in_one_update():
+    changes = {
+        "mappings": ["username=User_Name"],
+        "xql": [("User_Name", "| alter User_Name = identity_name")],
+    }
+    updated = uc.build_update(None, RULE, flags(), changes, {})
+    assert "alter User_Name = identity_name" in updated["xql_query"]
+    assert updated["alert_fields"]["username"] == "User_Name"
+    assert {k for k in updated if updated[k] != RULE.get(k)} == {"xql_query", "alert_fields"}
+
+
+def test_xql_for_a_column_the_query_already_has_changes_nothing():
+    have = uc.output_columns(QUERY_227)[0][0]
+    changes = {"xql": [(have, f"| alter {have} = something")]}
+    assert uc.build_update(None, RULE, flags(), changes, {})["xql_query"] == QUERY_227
+
+
+@pytest.mark.parametrize(
+    "xql, why",
+    [
+        ("| alter User_Name = <source field>", "placeholder"),
+        ("| alter Another = identity_name", "computes Another"),
+        ("| filter a = 1", "expected `| alter"),
+    ],
+)
+def test_xql_that_is_not_one_alter_of_the_rows_column_is_refused(xql, why):
+    with pytest.raises(uc.Refused, match=why):
+        uc.build_update(None, RULE, flags(), {"xql": [("User_Name", xql)]}, {})
+
+
+def test_a_changed_query_is_run_on_the_tenant_and_a_failure_refuses_the_write(monkeypatch):
+    ran = []
+
+    def runs(client, query, **kwargs):
+        ran.append((query, kwargs["minutes"], kwargs["limit"]))
+        return type("R", (), {"cost": 0.002})()
+
+    monkeypatch.setattr(uc, "run_query", runs)
+    uc.validate_query(None, RULE, {**RULE, "xql_query": QUERY_227 + "| alter a = b"})
+    assert ran == [(QUERY_227 + "| alter a = b", 60, 1)]
+
+    def fails(*args, **kwargs):
+        raise uc.XqlError("unknown field identity_nam")
+
+    monkeypatch.setattr(uc, "run_query", fails)
+    with pytest.raises(uc.Refused, match="does not run on the tenant: unknown field"):
+        uc.validate_query(None, RULE, {**RULE, "xql_query": QUERY_227 + "| alter a = b"})
+
+
+def test_an_unchanged_query_is_not_run(monkeypatch):
+    monkeypatch.setattr(uc, "run_query", lambda *a, **k: pytest.fail("the query was run"))
+    uc.validate_query(None, RULE, {**RULE, "name": "only the name changed"})

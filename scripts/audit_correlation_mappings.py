@@ -67,20 +67,94 @@ Mandatory fields
 ----------------
 Some fields every alert has to carry, whatever the rule detects — the ones the
 XSOAR side routes or reports on. Name them with ``--require FIELD`` or in the
-convention file::
+convention file, by machine name or by the name the console shows::
 
     mandatory:
-      - sourcetla
-      - destinationtla
+      - User name
+      - field: Host Name
+        column: Host_Name                          # what to call it when it has to be added
+        look_for: [agent_hostname, sourceHostname]  # what it is called when it is there
+
+``config/correlation_convention.yaml`` is the list this tenant is held to.
 
 A rule that does not map one is flagged: in the summary, by field and by rule;
-under ``--rule``; and in the CSV, where a mandatory field the audit can propose
-a column for is a ``proposed`` row marked mandatory, and one it cannot is a
-``missing`` row with the column left blank for whoever knows the query. A field
-mapped to nothing does not count as mapped. A native column under the AUTO
-strategy does: the tenant fills those itself. With the catalog loaded, a
-mandatory field the tenant does not have is refused outright — a misspelt
-requirement would flag every rule, for ever.
+under ``--rule``; and in the CSV. There, a field the audit can propose a column
+for is a ``proposed`` row marked mandatory; one it cannot is a ``missing`` row,
+``xql_column`` blank, with a column under ``recommended``, any query change it
+needs under ``suggested_xql``, and the reasoning under ``reason``. There are
+three answers, and the best one available is given:
+
+* **A column the query already ends with** — ``column``, the field's own name,
+  or anything under ``look_for``, first match wins. No query change;
+  ``sourceAccount`` is probably the user name, and somebody who knows the rule
+  should say so.
+* **A field of the source itself**, where nothing has replaced the source's
+  columns. It is in the output whether or not the query names it, so it maps
+  with no query change either. Which field comes from the evidence below.
+* **A name, and the XQL that computes it.** ``recommended`` is ``column`` and
+  ``suggested_xql`` is the ``| alter`` to add — placed by the query's shape,
+  because a column added after a ``comp`` has nothing left to read: appended to
+  an open query, put before a final ``fields`` stage and added to it, or put
+  before a ``comp`` and carried through its by-clause.
+
+Where the expression comes from, in order: how at least two sibling rules on the
+same source already compute the value (26 rules read the GCP account from
+``protoPayload -> authenticationInfo.principalEmail``, so a GCP rule lacking it
+is told that); then the convention file's ``sources:`` table of fields known to
+hold it (``agent_hostname`` on endpoint data, ``xdm.source.ipv4`` on the
+datamodel); then a lone sibling. With none of those the suggestion is
+``| alter Host_Name = <source field>`` and the reason says it needs someone who
+knows the data. Only an expression that stands on the source's own fields is
+learned — one built on an earlier ``alter`` cannot be lifted into another rule.
+
+A suggestion is text for a person. Nothing here edits a query: accepting a
+recommendation is copying it into ``xql_column`` and typing ``yes``, and
+``--check-csv`` still holds it to the query as it is on the tenant, so a name
+nothing computes yet is refused until the XQL has been changed.
+
+A field mapped to nothing does not count as mapped. A native column under the
+AUTO strategy does: the tenant fills those itself. A mandatory field the tenant
+does not have is kept, and said loudly: the requirement is real, what it needs
+first is the field created, and until then every rule is flagged and every flag
+says so. Mind the spelling — a misspelt requirement looks exactly like that.
+
+Required of which rules: ATT&CK
+-------------------------------
+A field required of every rule is flagged on rules it cannot apply to: a GCP
+role change has no remote host. A requirement may carry ``when:`` with ATT&CK
+``tactics:`` and ``techniques:``; it is then required only of rules whose
+``mitre_defs`` name one of them, a parent technique covering its
+sub-techniques. A rule with no ATT&CK tags meets no condition, and is reported
+as not assessed rather than passed.
+
+``--attack-matrix`` is the evidence for those lists: per tactic, the share of
+rules that already carry each mandatory field, conditions ignored. A field most
+Lateral Movement rules carry and almost no Persistence rule does is part of
+what one looks like and not the other. It shows where a field is present, which
+is not quite where it matters — a tactic whose rules all lack a field may need
+it most — so the numbers inform the lists and do not write them.
+
+One mapping for every vendor: XDM
+---------------------------------
+``dataset = okta_sso_raw`` speaks Okta; ``datamodel dataset = okta_sso_raw``
+speaks XDM, where the user is ``xdm.source.user.username`` whoever sent the
+log. ``--xdm-coverage`` takes what ``xdm_coverage.py`` measured. Where a rule's
+dataset is modelled and fills the path the convention's ``datamodel:*`` entry
+names, that path is what is recommended — after a column the query already ends
+with, before anything vendor-specific — with the change it costs: reading the
+rule through the datamodel. Where the dataset is modelled but leaves the path
+empty, or has no modeling rule, the vendor-specific answer is given and the
+reason says which modeling rule to extend or write. That list, across the CSV,
+is the modeling backlog.
+
+Rules that are somebody else's
+------------------------------
+``--exclude PREFIX``, or ``exclude_rules:`` in the convention file, leaves out
+every rule whose name starts with the prefix — vendor-managed content nobody
+here edits. Excluded rules are not reported, not counted and not in the CSV.
+Their mappings still vote: the tenant's convention is what its rules do, and
+that does not depend on who maintains them. ``--rule ID`` on an excluded rule
+says it is excluded rather than that it does not exist.
 
 What it will not do
 -------------------
@@ -121,10 +195,18 @@ propose (``missing``, column left blank).
 
 The ``apply`` column is written empty. A reviewer fills in the blanks they can,
 types ``yes`` against what should change, and may add rows of their own;
-``mapped`` rows are context and are never applied. What the CSV cannot carry is
-a change to the query or to a mapping somebody already chose: the first is not
-something to take from a spreadsheet cell unvalidated, and the second is a job
-for the console.
+``mapped`` rows are context and are never applied.
+
+A ``missing`` row whose field needs the query changed first carries that change
+under ``suggested_xql`` — one ``| alter Column = expression`` — and approving
+the row approves both: the script adds the column to the query, placed by the
+query's shape, and maps it, in one write. A reviewer may edit the expression,
+and has to where it still says ``<source field>``. That is the one change to a
+query a CSV can make. It cannot carry any other stage, a rewrite onto the
+datamodel, or a change to a mapping somebody already chose; and a query that
+replaces its columns more than once is left to whoever owns it.
+``update_correlation.py`` shows the splice as a diff and runs the changed query
+on the tenant before committing it.
 
 The file is an approval, not an instruction to be trusted: it was edited by
 hand, possibly days ago, against rules that have since changed. ``--check-csv``
@@ -135,6 +217,27 @@ is still a change — before printing the one ``update_correlation.py --csv``
 command that applies the file. This script never writes; that one does, dry run
 first. Rule names are tenant data, so the CSV is refused anywhere inside this
 repository.
+
+The review as a page
+--------------------
+``--html PATH`` writes the same review as one self-contained file to open in a
+browser: a card per rule, filters by owner, ATT&CK tactic, dataset and missing
+field, the ATT&CK matrix with cells that filter, recommendations accepted with
+a click, corrections typed in place with their ``$variables`` checked as they
+are typed against that rule's columns. It is a better way to fill the review
+in, and nothing more. The page holds no credentials and never reaches a
+tenant; what a reviewer decides is kept in that browser until **Export
+approvals** downloads it — as this CSV, approved rows only — and that file goes
+through ``--check-csv`` and ``update_correlation.py --csv`` like any other.
+
+What is in the repository is the framework:
+``scripts/templates/mapping_review.html`` holds presentation and no data. What
+is generated holds rule names, users and hosts, so like the CSV it is refused
+anywhere inside the repository and written with owner-only permissions. The
+template loads nothing from the network — no fonts, no scripts — so the page
+works offline and opening it tells nobody; a test holds it to that. Tenant text
+is embedded as JSON with ``</`` escaped, so no rule name or description can
+close the script element it sits in.
 
 On reading XQL
 --------------
@@ -153,11 +256,15 @@ import argparse
 import collections
 import csv
 import difflib
+import fnmatch
 import json
 import re
 import shlex
 import sys
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -173,12 +280,23 @@ from update_correlation import (  # noqa: E402
 from xsoar_dev.alert_fields import Catalog, is_native  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
+from xsoar_dev.xql_edit import (  # noqa: E402, F401
+    IDENT,
+    XqlEditError,
+    add_column,
+    norm,
+    output_columns,
+    parse_alter,
+    shape_of,
+    source_of,
+    split_top,
+    strip_comments,
+)
 
 # Only rules with this action raise an alert; the rest write rows to a dataset
 # and have no alert for a mapping to land on.
 ALERT_ACTION = "ALERTS"
 
-IDENT = r"[A-Za-z_][\w\.]*"
 
 # A native XDR column as it appears in a query: snake_case, at least one
 # underscore. Custom alert fields are machine names and never contain one,
@@ -195,108 +313,8 @@ VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*(?:\.\w+)*)\}?")
 TEMPLATED = ("alert_name", "alert_description")
 
 
-def norm(name: str) -> str:
-    """A column name with case and punctuation removed, for comparing."""
-    return re.sub(r"[^a-z0-9]", "", name.lower())
-
-
 # --------------------------------------------------------------------------
 # reading XQL
-
-
-def strip_comments(query: str) -> str:
-    """Drop ``/* */`` and ``//`` comments, leaving ``//`` inside strings alone.
-
-    Rule descriptions quote URLs, and a commented-out ``| alter`` is not a
-    column the query ends with.
-    """
-    query = re.sub(r"/\*.*?\*/", " ", query, flags=re.S)
-    out = []
-    for line in query.splitlines():
-        in_string = False
-        cut = len(line)
-        for i in range(len(line) - 1):
-            if line[i] == '"':
-                in_string = not in_string
-            elif not in_string and line[i : i + 2] == "//":
-                cut = i
-                break
-        out.append(line[:cut])
-    return "\n".join(out)
-
-
-def split_top(text: str, sep: str) -> list[str]:
-    """Split on ``sep`` outside strings and brackets, so a join's subquery
-    stays one stage and a function's arguments stay one expression."""
-    parts: list[str] = []
-    current: list[str] = []
-    depth = 0
-    in_string = False
-    for ch in text:
-        if ch == '"':
-            in_string = not in_string
-        elif not in_string:
-            if ch in "([":
-                depth += 1
-            elif ch in ")]":
-                depth -= 1
-            elif ch == sep and depth == 0:
-                parts.append("".join(current))
-                current = []
-                continue
-        current.append(ch)
-    parts.append("".join(current))
-    return parts
-
-
-def output_columns(query: str) -> tuple[list[str], bool, set[str]]:
-    """(columns the query defines and ends with, replaced?, dropped).
-
-    ``replaced`` is true once a ``comp`` or a plain ``fields`` has run: from
-    there on the dataset's own columns are gone and only what is listed
-    survives. ``dropped`` holds normalised names removed with ``fields -``.
-    """
-    columns: list[str] = []
-    dropped: set[str] = set()
-    replaced = False
-
-    for stage in split_top(strip_comments(query), "|"):
-        match = re.match(r"\s*(\w+)\b(.*)", stage, re.S)
-        if not match:
-            continue
-        keyword, rest = match.group(1).lower(), match.group(2)
-
-        if keyword == "alter":
-            for part in split_top(rest, ","):
-                named = re.match(rf"\s*({IDENT})\s*=", part)
-                if named:
-                    columns.append(named.group(1))
-                    dropped.discard(norm(named.group(1)))
-
-        elif keyword == "comp":
-            halves = re.split(r"\bby\b", rest, flags=re.I)
-            survivors = re.findall(rf"\bas\s+({IDENT})", halves[0], flags=re.I)
-            if len(halves) > 1:
-                group_by = re.split(r"\b(?:addrawdata|span)\b", halves[-1], flags=re.I)[0]
-                survivors += [
-                    p.strip() for p in split_top(group_by, ",") if re.fullmatch(IDENT, p.strip())
-                ]
-            columns, replaced = survivors, True
-
-        elif keyword == "fields":
-            if rest.strip().startswith("-"):
-                gone = {norm(p) for p in split_top(rest.strip()[1:], ",")}
-                dropped |= gone
-                columns = [c for c in columns if norm(c) not in gone]
-            elif "*" not in rest:
-                kept = []
-                for part in split_top(rest, ","):
-                    named = re.match(rf"\s*({IDENT})(?:\s+as\s+({IDENT}))?\s*$", part, flags=re.I)
-                    if named:
-                        kept.append(named.group(2) or named.group(1))
-                columns, replaced = kept, True
-
-    return list(dict.fromkeys(columns)), replaced, dropped
 
 
 # --------------------------------------------------------------------------
@@ -357,31 +375,387 @@ def decide(
     return decided, undecided
 
 
-def load_convention(path: Path) -> tuple[dict[str, str | None], list[str]]:
-    """(column -> field decisions, mandatory fields) from the convention file."""
+@dataclass(frozen=True)
+class Requirement:
+    """An alert field every rule must map, and what to recommend where one does not.
+
+    ``column`` is the name to give the column when the query has nothing that
+    will do. ``look_for`` is what an existing column is called when it will:
+    names, most preferred first, compared with case and punctuation removed.
+    """
+
+    field: str
+    label: str = ""
+    column: str = ""
+    look_for: tuple[str, ...] = ()
+    exists: bool = True
+    tactics: tuple[str, ...] = ()
+    techniques: tuple[str, ...] = ()
+
+    @property
+    def conditional(self) -> bool:
+        """Required only of rules tagged with one of its tactics or techniques."""
+        return bool(self.tactics or self.techniques)
+
+
+class Convention(NamedTuple):
+    """What the convention file says, in the order it grew."""
+
+    columns: dict
+    mandatory: list
+    exclude: list
+    sources: list
+
+
+def load_convention(path: Path) -> Convention:
+    """Column decisions, mandatory fields, excluded prefixes and known sources."""
     import yaml
 
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     mandatory = data.pop("mandatory", None) or [] if isinstance(data, dict) else []
+    exclude = data.pop("exclude_rules", None) or [] if isinstance(data, dict) else []
+    if isinstance(exclude, str):
+        exclude = [exclude]
+    if not isinstance(exclude, list) or not all(isinstance(e, str) and e.strip() for e in exclude):
+        raise SystemExit(f"{path}: expected 'exclude_rules:' to be a list of rule-name prefixes")
     columns = data.get("columns", data) or {}
     if not isinstance(columns, dict):
         raise SystemExit(f"{path}: expected a 'columns:' mapping of column -> field")
-    if not isinstance(mandatory, list) or not all(isinstance(f, str) for f in mandatory):
-        raise SystemExit(f"{path}: expected 'mandatory:' to be a list of alert field names")
-    return columns, mandatory
+    if not isinstance(mandatory, list) or not all(isinstance(f, (str, dict)) for f in mandatory):
+        raise SystemExit(f"{path}: expected 'mandatory:' to be a list of fields")
+    sources = data.pop("sources", None) or [] if isinstance(data, dict) else []
+    columns = {k: v for k, v in columns.items() if k != "sources"}
+    for family in sources:
+        if not isinstance(family, dict) or not family.get("match") or not family.get("columns"):
+            raise SystemExit(f"{path}: each entry under 'sources:' needs match: and columns:")
+        if isinstance(family["match"], str):
+            family["match"] = [family["match"]]
+        family.setdefault("name", ", ".join(family["match"]))
+    return Convention(columns, mandatory, exclude, sources)
 
 
-def mandatory_fields(named: list[str], catalog: Catalog | None) -> tuple[str, ...]:
-    """The required fields, once each, refused if the tenant has no such field.
+def default_column(label: str) -> str:
+    """``User name`` -> ``User_Name``: the tenant's newer rules name columns this way."""
+    words = re.findall(r"[A-Za-z0-9]+", label)
+    return "_".join(w if w.isupper() else w.capitalize() for w in words)
 
-    A misspelt requirement would flag every rule on the tenant, for ever.
+
+def mandatory_fields(named: list, catalog: Catalog | None) -> tuple[Requirement, ...]:
+    """The required fields, once each, resolved against the tenant's catalog.
+
+    An entry is a field's machine name or its display name (``User name``), or
+    a mapping with ``field`` and optionally ``column`` and ``look_for``. A field
+    the tenant does not have stays on the list, marked: the requirement is
+    real, and what it needs first is the field created — every rule is flagged,
+    and every flag says so.
     """
-    fields = tuple(dict.fromkeys(f.strip() for f in named if f.strip()))
-    if catalog:
-        bad = [text for f in fields for text in catalog.problems(f)[0]]
-        if bad:
-            raise SystemExit("mandatory fields: " + "; ".join(bad))
-    return fields
+    found: dict[str, Requirement] = {}
+    for entry in named:
+        spec = {"field": entry} if isinstance(entry, str) else dict(entry)
+        asked = str(spec.get("field") or "").strip()
+        if not asked:
+            raise SystemExit(f"mandatory: an entry without a field: {entry!r}")
+        hit = None
+        if catalog:
+            hit = catalog.fields.get(asked) or next(
+                (f for f in catalog.fields.values() if norm(f.name) == norm(asked)), None
+            )
+        field = hit.cli_name if hit else (asked if is_native(asked) else norm(asked))
+        label = (hit.name if hit else "") or str(spec.get("label") or asked)
+        look_for = spec.get("look_for") or []
+        if isinstance(look_for, str):
+            look_for = [look_for]
+        when = spec.get("when") or {}
+        if not isinstance(when, dict) or set(when) - {"tactics", "techniques"}:
+            raise SystemExit(f"mandatory: {asked}: when: takes tactics: and techniques: lists")
+        found.setdefault(
+            field,
+            Requirement(
+                field=field,
+                label=label,
+                column=str(spec.get("column") or default_column(label)),
+                look_for=tuple(look_for),
+                exists=bool(hit) or catalog is None or is_native(asked),
+                tactics=attack_ids(when.get("tactics"), TACTIC_ID, asked),
+                techniques=attack_ids(when.get("techniques"), TECHNIQUE_ID, asked),
+            ),
+        )
+    return tuple(found.values())
+
+
+TACTIC_ID = re.compile(r"TA\d{4}")
+TECHNIQUE_ID = re.compile(r"T\d{4}(?:\.\d{3})?")
+
+
+def attack_ids(listed: object, shape: re.Pattern, where: str) -> tuple[str, ...]:
+    """ATT&CK ids from a ``when:`` list. ``TA0008 - Lateral Movement`` is fine; the
+    id is what is kept, and an entry without one is refused rather than ignored —
+    a requirement that silently never applies is worse than none."""
+    if listed in (None, ""):
+        return ()
+    ids = []
+    for entry in [listed] if isinstance(listed, str) else list(listed):
+        found = shape.match(str(entry).strip().upper())
+        if not found:
+            raise SystemExit(f"mandatory: {where}: {entry!r} is not an ATT&CK id")
+        ids.append(found.group(0))
+    return tuple(dict.fromkeys(ids))
+
+
+def attack_of(rule: dict) -> tuple[list[str], list[str]]:
+    """(tactic ids, technique ids) a rule is tagged with in ``mitre_defs``."""
+    tactics, techniques = [], []
+    for tactic, listed in (rule.get("mitre_defs") or {}).items():
+        found = TACTIC_ID.match(str(tactic).strip().upper())
+        if found:
+            tactics.append(found.group(0))
+        for technique in listed or []:
+            hit = TECHNIQUE_ID.match(str(technique).strip().upper())
+            if hit:
+                techniques.append(hit.group(0))
+    return list(dict.fromkeys(tactics)), list(dict.fromkeys(techniques))
+
+
+def applies(need: Requirement, rule: dict) -> bool:
+    """Is ``need`` required of this rule?
+
+    Unconditional requirements always are. A conditional one is where the rule
+    is tagged with one of its tactics, or with one of its techniques — a parent
+    technique covers its sub-techniques, so ``T1110`` is met by ``T1110.001``.
+    A rule with no ATT&CK tags meets no condition: what it detects is unknown
+    here, and the audit reports that instead of guessing.
+    """
+    if not need.conditional:
+        return True
+    tactics, techniques = attack_of(rule)
+    if set(need.tactics) & set(tactics):
+        return True
+    return any(
+        tagged == wanted or tagged.startswith(wanted + ".")
+        for wanted in need.techniques
+        for tagged in techniques
+    )
+
+
+def as_requirements(mandatory: tuple) -> tuple[Requirement, ...]:
+    return tuple(
+        m if isinstance(m, Requirement) else Requirement(field=m, label=m) for m in mandatory
+    )
+
+
+BARE_FIELD = re.compile(rf"^{IDENT}$")
+
+# Sibling rules that must agree before how they compute a value outranks the
+# convention's table of known source fields.
+MIN_SIBLINGS = 2
+
+
+def learn_expressions(rules: list[dict]) -> dict[str, dict[str, collections.Counter]]:
+    """How the tenant's rules compute each column, per source they read.
+
+    ``{source name: {normalised column: Counter(expression)}}``. An expression
+    is kept only if it stands on the source's own fields — one that reads a
+    column an earlier ``alter`` made cannot be lifted into another rule — and
+    only if it reads a field at all: ``sourceIP = "127.0.0.1"`` is a constant
+    somebody needed once, not how the dataset spells an address.
+    """
+    learned: dict[str, dict[str, collections.Counter]] = collections.defaultdict(
+        lambda: collections.defaultdict(collections.Counter)
+    )
+    for rule in rules:
+        query = strip_comments(rule.get("xql_query") or "")
+        _, name = source_of(query)
+        if not name:
+            continue
+        defined: set[str] = set()
+        for stage in split_top(query, "|"):
+            found = re.match(r"\s*alter\b(.*)", stage, re.S | re.I)
+            if not found:
+                continue
+            for part in split_top(found.group(1), ","):
+                named = re.match(rf"\s*({IDENT})\s*=\s*(.+)", part, re.S)
+                if not named:
+                    continue
+                column, expression = named.group(1), " ".join(named.group(2).split())
+                reads = set(re.findall(IDENT, re.sub(r'"[^"]*"', "", expression)))
+                if reads and not reads & defined:
+                    learned[name][norm(column)][expression] += 1
+                defined.add(column)
+    return learned
+
+
+def family_expression(families: list[dict], rule: dict, need: Requirement) -> tuple[str, str]:
+    """(expression, family name) from the convention's ``sources:``, if one matches."""
+    kind, name = source_of(rule.get("xql_query") or "")
+    for family in families:
+        if not any(fnmatch.fnmatch(f"{kind}:{name}".lower(), m.lower()) for m in family["match"]):
+            continue
+        for key, expression in family["columns"].items():
+            if norm(key) in (norm(need.field), norm(need.label)) and expression:
+                return str(expression), family["name"]
+    return "", ""
+
+
+def source_expression(
+    rule: dict, need: Requirement, learned: dict, families: list[dict]
+) -> tuple[str, str]:
+    """(expression that yields ``need`` on this rule's source, the evidence for it).
+
+    Sibling rules first, where at least ``MIN_SIBLINGS`` agree: how other rules
+    on the same source already compute the value is the tenant's own answer.
+    The convention's table of known source fields second. A lone sibling last,
+    as better than nothing.
+    """
+    _, name = source_of(rule.get("xql_query") or "")
+    mined = ("", "", 0)
+    for wanted in (need.column, need.field, *need.look_for):
+        seen = learned.get(name, {}).get(norm(wanted))
+        if seen:
+            expression, count = seen.most_common(1)[0]
+            mined = (expression, f"{count} rule(s) on {name} compute {wanted} this way", count)
+            break
+    # One rule's way of doing it is an anecdote; the table is somebody's decision.
+    expression, family = family_expression(families, rule, need)
+    if mined[2] >= MIN_SIBLINGS or (mined[0] and not expression):
+        return mined[0], mined[1]
+    if expression:
+        return expression, f"{family} carries it"
+    return "", ""
+
+
+def placement(shape: str, column: str) -> str:
+    """What approving the suggested ``alter`` does to a query of this shape."""
+    if shape == "comp":
+        return (
+            f"approving adds it before the comp and carries it through as values({column}), "
+            "an aggregate: the grouping, and so what fires, is unchanged"
+        )
+    if shape == "fields":
+        return f"approving adds it before the final fields stage and names {column} in that stage"
+    return "approving appends it to the query"
+
+
+def universal_path(families: list[dict], need: Requirement) -> str:
+    """The XDM path that holds ``need`` on any modelled dataset, from the convention."""
+    for family in families:
+        if not any(m.lower().startswith("datamodel:") for m in family["match"]):
+            continue
+        for key, path in family["columns"].items():
+            if norm(key) in (norm(need.field), norm(need.label)) and str(path).startswith("xdm."):
+                return str(path)
+    return ""
+
+
+def xdm_state(coverage: dict | None, dataset: str, path: str) -> tuple[str, float]:
+    """(``modelled`` / ``not modelled`` / ``no data`` / ``""`` if unmeasured, share filled)."""
+    entry = ((coverage or {}).get("datasets") or {}).get(dataset)
+    if not entry or not path:
+        return "", 0.0
+    return entry.get("state", ""), float((entry.get("populated") or {}).get(path, 0))
+
+
+def recommend(
+    rule: dict,
+    need: Requirement,
+    learned: dict | None = None,
+    families: list[dict] | None = None,
+    coverage: dict | None = None,
+) -> tuple[str, str, str]:
+    """(column to map ``need`` to, why, XQL to add first — blank if none is needed).
+
+    Three answers, best first. A column the query already ends with, to be
+    confirmed. Failing that, where nothing has replaced the source's columns, a
+    field of the source itself that is known to hold the value: it is in the
+    output whether or not the query names it, so it can be mapped with no
+    change to the query. Failing that, a name and the ``alter`` that computes
+    it — placed by the query's shape, because a column added after a ``comp``
+    has nothing left to read.
+    """
+    # The column is worth knowing even where the field has yet to be created.
+    first = (
+        "" if need.exists else f"no alert field named {need.field} on the tenant, create it first; "
+    )
+    query = rule.get("xql_query") or ""
+    columns, replaced, dropped = output_columns(query)
+    available = list(columns)
+    if not replaced:
+        available += [
+            token
+            for token in dict.fromkeys(NATIVE_TOKEN.findall(strip_comments(query)))
+            if norm(token) not in dropped
+        ]
+    by_norm = {norm(c): c for c in reversed(available)}
+    for wanted in (need.column, need.field, *need.look_for):
+        hit = by_norm.get(norm(wanted))
+        if hit:
+            return (
+                hit,
+                f"{first}the query already ends with {hit}; confirm it is the {need.label}",
+                "",
+            )
+
+    # The universal answer, where xdm_coverage.py has measured that it holds:
+    # the same XDM path for every vendor, at the price of reading the rule
+    # through the datamodel. Where it does not hold, say what would make it.
+    kind, name = source_of(query)
+    path = universal_path(families or [], need)
+    state, share = xdm_state(coverage, name, path)
+    if kind == "dataset" and state == "modelled" and share > 0:
+        return (
+            path,
+            f"{first}universal: {name} is modelled and {path} held a value in {share:.0%} of "
+            f"sampled rows; the same mapping holds for every vendor's rules",
+            f"datamodel dataset = {name}   -- read the rule through XDM in place of "
+            f"dataset = {name}; its vendor fields become xdm.* paths, and {path} maps as it is",
+        )
+    if state == "modelled":
+        first += f"XDM: {name} is modelled but leaves {path} empty, extend its modeling rule; "
+    elif state == "not modelled":
+        first += f"XDM: {name} has no modeling rule, one filling {path} would make this universal; "
+
+    expression, evidence = source_expression(rule, need, learned or {}, families or [])
+    if (
+        expression
+        and not replaced
+        and BARE_FIELD.match(expression)
+        and norm(expression) not in dropped
+    ):
+        return (
+            expression,
+            f"{first}no query change: {expression} is a field of the source ({evidence}); "
+            f"confirm it is the {need.label}",
+            "",
+        )
+    if expression:
+        return (
+            need.column,
+            f"{first}the query does not compute the {need.label} ({evidence}); "
+            f"add the XQL, then map it — {placement(shape_of(query), need.column)}",
+            f"| alter {need.column} = {expression}",
+        )
+    return (
+        need.column,
+        f"{first}nothing in the query looks like the {need.label}, and no rule on "
+        f"{name or 'this source'} computes it; needs someone who knows the data — name the "
+        f"source field in the XQL and {placement(shape_of(query), need.column)}",
+        f"| alter {need.column} = <source field>",
+    )
+
+
+def known_source_fields(rule: dict, learned: dict, families: list[dict]) -> set[str]:
+    """Bare fields known to exist on this rule's source, normalised."""
+    _, name = source_of(rule.get("xql_query") or "")
+    known = {
+        norm(expression)
+        for seen in learned.get(name, {}).values()
+        for expression in seen
+        if BARE_FIELD.match(expression)
+    }
+    kind, _ = source_of(rule.get("xql_query") or "")
+    for family in families:
+        if any(fnmatch.fnmatch(f"{kind}:{name}".lower(), m.lower()) for m in family["match"]):
+            known |= {norm(str(e)) for e in family["columns"].values() if BARE_FIELD.match(str(e))}
+    return known
 
 
 # --------------------------------------------------------------------------
@@ -394,7 +768,10 @@ def audit_rule(
     undecided: dict[str, collections.Counter],
     fields: set[str],
     catalog: Catalog | None = None,
-    mandatory: tuple[str, ...] = (),
+    mandatory: tuple = (),
+    learned: dict | None = None,
+    families: list[dict] | None = None,
+    coverage: dict | None = None,
 ) -> dict:
     """What one rule is missing. Additions only; existing keys are never touched.
 
@@ -448,7 +825,22 @@ def audit_rule(
     # Under AUTO the tenant fills native columns itself, so a mandatory one is
     # met without a mapping. A custom field never is.
     auto = rule.get("mapping_strategy") == "AUTO"
-    missing = [f for f in mandatory if f not in mapped_pairs(rule) and not (auto and is_native(f))]
+    needs = [
+        need
+        for need in as_requirements(mandatory)
+        if applies(need, rule)
+        and need.field not in mapped_pairs(rule)
+        and not (auto and is_native(need.field))
+    ]
+    missing = [need.field for need in needs]
+    recommended = {
+        need.field: (
+            (*proposals[need.field], "")
+            if need.field in proposals
+            else recommend(rule, need, learned, families, coverage)
+        )
+        for need in needs
+    }
 
     return {
         "rule_id": rule.get("rule_id"),
@@ -459,6 +851,13 @@ def audit_rule(
         "null_sources": sorted(f for f in existing if f not in mapped_pairs(rule)),
         "unknown_fields": sorted(f for f in existing if catalog and catalog.problems(f)[0]),
         "missing_mandatory": missing,
+        "recommended": recommended,
+        "attack": dict(zip(("tactics", "techniques"), attack_of(rule), strict=True)),
+        "unassessed": sorted(
+            need.field
+            for need in as_requirements(mandatory)
+            if need.conditional and not rule.get("mitre_defs")
+        ),
         "unresolved_variables": {
             key: names for key in TEMPLATED if (names := unresolved_variables(rule, rule.get(key)))
         },
@@ -474,14 +873,80 @@ def audit(
     min_share: float = 0.8,
     overrides: dict[str, str | None] | None = None,
     catalog: Catalog | None = None,
-    mandatory: tuple[str, ...] = (),
+    mandatory: tuple = (),
+    exclude: tuple[str, ...] = (),
+    families: list[dict] | None = None,
+    coverage: dict | None = None,
 ) -> tuple[list[dict], dict[str, tuple[str, str]], dict[str, collections.Counter]]:
+    """Audit every alert-generating rule whose name no ``exclude`` prefix matches.
+
+    An excluded rule is not reported on, but its mappings still vote: leaving a
+    rule to somebody else does not make how it maps ``sourceAccount`` any less
+    a fact about the tenant's convention.
+    """
     scoped = alert_rules(rules)
     votes, fields = tally(scoped)
     decided, undecided = decide(votes, min_votes, min_share, overrides)
     fields |= {field for field, _ in decided.values()}
-    results = [audit_rule(r, decided, undecided, fields, catalog, mandatory) for r in scoped]
+    learned = learn_expressions(scoped) if mandatory else {}
+    results = [
+        audit_rule(r, decided, undecided, fields, catalog, mandatory, learned, families, coverage)
+        for r in scoped
+        if not is_excluded(r, exclude)
+    ]
     return results, decided, undecided
+
+
+def carries(rule: dict, need: Requirement, learned: dict, families: list[dict]) -> bool:
+    """Does the rule already hold this value — mapped, or mappable with no query change?"""
+    if need.field in mapped_pairs(rule):
+        return True
+    _, why, xql = recommend(rule, need, learned, families)
+    return not xql and "needs someone" not in why
+
+
+def attack_matrix(
+    rules: list[dict],
+    mandatory: tuple,
+    families: list[dict] | None = None,
+    exclude: tuple[str, ...] = (),
+) -> tuple[list[Requirement], dict[str, dict]]:
+    """Per ATT&CK tactic: how many rules, and how many of them carry each field.
+
+    Every requirement is measured against every rule, conditions ignored: the
+    point is to see where a field is already present, which is the evidence for
+    where it is relevant. A rule under three tactics counts under each.
+    """
+    needs = list(as_requirements(mandatory))
+    scoped = [r for r in alert_rules(rules) if not is_excluded(r, exclude)]
+    learned = learn_expressions(alert_rules(rules))
+    matrix: dict[str, dict] = {}
+    for rule in scoped:
+        named = [str(t).strip() for t in (rule.get("mitre_defs") or {})] or ["(no ATT&CK tags)"]
+        have = {need.field for need in needs if carries(rule, need, learned, families or [])}
+        for tactic in named:
+            row = matrix.setdefault(tactic, {"rules": 0, "carry": collections.Counter()})
+            row["rules"] += 1
+            row["carry"].update(have)
+    return needs, matrix
+
+
+def print_attack_matrix(needs: list[Requirement], matrix: dict[str, dict]) -> None:
+    print("Share of each tactic's rules that already carry the field — mapped today, or")
+    print("mappable with no query change. High where a field is part of what the tactic")
+    print("looks like; low where it is absent from the data or irrelevant to it.\n")
+    heads = [need.label or need.field for need in needs]
+    print(f"  {'tactic':34} {'rules':>5}  " + "  ".join(f"{h[:13]:>13}" for h in heads))
+    for tactic, row in sorted(matrix.items(), key=lambda kv: -kv[1]["rules"]):
+        cells = [f"{round(100 * row['carry'][need.field] / row['rules']):>12}%" for need in needs]
+        print(f"  {tactic[:34]:34} {row['rules']:>5}  " + "  ".join(cells))
+    print("\n  The numbers are evidence; the when: lists in the convention file are the decision.")
+
+
+def is_excluded(rule: dict, prefixes: tuple[str, ...]) -> bool:
+    """Does the rule's name start with one of ``prefixes``? Case is ignored."""
+    name = (rule.get("name") or "").strip().lower()
+    return any(name.startswith(p.strip().lower()) for p in prefixes if p.strip())
 
 
 # --------------------------------------------------------------------------
@@ -494,11 +959,16 @@ CSV_COLUMNS = (
     "status",
     "alert_field",
     "xql_column",
+    "recommended",
+    "suggested_xql",
     "reason",
     "current",
     "correction",
     "apply",
 )
+
+# Rules listed under a summary heading before it defers to the CSV.
+SUMMARY_RULES = 20
 
 # What the reviewer is told on the rows about the rule itself.
 RULE_ROW_HELP = {
@@ -532,6 +1002,13 @@ def rule_row_reason(status: str, rule: dict) -> str:
     return text
 
 
+def recommended_for(result: dict, status: str, field: str) -> str:
+    """The column to map a mandatory field to, on the rows that are about one."""
+    if status in ("missing", "proposed", "broken") and field in result["recommended"]:
+        return result["recommended"][field][0]
+    return ""
+
+
 def existing_status(result: dict, field: str) -> tuple[str, str]:
     """(status, reason) for a mapping the rule already has."""
     must = "mandatory; " if field in result["missing_mandatory"] else ""
@@ -558,7 +1035,7 @@ def csv_rows(results: list[dict], rules: list[dict]) -> list[dict]:
                 for f, (c, why) in result["proposals"].items()
             ]
             + [
-                ("missing", "mandatory; not mapped, and no column here suggests itself", f, "")
+                ("missing", "mandatory; " + result["recommended"][f][1], f, "")
                 for f in must
                 if f not in existing and f not in result["proposals"]
             ]
@@ -577,6 +1054,12 @@ def csv_rows(results: list[dict], rules: list[dict]) -> list[dict]:
                     "status": status,
                     "alert_field": field,
                     "xql_column": column,
+                    "recommended": recommended_for(result, status, field),
+                    "suggested_xql": (
+                        result["recommended"][field][2]
+                        if status == "missing" and field in result["recommended"]
+                        else ""
+                    ),
                     "reason": reason,
                     "current": current_value(source, status),
                     "correction": "",
@@ -607,15 +1090,91 @@ def write_csv(path: Path, rows: list[dict]) -> None:
     path.chmod(0o600)
 
 
-def column_survives(rule: dict, column: str) -> bool:
+# --------------------------------------------------------------------------
+# the review page
+
+REVIEW_TEMPLATE = Path(__file__).resolve().parent / "templates" / "mapping_review.html"
+REVIEW_TOKEN = "__REVIEW_DATA__"
+
+
+def review_data(
+    results: list[dict], rules: list[dict], mandatory: tuple, matrix: dict, meta: dict
+) -> dict:
+    """Everything the review page shows: the CSV's rows, grouped by rule, with
+    what a card needs around them. The rows are the CSV's rows exactly, so what
+    the page exports is what --check-csv already knows how to read."""
+    by_id = {r.get("rule_id"): r for r in alert_rules(rules)}
+    grouped: dict = collections.defaultdict(list)
+    for row in csv_rows(results, rules):
+        grouped[row["rule_id"]].append(
+            {k: v for k, v in row.items() if k not in ("rule_id", "rule_name", "enabled", "apply")}
+        )
+    cards = []
+    for result in results:
+        source = by_id[result["rule_id"]]
+        query = source.get("xql_query") or ""
+        columns, replaced, _ = output_columns(query)
+        cards.append(
+            {
+                "id": result["rule_id"],
+                "name": result["name"] or "",
+                "enabled": bool(result["is_enabled"]),
+                "dataset": source_of(query)[1],
+                "shape": shape_of(query),
+                "tactics": [str(t).strip() for t in (source.get("mitre_defs") or {})],
+                "techniques": [
+                    str(t).strip()
+                    for listed in (source.get("mitre_defs") or {}).values()
+                    for t in listed
+                ],
+                "may_use": list(dict.fromkeys([*columns, *([] if replaced else ["_time"])])),
+                "rows": grouped[result["rule_id"]],
+            }
+        )
+    return {
+        "meta": meta,
+        "columns": list(CSV_COLUMNS),
+        "fields": [
+            {"field": n.field, "label": n.label or n.field, "exists": n.exists}
+            for n in as_requirements(mandatory)
+        ],
+        "matrix": {
+            tactic: {"rules": row["rules"], "carry": dict(row["carry"])}
+            for tactic, row in matrix.items()
+        },
+        "rules": cards,
+    }
+
+
+def write_review(path: Path, data: dict) -> None:
+    """Fill the template's one token with ``data`` and write the page.
+
+    ``</`` is escaped so that no rule name or description can close the script
+    element it is embedded in; ``<!--`` likewise. The page reads it back as the
+    same text.
+    """
+    template = REVIEW_TEMPLATE.read_text(encoding="utf-8")
+    if template.count(REVIEW_TOKEN) != 1:
+        raise SystemExit(f"{REVIEW_TEMPLATE}: expected {REVIEW_TOKEN} exactly once")
+    payload = json.dumps(data, default=str, ensure_ascii=False)
+    payload = payload.replace("</", "<\\/").replace("<!--", "<\\!--")
+    payload = payload.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    path.write_text(template.replace(REVIEW_TOKEN, payload), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def column_survives(rule: dict, column: str, known: set[str] | None = None) -> bool:
     """Can a mapping to ``column`` resolve? Defined and kept, or — while nothing
-    has replaced the column set — at least named by the query."""
+    has replaced the column set — named by the query, or ``known`` to be a field
+    of the source it reads."""
     query = rule.get("xql_query") or ""
     columns, replaced, dropped = output_columns(query)
     if norm(column) in {norm(c) for c in columns}:
         return True
     if replaced or norm(column) in dropped:
         return False
+    if known and norm(column) in known:
+        return True
     return (
         re.search(rf"(?<![\w\.]){re.escape(column)}(?![\w\.])", strip_comments(query)) is not None
     )
@@ -645,7 +1204,10 @@ def variable_hint(rule: dict, name: str) -> str:
 
 
 def check_rows(
-    approved: list[dict], rules: list[dict], catalog: Catalog | None = None
+    approved: list[dict],
+    rules: list[dict],
+    catalog: Catalog | None = None,
+    families: list[dict] | None = None,
 ) -> tuple[list[str], list[str]]:
     """(errors, warnings) for the approved rows, judged against the rules as they are now.
 
@@ -654,6 +1216,10 @@ def check_rows(
     """
     by_id = {str(r.get("rule_id")): r for r in alert_rules(rules)}
     _, known_fields = tally(list(by_id.values()))
+    learned = learn_expressions(list(by_id.values()))
+    # Each rule's query as it will stand once the XQL approved so far is in it:
+    # a mapping is judged against what the rule will compute, not what it does.
+    working: dict[str, str] = {}
     errors: list[str] = []
     warnings: list[str] = []
     taken: set[tuple[str, str]] = set()
@@ -673,6 +1239,12 @@ def check_rows(
             errors += [f"{where} — {text}" for text in errors_]
             warnings += [f"{where} — {text}" for text in warnings_]
             continue
+        if field and not column and row.get("recommended"):
+            errors.append(
+                f"{where} — approved with no column. If {row['recommended']} is right, copy it "
+                "from recommended into xql_column; the query must end with it"
+            )
+            continue
         if not field or not column:
             errors.append(f"{where} — approved with a blank field or column")
             continue
@@ -683,7 +1255,19 @@ def check_rows(
             errors.append(
                 f"{where} — already mapped to {mapped_pairs(rule)[field]!r} on the tenant"
             )
-        if not column_survives(rule, column):
+        rule = {**rule, "xql_query": working.get(rule_id, rule.get("xql_query") or "")}
+        known = known_source_fields(rule, learned, families or [])
+        xql = row.get("suggested_xql", "")
+        if xql and not column_survives(rule, column, known):
+            try:
+                rule["xql_query"] = working[rule_id] = approved_xql(rule["xql_query"], column, xql)
+                warnings.append(
+                    f"{where} — changes the query: adds {xql.split('   -- ')[0].strip()}"
+                )
+            except XqlEditError as exc:
+                errors.append(f"{where} — the XQL cannot be applied: {exc}")
+                continue
+        if not column_survives(rule, column, known):
             errors.append(f"{where} — the query does not end with a column named {column}")
         if catalog:
             field_errors, field_warnings = catalog.problems(field)
@@ -692,6 +1276,19 @@ def check_rows(
         elif field not in known_fields:
             warnings.append(f"{where} — no rule uses {field} today; check the alert field exists")
     return errors, warnings
+
+
+def approved_xql(query: str, column: str, xql: str) -> str:
+    """``query`` with the row's approved ``alter`` in it, held to the row's own column."""
+    if xql.strip().lower().startswith("datamodel"):
+        raise XqlEditError(
+            "reading a rule through the datamodel rewrites the whole query, and is not "
+            "something a CSV applies; change the query by hand, then map the xdm path"
+        )
+    named, expression = parse_alter(xql)
+    if norm(named) != norm(column):
+        raise XqlEditError(f"the XQL computes {named}, and the row maps {column}")
+    return add_column(query, named, expression)
 
 
 def check_correction(
@@ -726,10 +1323,14 @@ def check_correction(
 
 
 def check_csv(
-    path: Path, rules: list[dict], profile: str | None, catalog: Catalog | None = None
+    path: Path,
+    rules: list[dict],
+    profile: str | None,
+    catalog: Catalog | None = None,
+    families: list[dict] | None = None,
 ) -> int:
     approved = approved_rows(path)
-    errors, warnings = check_rows(approved, rules, catalog)
+    errors, warnings = check_rows(approved, rules, catalog, families)
     rule_ids = list(dict.fromkeys(row["rule_id"] for row in approved))
     print(f"{path}: {len(approved)} approved row(s) across {len(rule_ids)} rule(s)\n")
     for line in warnings:
@@ -786,12 +1387,24 @@ def print_rule(result: dict, rule: dict, profile: str | None) -> None:
         print(f"    ! {field:30} mapped to nothing — broken today")
     for field in result["unknown_fields"]:
         print(f"    ! {field:30} no such alert field on the tenant — broken today")
+    if result["attack"]["tactics"] or result["attack"]["techniques"]:
+        print(
+            f"  ATT&CK: {', '.join(result['attack']['tactics'] + result['attack']['techniques'])}\n"
+        )
+    if result["unassessed"]:
+        print(
+            "    ! no ATT&CK tags — not assessed for the fields required by tactic or technique: "
+            f"{', '.join(result['unassessed'])}"
+        )
     for key, names in result["unresolved_variables"].items():
         shown = ", ".join("$" + n for n in names)
         print(f"    ! {key:30} {shown} — not a column the query ends with")
     for field in result["missing_mandatory"]:
-        state = "proposed above" if field in result["proposals"] else "nothing here suggests itself"
-        print(f"    ! {field:30} mandatory and not mapped — {state}")
+        column, why, xql = result["recommended"][field]
+        print(f"    ! {field:30} mandatory and not mapped — recommend {column}")
+        print(f"      {'':30} {why}")
+        if xql:
+            print(f"      {'':30} {xql}")
     for column, counter in result["needs_decision"].items():
         print(f"    ? {column:30} tenant disagrees: {votes_text(counter)}")
     for column, near in result["candidates"].items():
@@ -823,20 +1436,46 @@ def print_summary(results: list[dict], undecided: dict[str, collections.Counter]
         f"{sum(len(r['proposals']) for r in gaps)} mappings\n"
     )
 
+    untagged = [r for r in results if r["unassessed"]]
+    if untagged:
+        print(
+            f"  with no ATT&CK tags         : {len(untagged)} "
+            f"({sum(1 for r in untagged if r['is_enabled'])} enabled) — fields required by tactic "
+            "or technique could not be assessed for them"
+        )
     lacking = [r for r in results if r["missing_mandatory"]]
     if lacking:
         print("mandatory fields not mapped:")
         per_field = collections.Counter(f for r in lacking for f in r["missing_mandatory"])
         for field, n in per_field.most_common():
             rules_ = [r for r in lacking if field in r["missing_mandatory"]]
-            fixable = sum(1 for r in rules_ if field in r["proposals"])
             live = sum(1 for r in rules_ if r["is_enabled"])
-            print(f"  {field:28} {n:>3} rule(s), {live} enabled; {fixable} have a proposal")
+            # A recommendation is a column the query has, or a name for one it lacks.
+            have = sum(
+                1 for r in rules_ if "the query already ends with" in r["recommended"][field][1]
+            )
+            proposed = sum(1 for r in rules_ if field in r["proposals"])
+            create = any("create it first" in r["recommended"][field][1] for r in rules_)
+            direct = sum(1 for r in rules_ if "no query change" in r["recommended"][field][1])
+            via_xdm = sum(1 for r in rules_ if "universal:" in r["recommended"][field][1])
+            known = sum(1 for r in rules_ if "add the XQL" in r["recommended"][field][1])
+            state = (
+                f"{proposed} proposed, {have + direct} mappable today "
+                f"({have} column in the query, {direct} field of the source), "
+                f"{via_xdm} universal through XDM, {known} need XQL we can suggest, "
+                f"{n - proposed - have - direct - via_xdm - known} need someone who knows the data"
+            )
+            if create:
+                state = f"FIELD DOES NOT EXIST, create it first; then {state}"
+            print(f"  {field:22} {n:>3} rule(s), {live} enabled; {state}")
         print(f"\n  rules missing at least one: {len(lacking)} of {len(results)}")
-        for r in sorted(lacking, key=lambda r: (-len(r["missing_mandatory"]), r["rule_id"])):
+        ordered = sorted(lacking, key=lambda r: (-len(r["missing_mandatory"]), r["rule_id"]))
+        for r in ordered[:SUMMARY_RULES]:
             state = "" if r["is_enabled"] else "  [disabled]"
             print(f"  {r['rule_id']:>5}  {r['name']}{state}")
             print(f"         {', '.join(r['missing_mandatory'])}")
+        if len(ordered) > SUMMARY_RULES:
+            print(f"  … and {len(ordered) - SUMMARY_RULES} more; --csv lists every rule and field")
         print()
 
     print("rules, most additions first:")
@@ -911,6 +1550,30 @@ def main() -> int:
     ap.add_argument("--csv", type=Path, metavar="PATH", help="write every mapping for review")
     ap.add_argument("--check-csv", type=Path, metavar="PATH", help="validate a reviewed CSV")
     ap.add_argument(
+        "--html",
+        type=Path,
+        metavar="PATH",
+        help="write the review as a page to open in a browser; exports the same CSV",
+    )
+    ap.add_argument(
+        "--xdm-coverage",
+        type=Path,
+        metavar="PATH",
+        help="what xdm_coverage.py measured; recommends the universal XDM path where it holds",
+    )
+    ap.add_argument(
+        "--attack-matrix",
+        action="store_true",
+        help="per ATT&CK tactic, the share of rules that already carry each mandatory field",
+    )
+    ap.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="PREFIX",
+        help="leave out rules whose name starts with this; repeatable, added to exclude_rules:",
+    )
+    ap.add_argument(
         "--require",
         action="append",
         default=[],
@@ -928,6 +1591,7 @@ def main() -> int:
     args = ap.parse_args()
 
     client = None
+    tenant = f"file: {args.from_file.name}" if args.from_file else ""
     if args.from_file:
         rules = json.loads(args.from_file.read_text(encoding="utf-8"))
         rules = rules.get("reply", rules) if isinstance(rules, dict) else rules
@@ -938,20 +1602,71 @@ def main() -> int:
         print(f"profile: {profile.name}\n", file=sys.stderr)
         client = CortexClient(profile, timeout=args.timeout)
         rules = fetch_rules(client)
+        tenant = profile.public_api_url
 
     catalog = load_catalog(args, client)
-    overrides, listed = load_convention(args.convention) if args.convention else (None, [])
-    mandatory = mandatory_fields(listed + args.require, catalog)
-    results, decided, undecided = audit(
-        rules, args.min_votes, args.min_share, overrides, catalog, mandatory
+    overrides, listed, excluded, families = (
+        load_convention(args.convention) if args.convention else (None, [], [], [])
     )
+    exclude = tuple(dict.fromkeys([*excluded, *args.exclude]))
+    mandatory = mandatory_fields(listed + args.require, catalog)
+    for need in mandatory:
+        if not need.exists:
+            near = catalog.close(need.field) if catalog else []
+            hint = f" Did you mean {', '.join(near)}?" if near else ""
+            print(
+                f"warning: mandatory field {need.field} ({need.label}) does not exist on the "
+                f"tenant. Every rule will be flagged until it is created.{hint}",
+                file=sys.stderr,
+            )
+    results, decided, undecided = audit(
+        rules,
+        args.min_votes,
+        args.min_share,
+        overrides,
+        catalog,
+        mandatory,
+        exclude,
+        families,
+        json.loads(args.xdm_coverage.expanduser().read_text(encoding="utf-8"))
+        if args.xdm_coverage
+        else None,
+    )
+    if exclude:
+        left_out = sum(1 for r in alert_rules(rules) if is_excluded(r, exclude))
+        print(
+            f"excluded: {left_out} rule(s) named {' or '.join(p + '…' for p in exclude)} "
+            "(not reported; their mappings still count as votes)\n",
+            file=sys.stderr,
+        )
 
     if args.emit_convention:
         emit_convention(decided, undecided)
         return 0
 
+    if args.attack_matrix:
+        if not mandatory:
+            ap.error("--attack-matrix measures mandatory fields; name some with --convention")
+        print_attack_matrix(*attack_matrix(rules, mandatory, families, exclude))
+        return 0
+
     if args.check_csv:
-        return check_csv(args.check_csv, rules, args.profile, catalog)
+        return check_csv(args.check_csv, rules, args.profile, catalog, families)
+
+    if args.html:
+        path = safe_csv_path(args.html)
+        _, matrix = attack_matrix(rules, mandatory, families, exclude) if mandatory else ([], {})
+        meta = {
+            "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "tenant": tenant,
+        }
+        write_review(path, review_data(results, rules, mandatory, matrix, meta))
+        print(f"wrote {len(results)} rules to {path}")
+        print(
+            "\nOpen it in a browser. It loads nothing from the network and never reaches the "
+            "tenant.\nExport approvals from the page, then --check-csv the file it downloads."
+        )
+        return 0
 
     if args.csv:
         path = safe_csv_path(args.csv)
@@ -966,7 +1681,15 @@ def main() -> int:
     if args.rule is not None:
         hit = next((r for r in results if str(r["rule_id"]) == str(args.rule)), None)
         if hit is None:
-            print(f"No alert-generating rule with rule_id {args.rule}.", file=sys.stderr)
+            named = next(
+                (r for r in alert_rules(rules) if str(r.get("rule_id")) == str(args.rule)), None
+            )
+            if named is not None:
+                print(
+                    f"Rule {args.rule} ({named.get('name')}) is excluded by name.", file=sys.stderr
+                )
+            else:
+                print(f"No alert-generating rule with rule_id {args.rule}.", file=sys.stderr)
             return 2
         source = next(r for r in alert_rules(rules) if str(r.get("rule_id")) == str(args.rule))
         print_rule(hit, source, args.profile)
