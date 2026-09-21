@@ -5,7 +5,10 @@
      repository: the data names rules, users and hosts. This file holds none.
 
      The page is a way to fill in the review, not a way to apply it. It never
-     talks to a tenant. "Export approvals" downloads a CSV in the audit's own
+     talks to a tenant. Every change is saved in the browser as it is made, under
+     the tenant's name and keyed by what a row is rather than where it sits, so a
+     closed tab loses nothing and a regenerated page picks the work back up.
+     "Save draft" / "Load draft" move the same thing through a file. "Export approvals" downloads a CSV in the audit's own
      format; that file goes through --check-csv and update_correlation.py --csv
      like one edited in a spreadsheet.
 
@@ -105,6 +108,8 @@
   .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--rule); padding: 10px 16px; z-index: 6; }
   .bar-in { max-width: 1180px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .bar-in .grow { flex: 1 1 200px; color: var(--ink-2); font-size: 13px; }
+  .saved { color: var(--muted); font-size: 12px; }
+  .saved.bad { color: var(--bad); font-weight: 600; }
   @media (max-width: 640px) { .row { grid-template-columns: 26px minmax(0,1fr); } .row .how { grid-column: 2; } .pills { grid-column: 1; grid-row: auto; justify-content: flex-start; } .rule > summary { grid-template-columns: minmax(0,1fr); } }
 </style>
 </head>
@@ -140,8 +145,11 @@
 </div>
 
 <div class="bar"><div class="bar-in">
-  <div class="grow" id="tally"></div>
+  <div class="grow"><div id="tally"></div><div class="saved" id="saved" role="status"></div></div>
   <button id="reset" type="button">Discard my changes</button>
+  <button id="load" type="button" title="Bring back changes from a saved draft file">Load draft</button>
+  <button id="draft" type="button" title="Download what has been changed so far, to carry on later or elsewhere">Save draft</button>
+  <input type="file" id="draft-file" accept=".json,application/json" hidden>
   <button class="primary" id="export" type="button">Export approvals (CSV)</button>
 </div></div>
 
@@ -155,12 +163,73 @@ const TEMPLATED = ["alert_name", "alert_description"];
 const VARIABLE = /\$\{?([A-Za-z_]\w*(?:\.\w+)*)\}?/g;
 const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 
-// ---- what the reviewer has changed, kept in this browser only ---------------
-const STORE = "rule-review:" + REVIEW.meta.tenant + ":" + REVIEW.meta.generated;
-let edits = {};
-try { edits = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (e) { edits = {}; }
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(edits)); } catch (e) { /* private window */ } };
-const key = (rule, i) => rule.id + "|" + i;
+// ---- what the reviewer has changed, saved in this browser as it is made ------
+// A change is keyed by what its row is, not where it sits, and stored under the
+// tenant alone: a page generated later finds it, and keeps what still applies.
+const EDITABLE = ["apply", "correction", "xql_column", "alert_field", "suggested_xql"];
+const KEYS = new Set();
+REVIEW.rules.forEach(r => {
+  const seen = {};
+  r.keys = r.rows.map(x => {
+    const sig = [r.id, x.status, x.alert_field, x.xql_column].join("|");
+    seen[sig] = (seen[sig] || 0) + 1;
+    const k = seen[sig] > 1 ? sig + "#" + seen[sig] : sig;
+    KEYS.add(k); return k;
+  });
+});
+// Stored or loaded edits are data from elsewhere: keep known rows and known keys.
+function adopt(found) {
+  const kept = {}; let dropped = 0;
+  Object.entries(found && typeof found === "object" ? found : {}).forEach(([k, v]) => {
+    const clean = {};
+    if (KEYS.has(k) && v && typeof v === "object")
+      EDITABLE.forEach(f => { if (f === "apply" ? v[f] === true : typeof v[f] === "string" && v[f] !== "") clean[f] = v[f]; });
+    if (Object.keys(clean).length) kept[k] = clean; else dropped++;
+  });
+  return { kept, dropped };
+}
+const STORE = "rule-review:" + REVIEW.meta.tenant;
+const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const said = (text, bad) => { $("saved").textContent = text; $("saved").classList.toggle("bad", !!bad); };
+let edits = {}, unsaved = false;
+function save() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({ generated: REVIEW.meta.generated, edits }));
+    unsaved = false; said(`Saved in this browser at ${clock()}. Closing the tab loses nothing.`);
+  } catch (e) {
+    unsaved = Object.keys(edits).length > 0;
+    said("This browser is not keeping changes (private window, or storage blocked) — use Save draft before closing.", true);
+  }
+}
+(function restore() {
+  let kept = null, legacy = null;
+  try {
+    kept = JSON.parse(localStorage.getItem(STORE) || "null");
+    // Pages written before drafts carried over kept one store per generation, keyed by row position.
+    legacy = JSON.parse(localStorage.getItem(STORE + ":" + REVIEW.meta.generated) || "null");
+  } catch (e) { /* unreadable: start clean */ }
+  if (kept && kept.edits) {
+    const got = adopt(kept.edits), n = Object.keys(got.kept).length;
+    edits = got.kept;
+    if (kept.generated !== REVIEW.meta.generated && (n || got.dropped)) {
+      save();
+      said(`${n} change(s) carried over from the review generated ${kept.generated}`
+        + (got.dropped ? `; ${got.dropped} no longer match a row and were left behind.` : "."));
+    } else if (n) said("Changes from earlier were restored from this browser.");
+  } else if (legacy) {
+    const found = {};
+    REVIEW.rules.forEach(r => r.keys.forEach((k, i) => { if (legacy[r.id + "|" + i]) found[k] = legacy[r.id + "|" + i]; }));
+    edits = adopt(found).kept;
+    if (Object.keys(edits).length) { save(); said("Changes from earlier were restored from this browser."); }
+  }
+  if (!$("saved").textContent) {
+    try { localStorage.setItem(STORE + ":probe", "1"); localStorage.removeItem(STORE + ":probe"); said("Changes are saved in this browser as you make them."); }
+    catch (e) { said("This browser is not keeping changes (private window, or storage blocked) — use Save draft before closing.", true); }
+  }
+})();
+// Only asked when the work exists nowhere but this tab.
+window.addEventListener("beforeunload", e => { if (unsaved) { e.preventDefault(); e.returnValue = ""; } });
+const key = (rule, i) => rule.keys[i];
 const edit = (rule, i) => edits[key(rule, i)] || {};
 function setEdit(rule, i, patch) {
   const next = { ...edit(rule, i), ...patch };
@@ -319,7 +388,7 @@ function tally() {
   let rows = 0; const rules = new Set();
   all.forEach(r => r.rows.forEach((_, i) => { if (approved(r, i)) { rows++; rules.add(r.id); } }));
   $("tally").textContent = rows ? `${rows} change(s) approved across ${rules.size} rule(s) — kept in this browser until exported.` : "Nothing approved yet. Open a rule, tick what should change.";
-  $("export").disabled = !rows; $("reset").disabled = !Object.keys(edits).length;
+  $("export").disabled = !rows; $("reset").disabled = $("draft").disabled = !Object.keys(edits).length;
 }
 
 $("rules").addEventListener("toggle", e => {
@@ -380,12 +449,35 @@ function exportRows() {
   }));
   return out;
 }
+function download(name, type, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 $("export").addEventListener("click", () => {
   const lines = [REVIEW.columns.join(",")].concat(exportRows().map(r => REVIEW.columns.map(c => cell(r[c])).join(",")));
-  const blob = new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = "rule-review-approvals.csv";
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  download("rule-review-approvals.csv", "text/csv;charset=utf-8", "﻿" + lines.join("\r\n") + "\r\n");
+});
+
+// ---- a draft on disk: the same edits, for another browser or another day -----
+$("draft").addEventListener("click", () => {
+  const draft = { kind: "rule-review-draft", tenant: REVIEW.meta.tenant, generated: REVIEW.meta.generated, saved: new Date().toISOString(), edits };
+  download("rule-review-draft.json", "application/json", JSON.stringify(draft, null, 1));
+  unsaved = false;
+});
+$("load").addEventListener("click", () => $("draft-file").click());
+$("draft-file").addEventListener("change", async e => {
+  const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+  let draft = null;
+  try { draft = JSON.parse(await file.text()); } catch (err) { /* told below */ }
+  if (!draft || draft.kind !== "rule-review-draft") { alert("That file is not a draft saved from this page."); return; }
+  if (draft.tenant !== REVIEW.meta.tenant && !confirm(`That draft was made for ${draft.tenant}, and this page is ${REVIEW.meta.tenant}. Load it anyway?`)) return;
+  const got = adopt(draft.edits), n = Object.keys(got.kept).length;
+  // Added to what is here; where both changed a row, the draft wins.
+  edits = { ...edits, ...got.kept };
+  save(); tally(); render();
+  const kept = $("saved").classList.contains("bad") ? "" : " Saved in this browser.";
+  said(`${n} change(s) loaded from ${file.name}` + (got.dropped ? `; ${got.dropped} no longer match a row and were left behind.` : ".") + kept, $("saved").classList.contains("bad"));
 });
 
 render(); tally();

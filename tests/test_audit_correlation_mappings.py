@@ -987,6 +987,15 @@ def test_the_template_has_one_token_and_loads_nothing_from_the_network():
         assert loads not in template, loads
 
 
+def test_a_reviewers_work_outlives_the_tab_and_the_next_generation():
+    """Edits are stored under the tenant, not the generation, so a regenerated
+    page finds them; and a draft can leave the browser as a file."""
+    template = acm.REVIEW_TEMPLATE.read_text(encoding="utf-8")
+    assert 'const STORE = "rule-review:" + REVIEW.meta.tenant;' in template
+    for control in ('id="draft"', 'id="load"', 'id="draft-file"', 'id="saved"', '"beforeunload"'):
+        assert control in template, control
+
+
 def test_the_page_is_refused_inside_the_repository():
     import pytest
 
