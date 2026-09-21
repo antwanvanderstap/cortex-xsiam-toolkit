@@ -230,6 +230,14 @@ tenant; what a reviewer decides is kept in that browser until **Export
 approvals** downloads it — as this CSV, approved rows only — and that file goes
 through ``--check-csv`` and ``update_correlation.py --csv`` like any other.
 
+A closed tab loses nothing: every change is saved in the browser as it is made,
+and the page says so (or says that it cannot, in a private window, and then
+asks before it is closed). The work is stored under the tenant and keyed by
+what a row is — rule, status, field, column — so a page generated later carries
+it over and names what no longer matches a row. **Save draft** and **Load
+draft** move the same thing through a JSON file, for another browser or
+machine; that file holds the reviewer's text, so keep it where the CSV is kept.
+
 What is in the repository is the framework:
 ``scripts/templates/mapping_review.html`` holds presentation and no data. What
 is generated holds rule names, users and hosts, so like the CSV it is refused
