@@ -483,6 +483,46 @@ def test_a_missing_mandatory_field_is_a_proposal_where_there_is_one_and_a_blank_
     assert proposed["reason"].startswith("mandatory; ")
 
 
+NATIVE_BACKED = Catalog.from_reply(
+    [
+        {
+            "id": "incident_hostname",
+            "cliName": "hostname",
+            "name": "Host Name",
+            "type": "shortText",
+            "associatedToAll": True,
+            "x2_fields": "agent_hostname",
+        }
+    ]
+)
+
+
+def test_a_field_the_platform_fills_natively_is_keyed_by_its_column():
+    """The console writes agent_hostname for Host Name, and shows a rule keyed
+    hostname the bare key."""
+    (need,) = acm.mandatory_fields(["Host Name"], NATIVE_BACKED)
+    assert (need.field, need.also, need.label) == ("agent_hostname", ("hostname",), "Host Name")
+
+
+def test_a_field_asked_for_by_label_keeps_the_conventions_spelling():
+    assert acm.mandatory_fields(["Hostname"], NATIVE_BACKED)[0].label == "Hostname"
+    assert acm.mandatory_fields(["hostname"], NATIVE_BACKED)[0].label == "Host Name"
+
+
+def test_a_rule_mapped_under_either_key_has_the_field():
+    (need,) = acm.mandatory_fields(["Host Name"], NATIVE_BACKED)
+    assert acm.maps(rule(1, {"agent_hostname": "h"}), need)
+    assert acm.maps(rule(1, {"hostname": "h"}), need)
+    assert not acm.maps(rule(1, {"hostname": ""}), need)
+    assert not acm.maps(rule(1, {"sourceaccount": "u"}), need)
+
+
+def test_a_column_named_after_a_natively_filled_field_is_proposed_under_the_column():
+    query = ENRICHED + '| alter Host_Name = "x"\n'
+    proposals = audited([rule(1, {}, query=query)], 1, catalog=NATIVE_BACKED)["proposals"]
+    assert proposals["agent_hostname"][0] == "Host_Name" and "hostname" not in proposals
+
+
 def test_a_mandatory_field_the_tenant_does_not_have_is_kept_and_marked():
     needs = acm.mandatory_fields(["Vault Name", "username", " username "], CATALOG)
     assert [(n.field, n.exists, n.column) for n in needs] == [

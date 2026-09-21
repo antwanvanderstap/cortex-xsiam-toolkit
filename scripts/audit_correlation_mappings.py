@@ -77,6 +77,12 @@ convention file, by machine name or by the name the console shows::
 
 ``config/correlation_convention.yaml`` is the list this tenant is held to.
 
+A field the platform fills from a native column is mapped under the column's
+name, not its machine name: Host Name is ``agent_hostname``, User name is
+``actor_effective_username``. That is the key the console writes, and a rule
+keyed ``hostname`` shows the bare key in the rule editor instead of the label.
+A rule already mapped under either key counts as having the field.
+
 A rule that does not map one is flagged: in the summary, by field and by rule;
 under ``--rule``; and in the CSV. There, a field the audit can propose a column
 for is a ``proposed`` row marked mandatory; one it cannot is a ``missing`` row,
@@ -343,6 +349,11 @@ def mapped_pairs(rule: dict) -> dict[str, str]:
     return {f: c for f, c in (rule.get("alert_fields") or {}).items() if isinstance(c, str) and c}
 
 
+def maps(rule: dict, need: Requirement) -> bool:
+    """Does the rule map this field, under the key the console writes or the machine name?"""
+    return any(name in mapped_pairs(rule) for name in (need.field, *need.also))
+
+
 def tally(rules: list[dict]) -> tuple[dict[str, collections.Counter], set[str]]:
     """Every existing mapping as a vote: normalised column -> field -> rules."""
     votes: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
@@ -390,6 +401,12 @@ class Requirement:
     ``column`` is the name to give the column when the query has nothing that
     will do. ``look_for`` is what an existing column is called when it will:
     names, most preferred first, compared with case and punctuation removed.
+
+    ``field`` is the key a rule's ``alert_fields`` takes. For a field the
+    platform fills from a native column that is the column's name, not the
+    machine name: the console writes ``agent_hostname`` for Host Name and shows
+    a rule keyed ``hostname`` the bare key, as a field it does not know.
+    ``also`` is the machine name such a rule may carry already.
     """
 
     field: str
@@ -399,6 +416,7 @@ class Requirement:
     exists: bool = True
     tactics: tuple[str, ...] = ()
     techniques: tuple[str, ...] = ()
+    also: tuple[str, ...] = ()
 
     @property
     def conditional(self) -> bool:
@@ -468,8 +486,11 @@ def mandatory_fields(named: list, catalog: Catalog | None) -> tuple[Requirement,
             hit = catalog.fields.get(asked) or next(
                 (f for f in catalog.fields.values() if norm(f.name) == norm(asked)), None
             )
-        field = hit.cli_name if hit else (asked if is_native(asked) else norm(asked))
-        label = (hit.name if hit else "") or str(spec.get("label") or asked)
+        field = hit.rule_key if hit else (asked if is_native(asked) else norm(asked))
+        # Asked for by label, the convention's spelling stands: "Host Name",
+        # where the tenant's definition happens to say "Hostname".
+        by_label = bool(hit) and asked != hit.cli_name and norm(asked) == norm(hit.name)
+        label = (hit.name if hit and not by_label else "") or str(spec.get("label") or asked)
         look_for = spec.get("look_for") or []
         if isinstance(look_for, str):
             look_for = [look_for]
@@ -481,6 +502,7 @@ def mandatory_fields(named: list, catalog: Catalog | None) -> tuple[Requirement,
             Requirement(
                 field=field,
                 label=label,
+                also=(hit.cli_name,) if hit and hit.native else (),
                 column=str(spec.get("column") or default_column(label)),
                 look_for=tuple(look_for),
                 exists=bool(hit) or catalog is None or is_native(asked),
@@ -599,7 +621,7 @@ def family_expression(families: list[dict], rule: dict, need: Requirement) -> tu
         if not any(fnmatch.fnmatch(f"{kind}:{name}".lower(), m.lower()) for m in family["match"]):
             continue
         for key, expression in family["columns"].items():
-            if norm(key) in (norm(need.field), norm(need.label)) and expression:
+            if norm(key) in map(norm, (need.field, need.label, *need.also)) and expression:
                 return str(expression), family["name"]
     return "", ""
 
@@ -616,7 +638,7 @@ def source_expression(
     """
     _, name = source_of(rule.get("xql_query") or "")
     mined = ("", "", 0)
-    for wanted in (need.column, need.field, *need.look_for):
+    for wanted in (need.column, need.field, *need.also, *need.look_for):
         seen = learned.get(name, {}).get(norm(wanted))
         if seen:
             expression, count = seen.most_common(1)[0]
@@ -649,7 +671,9 @@ def universal_path(families: list[dict], need: Requirement) -> str:
         if not any(m.lower().startswith("datamodel:") for m in family["match"]):
             continue
         for key, path in family["columns"].items():
-            if norm(key) in (norm(need.field), norm(need.label)) and str(path).startswith("xdm."):
+            if norm(key) in map(norm, (need.field, need.label, *need.also)) and str(
+                path
+            ).startswith("xdm."):
                 return str(path)
     return ""
 
@@ -693,7 +717,7 @@ def recommend(
             if norm(token) not in dropped
         ]
     by_norm = {norm(c): c for c in reversed(available)}
-    for wanted in (need.column, need.field, *need.look_for):
+    for wanted in (need.column, need.field, *need.also, *need.look_for):
         hit = by_norm.get(norm(wanted))
         if hit:
             return (
@@ -808,7 +832,7 @@ def audit_rule(
             needs_decision[column] = undecided[key]
             continue
         elif catalog and catalog.exact(column):
-            field = catalog.exact(column).cli_name
+            field = catalog.exact(column).rule_key
             why = "alert field of this name; no rule maps it yet"
         else:
             if catalog:
@@ -836,9 +860,7 @@ def audit_rule(
     needs = [
         need
         for need in as_requirements(mandatory)
-        if applies(need, rule)
-        and need.field not in mapped_pairs(rule)
-        and not (auto and is_native(need.field))
+        if applies(need, rule) and not maps(rule, need) and not (auto and is_native(need.field))
     ]
     missing = [need.field for need in needs]
     recommended = {
@@ -907,7 +929,7 @@ def audit(
 
 def carries(rule: dict, need: Requirement, learned: dict, families: list[dict]) -> bool:
     """Does the rule already hold this value — mapped, or mappable with no query change?"""
-    if need.field in mapped_pairs(rule):
+    if maps(rule, need):
         return True
     _, why, xql = recommend(rule, need, learned, families)
     return not xql and "needs someone" not in why
