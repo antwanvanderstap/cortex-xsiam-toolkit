@@ -98,14 +98,18 @@ mandatory:
       - dst_ip
       - destIP
 
-  - field: Local Host
-    column: Local_Host
-    description: The host the activity came from. Set by correlation rules.
-    look_for:
-      - sourceHostname
-      - source_hostname
-      - sourceHost
-      - srcHost
+  # Off for now (2026-09-21): Local Host, Targeted User and Vault Name. No
+  # playbook or automation reads them and no rule fills them yet
+  # (audit_field_consumers.py). Uncomment an entry to require it again; their
+  # rows under sources: are kept, and unused meanwhile.
+  # - field: Local Host
+  #   column: Local_Host
+  #   description: The host the activity came from. Set by correlation rules.
+  #   look_for:
+  #     - sourceHostname
+  #     - source_hostname
+  #     - sourceHost
+  #     - srcHost
 
   - field: Remote Host
     column: Remote_Host
@@ -117,48 +121,48 @@ mandatory:
       - dhost
       - action_external_hostname
 
-  - field: Targeted User
-    column: Targeted_User
-    description: The account the activity was aimed at, as distinct from the user who acted. Set by correlation rules.
-    when:
-      techniques:
-        - T1098 - Account Manipulation
-        - T1110 - Brute Force
-        - T1136 - Create Account
-        - T1531 - Account Access Removal
-        - T1556 - Modify Authentication Process
-    look_for:
-      - TargetUserName
-      - destinationAccount
-      - dst_user
-      - TargetOutboundUserName
+  # - field: Targeted User
+  #   column: Targeted_User
+  #   description: The account the activity was aimed at, as distinct from the user who acted. Set by correlation rules.
+  #   when:
+  #     techniques:
+  #       - T1098 - Account Manipulation
+  #       - T1110 - Brute Force
+  #       - T1136 - Create Account
+  #       - T1531 - Account Access Removal
+  #       - T1556 - Modify Authentication Process
+  #   look_for:
+  #     - TargetUserName
+  #     - destinationAccount
+  #     - dst_user
+  #     - TargetOutboundUserName
 
-  - field: Vault Name
-    column: Vault_Name
-    description: The credential vault or safe the activity touched. Set by correlation rules.
-    when:
-      techniques:
-        - T1552 - Unsecured Credentials
-        - T1555 - Credentials from Password Stores
-    look_for:
-      - Safe_Name
+  # - field: Vault Name
+  #   column: Vault_Name
+  #   description: The credential vault or safe the activity touched. Set by correlation rules.
+  #   when:
+  #     techniques:
+  #       - T1552 - Unsecured Credentials
+  #       - T1555 - Credentials from Password Stores
+  #   look_for:
+  #     - Safe_Name
 
-# sources: fields known to hold a mandatory value on a source, for rules where
-# no sibling rule on the same source already computes it. How the tenant's own
-# rules compute a column is always asked first — 26 rules read the GCP account
-# from protoPayload -> authenticationInfo.principalEmail, and that is what a GCP
-# rule lacking it is told. This table is for what is left.
-#
-#   match    kind:name of what the query reads, with * as a wildcard —
-#            preset:xdr_process, dataset:xdr_data, datamodel:*
-#   columns  mandatory field (machine or console name) -> XQL expression
-#
-# A bare field is mapped directly where nothing has replaced the source's
-# columns — no query change. Anything else, or any query with a comp or a plain
-# fields stage, gets an `| alter` suggested, placed by the query's shape.
-#
-# Endpoint presets carry the agent's identity on every row; only network
-# activity carries a remote side, so those are listed for it alone.
+  # sources: fields known to hold a mandatory value on a source, for rules where
+  # no sibling rule on the same source already computes it. How the tenant's own
+  # rules compute a column is always asked first — 26 rules read the GCP account
+  # from protoPayload -> authenticationInfo.principalEmail, and that is what a GCP
+  # rule lacking it is told. This table is for what is left.
+  # 
+  #   match    kind:name of what the query reads, with * as a wildcard —
+  #            preset:xdr_process, dataset:xdr_data, datamodel:*
+  #   columns  mandatory field (machine or console name) -> XQL expression
+  # 
+  # A bare field is mapped directly where nothing has replaced the source's
+  # columns — no query change. Anything else, or any query with a comp or a plain
+  # fields stage, gets an `| alter` suggested, placed by the query's shape.
+  # 
+  # Endpoint presets carry the agent's identity on every row; only network
+  # activity carries a remote side, so those are listed for it alone.
 sources:
   - name: XDR network activity
     match: ["preset:network_story", "preset:xdr_network*", "dataset:xdr_data"]
