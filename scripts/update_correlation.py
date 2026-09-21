@@ -28,6 +28,10 @@
         --add-mapping destinationtla=destinationTLA \
         --add-mapping destinationenvironment=destinationENV
 
+    # map a column onto a field named as the console names it, replacing what
+    # the rule maps there today
+    python scripts/update_correlation.py --rule 1766 --set-mapping 'Host Name=email'
+
     # a mapping keyed by machine name shows as a bare key in the rule editor;
     # move it to the native column the console writes, and it shows as Host Name
     python scripts/update_correlation.py --rule 1766 --rekey-mapping hostname=agent_hostname
@@ -157,7 +161,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from xsoar_dev.alert_fields import Catalog  # noqa: E402
+from xsoar_dev.alert_fields import Catalog, is_native  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
 from xsoar_dev.xql import XqlError, run_query  # noqa: E402
@@ -479,6 +483,44 @@ def set_name(key: str, text: str) -> str:
     return cleaned
 
 
+def tenant_catalog(client: CortexClient, cache: dict | None) -> Catalog | None:
+    """The tenant's alert fields, read once per run; None, out loud, if they cannot be."""
+    cache = cache if cache is not None else {}
+    if "catalog" not in cache:
+        try:
+            cache["catalog"] = Catalog.fetch(client)
+        except (CortexApiError, ValueError) as exc:
+            print(f"alert-field catalog unavailable ({exc}); field names not checked\n")
+            cache["catalog"] = None
+    return cache["catalog"]
+
+
+def set_mappings(alert_fields: dict | None, pairs: list[str], catalog: Catalog | None) -> dict:
+    """The rule's alert_fields with ``field=column`` set, whatever was there.
+
+    The field is named as the console names it (``Host Name``) or by machine
+    name, and goes in under the key the console writes — ``agent_hostname``.
+    The same field under its other key is taken out: two keys for one field is
+    two columns for one value, and which lands is the platform's business.
+    """
+    current = dict(alert_fields or {})
+    for pair in pairs:
+        asked, sep, column = pair.rpartition("=")
+        asked, column = asked.strip(), column.strip()
+        if not sep or not asked or not column:
+            raise Refused(f"--set-mapping takes FIELD=COLUMN, got {pair!r}")
+        hit = catalog.named(asked) if catalog and not is_native(asked) else None
+        # Without a catalog a machine name is taken on trust; a label cannot be.
+        unknown = hit is None and not is_native(asked)
+        if unknown and (catalog or not re.fullmatch(r"[a-z0-9]+", asked)):
+            raise Refused(f"no alert field named {asked!r} on the tenant.")
+        key = hit.rule_key if hit else asked
+        if hit and hit.cli_name != key:
+            current.pop(hit.cli_name, None)
+        current[key] = column
+    return current
+
+
 def check_fields(
     client: CortexClient, before: dict | None, after: dict, cache: dict | None = None
 ) -> None:
@@ -490,14 +532,7 @@ def check_fields(
     on a typo, not a permission.
     """
     added = [field for field in after if field not in (before or {})]
-    cache = cache if cache is not None else {}
-    if "catalog" not in cache:
-        try:
-            cache["catalog"] = Catalog.fetch(client)
-        except (CortexApiError, ValueError) as exc:
-            print(f"alert-field catalog unavailable ({exc}); field names not checked\n")
-            cache["catalog"] = None
-    catalog = cache["catalog"]
+    catalog = tenant_catalog(client, cache)
     if catalog is None:
         return
     for field in added:
@@ -634,9 +669,12 @@ def build_update(
     updated["xql_query"] = new_query
 
     pairs = args.add_mapping + changes.get("mappings", [])
-    if pairs or args.rekey_mapping:
+    if pairs or args.rekey_mapping or args.set_mapping:
         rekeyed = rekey_mappings(rule.get("alert_fields"), args.rekey_mapping)
-        updated["alert_fields"] = add_mappings(rekeyed, pairs)
+        fields = add_mappings(rekeyed, pairs)
+        if args.set_mapping:
+            fields = set_mappings(fields, args.set_mapping, tenant_catalog(client, cache))
+        updated["alert_fields"] = fields
         if not args.no_field_check:
             check_fields(client, rule.get("alert_fields"), updated["alert_fields"], cache)
 
@@ -861,6 +899,14 @@ def main() -> int:
         help="map a query column onto an alert field the rule does not map yet; repeatable",
     )
     edit.add_argument(
+        "--set-mapping",
+        action="append",
+        default=[],
+        metavar="FIELD=COLUMN",
+        help="map a column onto an alert field, replacing what the rule maps there; the field "
+        "by the console's name ('Host Name') or machine name; repeatable",
+    )
+    edit.add_argument(
         "--rekey-mapping",
         action="append",
         default=[],
@@ -955,6 +1001,7 @@ def main() -> int:
             "set_query_file",
             "add_mapping",
             "rekey_mapping",
+            "set_mapping",
             "set_name",
             "set_alert_name",
             "set_description",

@@ -25,6 +25,8 @@ from datetime import date, timedelta
 import pytest
 import update_correlation as uc
 
+from xsoar_dev.alert_fields import Catalog
+
 # Rule 227's shape, trimmed to the parts that decide behaviour: an enrichment
 # section, a tuning section, and an aggregation introduced by its own comment.
 QUERY = """dataset = microsoft_windows_raw
@@ -459,6 +461,41 @@ def test_a_rekey_that_would_lose_a_mapping_is_refused():
         uc.rekey_mappings({"hostname": "a"}, ["hostname"])
 
 
+# a mapping set by the name the console shows
+
+LABELLED = Catalog.from_reply(
+    [
+        {
+            "id": "incident_hostname",
+            "cliName": "hostname",
+            "name": "Hostname",
+            "type": "shortText",
+            "x2_fields": "agent_hostname",
+        },
+        {"id": "incident_vaultname", "cliName": "vaultname", "name": "Vault Name"},
+    ]
+)
+
+
+def test_a_field_named_as_the_console_names_it_is_set_under_the_key_the_console_writes():
+    before = {"agent_hostname": "Host_Name", "sourceaccount": "user"}
+    after = uc.set_mappings(before, ["Host Name=email", "Vault Name=safe"], LABELLED)
+    assert after == {"agent_hostname": "email", "sourceaccount": "user", "vaultname": "safe"}
+
+
+def test_setting_a_field_takes_out_its_machine_name_key():
+    after = uc.set_mappings({"hostname": "Host_Name"}, ["hostname=email"], LABELLED)
+    assert after == {"agent_hostname": "email"}
+
+
+def test_a_field_the_tenant_does_not_have_is_not_set():
+    with pytest.raises(uc.Refused, match="no alert field named 'Host Nmae'"):
+        uc.set_mappings({}, ["Host Nmae=email"], LABELLED)
+    with pytest.raises(uc.Refused, match="FIELD=COLUMN"):
+        uc.set_mappings({}, ["Host Name"], LABELLED)
+    assert uc.set_mappings({}, ["agent_hostname=email"], None) == {"agent_hostname": "email"}
+
+
 # corrections to the rule itself, from the CSV
 
 CSV_V2 = (
@@ -478,6 +515,7 @@ def flags(**given):
         "add_filter": None,
         "add_mapping": [],
         "rekey_mapping": [],
+        "set_mapping": [],
         "no_field_check": True,
         "enable": False,
         "disable": False,
