@@ -28,6 +28,10 @@
         --add-mapping destinationtla=destinationTLA \
         --add-mapping destinationenvironment=destinationENV
 
+    # a mapping keyed by machine name shows as a bare key in the rule editor;
+    # move it to the native column the console writes, and it shows as Host Name
+    python scripts/update_correlation.py --rule 1766 --rekey-mapping hostname=agent_hostname
+
     # fix a spelling error in the rule's name, and in the name its alerts carry
     python scripts/update_correlation.py --rule 1792 \
         --set-name 'KB SIEM TEST - Suspicious Credential Retrieval' \
@@ -434,6 +438,31 @@ def add_mappings(alert_fields: dict | None, pairs: list[str]) -> dict:
     return merged
 
 
+def rekey_mappings(alert_fields: dict | None, pairs: list[str]) -> dict:
+    """The rule's alert_fields with a mapping moved to another key, its column kept.
+
+    For a rule keyed by a field's machine name where the console writes the
+    native column (``hostname`` for ``agent_hostname``): the rule editor shows
+    the first as a bare key and the second as Host Name. The order of the keys
+    is kept, so the diff is the one line.
+    """
+    current = dict(alert_fields or {})
+    for pair in pairs:
+        old, sep, new = pair.partition("=")
+        old, new = old.strip(), new.strip()
+        if not sep or not old or not new or old == new:
+            raise Refused(f"--rekey-mapping takes OLD=NEW, got {pair!r}")
+        if old not in current:
+            raise Refused(f"the rule maps nothing under {old}.")
+        if current.get(new):
+            raise Refused(
+                f"{new} is already mapped to {current[new]!r}; {old} would be lost in it."
+            )
+        current.pop(new, None)
+        current = {(new if key == old else key): column for key, column in current.items()}
+    return current
+
+
 def set_name(key: str, text: str) -> str:
     """A name or description, refused if blank; a name also if it breaks a line.
 
@@ -605,8 +634,9 @@ def build_update(
     updated["xql_query"] = new_query
 
     pairs = args.add_mapping + changes.get("mappings", [])
-    if pairs:
-        updated["alert_fields"] = add_mappings(rule.get("alert_fields"), pairs)
+    if pairs or args.rekey_mapping:
+        rekeyed = rekey_mappings(rule.get("alert_fields"), args.rekey_mapping)
+        updated["alert_fields"] = add_mappings(rekeyed, pairs)
         if not args.no_field_check:
             check_fields(client, rule.get("alert_fields"), updated["alert_fields"], cache)
 
@@ -679,6 +709,9 @@ def show_change(
     before = rule.get("alert_fields") or {}
     if (updated.get("alert_fields") or {}) != before:
         print("===== alert_fields =====")
+        for field, column in before.items():
+            if field not in updated["alert_fields"]:
+                print(f"- {field} <- {column}")
         for field, column in updated["alert_fields"].items():
             mark = " " if before.get(field) == column else "+"
             print(f"{mark} {field} <- {column}")
@@ -828,6 +861,14 @@ def main() -> int:
         help="map a query column onto an alert field the rule does not map yet; repeatable",
     )
     edit.add_argument(
+        "--rekey-mapping",
+        action="append",
+        default=[],
+        metavar="OLD=NEW",
+        help="move a mapping to another key, keeping its column "
+        "(hostname=agent_hostname: the key the console writes); repeatable",
+    )
+    edit.add_argument(
         "--csv",
         "--mappings-csv",
         dest="csv",
@@ -913,6 +954,7 @@ def main() -> int:
             "add_filter",
             "set_query_file",
             "add_mapping",
+            "rekey_mapping",
             "set_name",
             "set_alert_name",
             "set_description",

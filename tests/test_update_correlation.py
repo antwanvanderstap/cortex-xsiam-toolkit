@@ -437,6 +437,28 @@ def test_a_rename_the_tenant_did_not_keep_is_not_verified():
 
 
 # --------------------------------------------------------------------------
+# a mapping moved to the key the console writes
+
+
+def test_a_rekeyed_mapping_keeps_its_column_and_its_place():
+    before = {"localip": "source_ip", "hostname": "email", "eventaction": "subtype"}
+    after = uc.rekey_mappings(before, ["hostname=agent_hostname"])
+    assert list(after.items()) == [
+        ("localip", "source_ip"),
+        ("agent_hostname", "email"),
+        ("eventaction", "subtype"),
+    ]
+
+
+def test_a_rekey_that_would_lose_a_mapping_is_refused():
+    with pytest.raises(uc.Refused, match="already mapped"):
+        uc.rekey_mappings({"hostname": "a", "agent_hostname": "b"}, ["hostname=agent_hostname"])
+    with pytest.raises(uc.Refused, match="maps nothing under"):
+        uc.rekey_mappings({"username": "a"}, ["hostname=agent_hostname"])
+    with pytest.raises(uc.Refused, match="OLD=NEW"):
+        uc.rekey_mappings({"hostname": "a"}, ["hostname"])
+
+
 # corrections to the rule itself, from the CSV
 
 CSV_V2 = (
@@ -455,6 +477,7 @@ def flags(**given):
         "set_query_file": None,
         "add_filter": None,
         "add_mapping": [],
+        "rekey_mapping": [],
         "no_field_check": True,
         "enable": False,
         "disable": False,
