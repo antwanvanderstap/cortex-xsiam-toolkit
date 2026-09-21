@@ -128,6 +128,8 @@ class AlertField:
     associated_to_all: bool
     pack: str
     alias_to: str
+    # The native XDR column the platform fills this field from, if it does.
+    native: str = ""
 
     @property
     def proposable(self) -> bool:
@@ -175,6 +177,7 @@ class Catalog:
                     associated_to_all=bool(raw.get("associatedToAll")),
                     pack=raw.get("packID") or "",
                     alias_to=raw.get("aliasTo") or "",
+                    native=raw.get("x2_fields") or "",
                 )
             )
         return cls(fields)
@@ -201,6 +204,23 @@ class Catalog:
             or self.fields.get(key)
             or next((f for f in self.fields.values() if norm(f.name) == key), None)
         )
+
+    def canonical(self, name: str) -> str:
+        """The field a name ends up on: through an alias, or from a native column.
+
+        ``sourceip`` is an alias of ``localip`` and ``action_local_ip`` is the
+        column ``localip`` is filled from, so a rule mapping any of the three
+        and a playbook reading any of them are talking about one value. A name
+        that is none of these comes back as it was, lowercased.
+        """
+        if is_native(name):
+            return next((f.cli_name for f in self.fields.values() if f.native == name), name)
+        seen = set()
+        current = name if name in self.fields else name.lower()
+        while current in self.fields and self.fields[current].alias_to and current not in seen:
+            seen.add(current)
+            current = self.fields[current].alias_to
+        return current
 
     def exact(self, column: str) -> AlertField | None:
         """The proposable field this column is named after, if there is one."""
