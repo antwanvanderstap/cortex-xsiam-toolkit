@@ -200,9 +200,9 @@ tools:
     script: scripts/update_correlation.py
     group: Rules and datasets
     radius: write
-    purpose: Change a deployed correlation rule by round-trip — XQL, alert-field mappings, names, enabled — one rule or a reviewed CSV of them, each rule found by the name the CSV carries.
+    purpose: Change a deployed correlation rule by round-trip — XQL, alert-field mappings, names, enabled — one rule or a reviewed CSV of them, each rule found by the name the CSV carries; put a rule back from the backup a commit wrote.
     call: make correlation-edit ARGS="--rule 227 --show"
-    warn: <b>--commit writes detection content.</b> Dry run by default; a CSV that carries XQL is refused without --allow-xql; a commit on a production-looking profile asks for the rule count to be typed back.
+    warn: <b>--commit writes detection content.</b> Dry run by default; every commit backs the rule up first and prints the --restore that undoes it; a CSV that carries XQL is refused without --allow-xql; a commit on a production-looking profile asks for the rule count to be typed back.
 
   - id: sync_correlation.py
     script: scripts/sync_correlation.py
@@ -219,6 +219,22 @@ tools:
     purpose: Find the alert-field mappings correlation rules are missing, flag unmapped mandatory fields with a column the query already provides — or say that it provides none — and export a CSV stakeholders review and correct.
     call: make correlation-mappings ARGS="--rule 565"
     warn: Proposes additions only, never a change to a query, and never writes to the tenant. The CSV holds rule names and is refused inside the repository.
+
+  - id: create_alert_fields.py
+    script: scripts/create_alert_fields.py
+    group: Rules and datasets
+    radius: write
+    purpose: Create the alert fields the convention's mandatory list names and the tenant lacks, and change the name the console shows for a field (--rename "Hostname=Host Name"); the machine name never changes.
+    call: make alert-fields ARGS=--commit
+    warn: <b>--commit writes tenant-wide field definitions.</b> Only ever new fields, or a display name; verified by re-reading the catalog. A Core pack field renamed is held as modified content, and a pack update may put the old name back.
+
+  - id: audit_field_consumers.py
+    script: scripts/audit_field_consumers.py
+    group: Rules and datasets
+    radius: read
+    purpose: Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — is the mandatory list the list anything reads?
+    call: make field-consumers PROFILES="default xsoar-prod"
+    warn: Reads only; one request per automation. --csv and --save-dir write outside the repo.
 
   - id: xdm_coverage.py
     script: scripts/xdm_coverage.py

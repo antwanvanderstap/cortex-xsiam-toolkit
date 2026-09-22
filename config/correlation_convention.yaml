@@ -51,7 +51,7 @@ exclude_rules:
   - RQ
 
 mandatory:
-  - field: User name
+  - field: User Name
     column: User_Name
     look_for:
       - sourceAccount
@@ -172,7 +172,7 @@ sources:
   - name: XDR network activity
     match: ["preset:network_story", "preset:xdr_network*", "dataset:xdr_data"]
     columns:
-      User name: actor_effective_username
+      User Name: actor_effective_username
       Host Name: agent_hostname
       Local Host: agent_hostname
       Local IP: action_local_ip
@@ -182,7 +182,7 @@ sources:
   - name: XDR endpoint data
     match: ["preset:xdr_*"]
     columns:
-      User name: actor_effective_username
+      User Name: actor_effective_username
       Host Name: agent_hostname
       Local Host: agent_hostname
       Local IP: agent_ip_addresses
@@ -190,7 +190,7 @@ sources:
   - name: the XDM datamodel
     match: ["datamodel:*"]
     columns:
-      User name: xdm.source.user.username
+      User Name: xdm.source.user.username
       Host Name: xdm.source.host.hostname
       Local Host: xdm.source.host.hostname
       Local IP: xdm.source.ipv4

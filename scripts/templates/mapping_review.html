@@ -245,7 +245,7 @@ REVIEW.rules.forEach(r => {
   r.missing = r.rows.filter(x => x.status === "missing" || (x.status === "proposed" && /^mandatory/.test(x.reason)));
   r.unserved = r.rows.filter(x => x.status === "missing" && !x.recommended);
   r.text = [r.id, r.name, r.dataset, r.tactics.join(" "), r.techniques.join(" "),
-            ...r.rows.map(x => [x.alert_field, x.xql_column, x.recommended].join(" "))].join(" ").toLowerCase();
+            ...r.rows.map(x => [x.alert_field, label(x.alert_field), x.xql_column, x.recommended].join(" "))].join(" ").toLowerCase();
 });
 
 // ---- header ----------------------------------------------------------------
@@ -258,14 +258,19 @@ $("stats").innerHTML = [
 ].map(([n, l]) => `<div class="stat"><b>${n}</b><span>${esc(l)}</span></div>`).join("")
   + `<div class="stat"><b class="mono" style="font-size:13px;font-weight:500">${esc(REVIEW.meta.generated)}</b><span>${esc(REVIEW.meta.tenant)}</span></div>`;
 
+// A field is shown by the name the console shows, and its key is kept in small
+// print: the key is what the CSV carries and the rule stores.
+const LABELS = REVIEW.labels || {};
+const label = key => LABELS[key] || key;
 function options(select, label, values) {
-  select.innerHTML = `<option value="">${esc(label)}</option>` + values.map(v => `<option>${esc(v)}</option>`).join("");
+  select.innerHTML = `<option value="">${esc(label)}</option>`
+    + values.map(v => Array.isArray(v) ? `<option value="${esc(v[0])}">${esc(v[1])}</option>` : `<option>${esc(v)}</option>`).join("");
 }
 const uniq = list => [...new Set(list)].sort();
 options($("f-owner"), "any owner", uniq(all.map(r => r.owner)));
 options($("f-tactic"), "any tactic", uniq(all.flatMap(r => r.tactics)).concat("(no ATT&CK tags)"));
 options($("f-dataset"), "any dataset", uniq(all.map(r => r.dataset).filter(Boolean)));
-options($("f-field"), "missing any field", REVIEW.fields.map(f => f.field));
+options($("f-field"), "missing any field", REVIEW.fields.map(f => [f.field, f.label]));
 
 // ---- the ATT&CK matrix -----------------------------------------------------
 if (REVIEW.fields.length && Object.keys(REVIEW.matrix).length) {
@@ -321,8 +326,10 @@ function mappingRow(rule, row, i) {
   // is not changed by this review; the reason says so, for whoever owns it.
   const later = row.status === "missing" && !row.recommended
     ? `<div class="vars"><span class="bad">No suitable column in the query.</span> Left for later; approving needs a column the query ends with.</div>` : "";
-  return `<div class="row">${checkbox(rule, i, row.alert_field || row.xql_column)}
-    <div class="what">${esc(row.alert_field || "—")}<small>${esc(row.status)}</small></div>
+  const shown = row.alert_field ? label(row.alert_field) : "—";
+  const key = row.alert_field && shown !== row.alert_field ? ` · ${esc(row.alert_field)}` : "";
+  return `<div class="row">${checkbox(rule, i, shown)}
+    <div class="what">${esc(shown)}<small>${esc(row.status)}${key}</small></div>
     <div class="how"><div class="inline">${fieldBox}<span class="mono">←</span>
       <input type="text" data-r="${rule.id}" data-i="${i}" data-k="xql_column" placeholder="query column" value="${esc(column)}">${use}</div>
       <div class="why">${esc(row.reason)}</div>${later}</div></div>`;
@@ -341,7 +348,7 @@ function body(rule) {
     + block("Columns waiting on a decision — name the field", undecided, mappingRow)
     + block("About the rule", about, aboutRow)
     + (mapped.length ? `<div class="sec">Mapped today — context, never changed from here</div><div class="mapped">`
-        + mapped.map(([row]) => `<span>${esc(row.alert_field)}</span><span>← ${esc(row.xql_column)}</span>`).join("") + "</div>" : "");
+        + mapped.map(([row]) => `<span title="${esc(row.alert_field)}">${esc(label(row.alert_field))}</span><span>← ${esc(row.xql_column)}</span>`).join("") + "</div>" : "");
 }
 
 function card(rule) {

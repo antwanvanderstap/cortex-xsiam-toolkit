@@ -43,6 +43,10 @@
         --set-name 'KB SIEM TEST - Suspicious Credential Retrieval' \
         --set-alert-name 'KB SIEM TEST - Suspicious Credential Retrieval'
 
+    # put a rule back as it was before a commit, from the backup that commit wrote
+    python scripts/update_correlation.py --profile xsiam_dev \
+        --restore ~/xsiam/output/correlation_34_xsiam_dev_20260922T081500.json --commit
+
     # find out whether this tenant exposes a write endpoint at all
     python scripts/update_correlation.py --probe
 
@@ -90,6 +94,11 @@ than a lookup row:
   asks for the rule id to be typed back.
 * **Backup first.** A commit writes the rule as it currently stands to
   ``~/xsiam/output`` before touching it, so there is something to restore from.
+  ``--restore FILE`` writes that backup back over the rule, whole: the diff
+  against the rule as it is now is shown, nothing is sent without
+  ``--commit``, and the write is backed up and verified like any other. The
+  file names the profile it was taken on, and a restore onto another profile
+  is refused — a rule's id means a different rule on a different tenant.
 * **Verified after.** The rule is re-read and the query compared against what
   was sent. A 200 means the tenant accepted the request, not that the rule
   changed.
@@ -236,6 +245,29 @@ DEV_PROFILE = "xsiam_dev"
 
 class Refused(RuntimeError):
     """A guard stopped the run. The message is for the operator."""
+
+
+# What backup() names a file: the rule, the profile it was read from, when.
+BACKUP_NAME = re.compile(r"^correlation_(\d+)_(.+)_\d{8}T\d{6}\.json$")
+
+
+def load_backup(path: Path, profile_name: str) -> dict:
+    """The rule a backup file holds, refused where it was taken on another profile."""
+    path = path.expanduser()
+    try:
+        rule = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Refused(f"{path}: cannot be read as a backup ({exc})") from exc
+    if not isinstance(rule, dict) or rule.get("rule_id") is None or "xql_query" not in rule:
+        raise Refused(f"{path} does not look like a correlation-rule backup")
+    found = BACKUP_NAME.match(path.name)
+    if found and found.group(2) != profile_name:
+        raise Refused(
+            f"{path.name} was taken on profile {found.group(2)!r}; this run is on "
+            f"{profile_name!r}. A rule id is a different rule on a different tenant — "
+            f"pass --profile {found.group(2)}."
+        )
+    return rule
 
 
 # --------------------------------------------------------------------------
@@ -859,6 +891,7 @@ def send(
     rule_id = rule.get("rule_id")
     saved = backup(rule, profile_name)
     print(f"\nbacked up current rule → {saved}")
+    print(f"  put it back with: --restore {saved} --commit")
 
     try:
         reply = client.post(endpoint, write_body(updated, rules_field))
@@ -959,6 +992,12 @@ def main() -> int:
         "--anchor", metavar="REGEX", help="insert above this line instead of the aggregation"
     )
     edit.add_argument("--set-query-file", type=Path, metavar="PATH", help="replace the whole query")
+    edit.add_argument(
+        "--restore",
+        type=Path,
+        metavar="FILE",
+        help="write a backup a commit wrote to ~/xsiam/output back over its rule, whole",
+    )
     edit.add_argument(
         "--add-mapping",
         action="append",
@@ -1067,9 +1106,27 @@ def main() -> int:
 
     approved = approved_rows(args.csv) if args.csv else []
 
+    if args.restore:
+        if args.csv or args.rule is not None:
+            ap.error("--restore takes the rule from the backup; drop --rule and --csv")
+        restored = load_backup(args.restore, profile.name)
+        rule = find_rule(fetch_rules(client), restored["rule_id"])
+        print(f"restoring rule {rule.get('rule_id')}: {rule.get('name')} from {args.restore}\n")
+        if restored == rule:
+            print("Nothing to change — the rule already looks like the backup.")
+            return 0
+        endpoint = args.endpoint or WRITE_CANDIDATES[0]
+        show_change(rule, restored, endpoint, args.rules_field)
+        if not args.commit:
+            print("\nDry run. Nothing was sent. Re-run with --commit to put the rule back.")
+            return 0
+        require_endpoint(args)
+        confirm_destination(profile.name, profile.public_api_url, [rule.get("rule_id")])
+        return send(client, profile.name, rule, restored, endpoint, args.rules_field)
+
     if args.rule is None:
         if not args.csv:
-            ap.error("--rule is required unless --probe or --csv is given")
+            ap.error("--rule is required unless --probe, --csv or --restore is given")
         per_rule = (
             "add_filter",
             "set_query_file",

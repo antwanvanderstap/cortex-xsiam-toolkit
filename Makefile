@@ -159,7 +159,8 @@ review-page: ## Write the correlation-rule review as a browser page, outside the
 	$(PY) scripts/audit_correlation_mappings.py --convention config/correlation_convention.yaml --html $(REVIEW_PAGE) $(ARGS)
 
 # The write path for the audit's "mandatory field … does not exist" warning.
-# A dry run until ARGS=--commit; only ever creates, never modifies a field.
+# A dry run until ARGS=--commit; only ever creates a field. The one change it
+# makes to an existing one is its display name: ARGS='--rename "Hostname=Host Name"'.
 alert-fields: ## Create the mandatory alert fields the tenant lacks: make alert-fields ARGS=--commit
 	$(PY) scripts/create_alert_fields.py --convention config/correlation_convention.yaml $(ARGS)
 
