@@ -54,6 +54,14 @@ Guards
   is re-read and the rule found by name and compared against what was sent;
   the first that fails or does not verify stops the run, and the output says
   which rules were copied and which were not attempted.
+* **DEV may lack the fields.** A rule's mappings name alert fields by key,
+  and a key the target has no definition for shows in its rule editor as the
+  bare machine name — ``sourceaccount`` where PROD shows Source Account.
+  Every copy's keys are checked against the target's catalog and the missing
+  fields listed; ``--create-fields`` creates them on the target from the
+  source's own definitions (name, type, description and the rest), tenant-made
+  fields only — a field a content pack ships is the pack's to install. The
+  fields go first, so the rules land on a tenant that can show them.
 * **DEV may lack the dataset.** A rule reading a dataset the target does not
   have is copied all the same — the rule is what is being edited, and the
   events it needs come from ``clone_dataset.py`` — but the target may refuse
@@ -89,6 +97,8 @@ from update_correlation import (  # noqa: E402
     write_body,
 )
 
+from xsoar_dev.alert_fields import ENDPOINT as FIELDS_ENDPOINT  # noqa: E402
+from xsoar_dev.alert_fields import Catalog, copy_definition, create, is_native  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
 
@@ -178,6 +188,44 @@ def plan(
         twin = twin_of(target_rules, rule)
         copies.append(Copy(rule, twin, copy_of(rule, twin, disabled, drop)))
     return copies, left_out, missing
+
+
+def missing_fields(copies: list[Copy], target: Catalog) -> dict[str, list[int]]:
+    """``{key: [source rule ids]}`` for mapped fields the target has no definition for."""
+    found: dict[str, list[int]] = {}
+    for copy in copies:
+        for key in copy.body.get("alert_fields") or {}:
+            if is_native(key) or key in target:
+                continue
+            found.setdefault(key, []).append(copy.source.get("rule_id"))
+    return dict(sorted(found.items()))
+
+
+def field_bodies(keys: list[str], source_raw: list[dict]) -> tuple[list[dict], dict[str, str]]:
+    """(definitions to create on the target, keys that cannot be copied and why)."""
+    by_cli = {str(d.get("cliName")): d for d in source_raw if isinstance(d, dict)}
+    bodies, refused = [], {}
+    for key in keys:
+        raw = by_cli.get(key)
+        if raw is None or not str(raw.get("id") or "").startswith("incident_"):
+            refused[key] = (
+                "not an alert field on the source either; the mapping is broken there too"
+            )
+            continue
+        try:
+            bodies.append(copy_definition(raw))
+        except ValueError as exc:
+            refused[key] = str(exc)
+    return bodies, refused
+
+
+def create_fields(client: CortexClient, bodies: list[dict]) -> list[str]:
+    """Create each definition on the target; the keys that then exist there."""
+    for body in bodies:
+        create(client, body)
+        print(f"  created field {body['cliName']} ({body.get('name')}, {body.get('type')})")
+    fresh = Catalog.fetch(client)
+    return [b["cliName"] for b in bodies if b["cliName"] in fresh]
 
 
 def check_tenants(source, target) -> None:
@@ -290,6 +338,12 @@ def main() -> int:
         default=WRITE_CANDIDATES[0],
         help=f"write route (default: {WRITE_CANDIDATES[0]})",
     )
+    how.add_argument(
+        "--create-fields",
+        action="store_true",
+        help="create on the target, from the source's definitions, the alert fields the copied "
+        "rules map and the target lacks; tenant-made fields only",
+    )
     how.add_argument("--commit", action="store_true", help="actually send it")
     ap.add_argument(
         "--timeout", type=int, default=90, help="seconds to wait on each tenant request"
@@ -336,9 +390,35 @@ def main() -> int:
     print(
         f"{len(copies)} rule(s): {inserts} to insert, {len(copies) - inserts} to update in place."
     )
+
+    # A key the target has no field for shows as the bare machine name in its
+    # rule editor. Say which, and create them first when asked.
+    target_raw = dst.get(FIELDS_ENDPOINT)
+    lacking = missing_fields(copies, Catalog.from_reply(target_raw))
+    bodies: list[dict] = []
+    if lacking:
+        print(f"\n{target.name} has no definition for {len(lacking)} mapped field(s):")
+        for key, rule_ids in lacking.items():
+            print(f"  {key:28} mapped by rule(s) {', '.join(str(i) for i in rule_ids)}")
+        bodies, refused = field_bodies(list(lacking), src.get(FIELDS_ENDPOINT))
+        for key, why in refused.items():
+            print(f"  ! {key}: {why}")
+        if args.create_fields:
+            print(f"--create-fields: {len(bodies)} field(s) will be created on {target.name} first")
+        else:
+            print(
+                "  until they exist there the rule editor shows the bare key; "
+                "--create-fields copies them from the source"
+            )
     if not args.commit:
-        print("Dry run. Nothing was sent; --commit copies them.")
+        print("\nDry run. Nothing was sent; --commit copies them.")
         return 0
+
+    if args.create_fields and bodies:
+        made = create_fields(dst, bodies)
+        if len(made) != len(bodies):
+            raise Refused("not every field was found on the target after creating it; stopped")
+        print(f"{len(made)} field(s) created and verified on {target.name}\n")
 
     done = []
     for n, copy in enumerate(copies):

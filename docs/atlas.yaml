@@ -202,7 +202,7 @@ tools:
     radius: write
     purpose: Change a deployed correlation rule by round-trip — XQL, alert-field mappings, names, enabled — one rule or a reviewed CSV of them, each rule found by the name the CSV carries; put a rule back from the backup a commit wrote.
     call: make correlation-edit ARGS="--rule 227 --show"
-    warn: <b>--commit writes detection content.</b> Dry run by default; every commit backs the rule up first and prints the --restore that undoes it; a CSV that carries XQL is refused without --allow-xql; a commit on a production-looking profile asks for the rule count to be typed back.
+    warn: <b>--commit writes detection content.</b> Dry run by default; every commit backs the rule up first and prints the --restore that undoes it; a mapping is written under the key the console shows as a label, recorded in config/mapping_ledger.json, and the other rules it fits are listed; a CSV that carries XQL is refused without --allow-xql; a commit on a production-looking profile asks for the rule count to be typed back.
 
   - id: sync_correlation.py
     script: scripts/sync_correlation.py
@@ -210,7 +210,7 @@ tools:
     radius: write
     purpose: Copy the enabled correlation rules a reviewed CSV changes from PROD into DEV, by name, so the mapping changes are made and seen there first.
     call: make correlation-sync ARGS="--csv ~/xsiam/output/mappings.csv"
-    warn: <b>--commit writes whole rules into the target.</b> The target must read as a test tenant and cannot be the source; a rule already there by name is backed up, then updated in place.
+    warn: <b>--commit writes whole rules into the target.</b> The target must read as a test tenant and cannot be the source; a rule already there by name is backed up, then updated in place. Lists the mapped alert fields the target lacks; --create-fields creates them from the source first.
 
   - id: audit_correlation_mappings.py
     script: scripts/audit_correlation_mappings.py

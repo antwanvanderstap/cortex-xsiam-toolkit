@@ -63,6 +63,15 @@ and a reviewed ``--convention`` file is where the decision goes::
       sourceapp: sourceapplication     # decide a split vote
       amount: null                     # never propose this column
 
+The ledger (``config/mapping_ledger.json``, ``--ledger`` to move it) is the
+other source of decisions: every mapping ``update_correlation.py`` has
+committed, as ``column -> field``. It comes after the convention file, so a
+column the convention decides stays decided that way, and a column the
+ledger alone decides is proposed to every rule that ends with it and lacks
+the field, with the ledger as the reason. A column the ledger maps to two
+fields decides nothing and is reported. The summary ends with the ledger's
+cross-check: per entry, how many rules the same decision still fits.
+
 Mandatory fields
 ----------------
 Some fields every alert has to carry, whatever the rule detects — the ones the
@@ -307,6 +316,7 @@ from update_correlation import (  # noqa: E402
     fetch_rules,
 )
 
+from xsoar_dev import mapping_ledger  # noqa: E402
 from xsoar_dev.alert_fields import Catalog, is_native  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
@@ -977,6 +987,42 @@ def print_attack_matrix(needs: list[Requirement], matrix: dict[str, dict]) -> No
     print("\n  The numbers are evidence; the when: lists in the convention file are the decision.")
 
 
+def ledger_overrides(
+    entries: list[mapping_ledger.Entry], convention: dict | None
+) -> dict[str, str | None]:
+    """The convention's ``columns:`` with the ledger's decisions under it."""
+    merged: dict = {}
+    for column, (field, _why) in mapping_ledger.decisions(entries).items():
+        merged[column] = field
+    for column, field in (convention or {}).items():
+        merged[norm(column)] = field
+    return merged
+
+
+def ledger_check(entries: list[mapping_ledger.Entry], rules: list[dict], exclude: tuple) -> list:
+    """(entry, rules it still fits) for every ledger entry, most first."""
+    scoped = [r for r in alert_rules(rules) if not is_excluded(r, exclude)]
+    found = []
+    for entry in entries:
+        fits = mapping_ledger.also_fits(scoped, entry.field, entry.column)
+        found.append((entry, fits))
+    return sorted(found, key=lambda pair: -len(pair[1]))
+
+
+def print_ledger_check(checked: list, conflicts: list) -> None:
+    if not checked and not conflicts:
+        return
+    print("\nthe ledger's decisions, and how many rules each still fits:")
+    for entry, fits in checked:
+        ids = ", ".join(str(r.get("rule_id")) for r in fits[:12])
+        more = " …" if len(fits) > 12 else ""
+        head = f"  {entry.field:28} <- {entry.column:24} decided {entry.decided};"
+        print(f"{head} fits {len(fits):>3} more rule(s) {ids}{more}")
+    for column, fields in conflicts:
+        names = " and ".join(fields)
+        print(f"  ! {column}: the ledger maps it to {names}; decide it in the convention")
+
+
 def is_excluded(rule: dict, prefixes: tuple[str, ...]) -> bool:
     """Does the rule's name start with one of ``prefixes``? Case is ignored."""
     name = (rule.get("name") or "").strip().lower()
@@ -1352,6 +1398,12 @@ def check_rows(
             field_errors, field_warnings = catalog.problems(field)
             errors += [f"{where} — {text}" for text in field_errors]
             warnings += [f"{where} — {text}" for text in field_warnings]
+            hit = catalog.named(field) if not is_native(field) else None
+            if hit and hit.rule_key != field:
+                warnings.append(
+                    f"{where} — keyed by machine name; the console writes {hit.rule_key}, and "
+                    "update_correlation.py will write it that way"
+                )
         elif field not in known_fields:
             warnings.append(f"{where} — no rule uses {field} today; check the alert field exists")
     return errors, warnings
@@ -1708,6 +1760,15 @@ def main() -> int:
         help="accept an approved row that carries XQL under suggested_xql; a query change, "
         "made on purpose, that this review does not otherwise make",
     )
+    ap.add_argument(
+        "--ledger",
+        type=Path,
+        default=mapping_ledger.DEFAULT_PATH,
+        metavar="PATH",
+        help="the mapping ledger update_correlation.py writes "
+        f"(default {mapping_ledger.DEFAULT_PATH.name})",
+    )
+    ap.add_argument("--no-ledger", action="store_true", help="ignore the ledger")
     ap.add_argument("--json", action="store_true", help="print the per-rule results as JSON")
     ap.add_argument(
         "--timeout", type=int, default=120, help="seconds to wait on each tenant request"
@@ -1733,6 +1794,12 @@ def main() -> int:
         load_convention(args.convention) if args.convention else (None, [], [], [])
     )
     exclude = tuple(dict.fromkeys([*excluded, *args.exclude]))
+    ledger = [] if args.no_ledger else mapping_ledger.load(args.ledger)
+    if ledger:
+        overrides = ledger_overrides(ledger, overrides)
+        print(
+            f"ledger : {len(ledger)} decided mapping(s) from {args.ledger.name}\n", file=sys.stderr
+        )
     mandatory = mandatory_fields(listed + args.require, catalog)
     for need in mandatory:
         if not need.exists:
@@ -1825,6 +1892,7 @@ def main() -> int:
         return 0
 
     print_summary(results, undecided)
+    print_ledger_check(ledger_check(ledger, rules, exclude), mapping_ledger.conflicts(ledger))
     return 0
 
 
