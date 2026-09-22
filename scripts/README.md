@@ -361,6 +361,7 @@ make correlation-edit ARGS="--probe"                    # is there a write route
 | `--rekey-mapping OLD=NEW` | Move a mapping to the key the console writes, keeping its column. |
 | `--csv PATH` | Apply what a reviewer approved in the audit's CSV. Each rule is found by the `rule_name` the CSV carries, so a CSV written against PROD applies in DEV, where the ids differ; an id that lands on a rule of another name is refused. |
 | `--allow-xql` | Apply the XQL a CSV row carries under `suggested_xql`. Off by default: a mapping change leaves the query alone, and the audit never writes that column. |
+| `--ledger PATH` / `--no-ledger` | Where a verified commit records each mapping it made (default [`config/mapping_ledger.json`](../config/mapping_ledger.json)). After the write, the other rules on the tenant whose query ends with the same column and do not map the field are listed: the same decision, waiting to be made there. |
 | `--enable` / `--disable` | Flip `is_enabled`. |
 | `--commit` | **Actually send it.** Also requires an explicit `--endpoint`. |
 | `--endpoint PATH` | The write route. No default is used for a commit — pass what `--probe` found. |
@@ -406,6 +407,11 @@ probe has confirmed one, `--commit` refuses to fall back on a guess.
   `~/xsiam/output` first, then re-reads it afterwards and compares the query
   against what was sent. A 200 means the tenant accepted the request, not that
   the rule changed.
+- **The key is the one the console writes.** A field named by machine name
+  or by the name the console shows (`hostname`, `Host Name`) is written under
+  the key the console writes (`agent_hostname`), so the rule editor shows the
+  label. A key the tenant has no field for shows as the bare machine name;
+  that is refused, and on DEV `sync_correlation.py --create-fields` is the fix.
 - **DEV first.** A reviewed CSV is applied on `xsiam_dev` before PROD:
   [`sync_correlation.py`](sync_correlation.py) copies the enabled rules it
   changes there, `--profile xsiam_dev --csv` changes them, and the same CSV on
@@ -418,6 +424,29 @@ edited query in Query Builder first — `--print-query` gives you it to paste.
 
 Endpoints used: `/public_api/v1/correlations/get` (read, confirmed), and a write
 route that `--probe` identifies.
+
+---
+
+## The mapping ledger
+
+[`config/mapping_ledger.json`](../config/mapping_ledger.json) is where every
+alert-field mapping committed through `update_correlation.py` is kept, as
+`column -> field`, with the rules and profiles it was made on and the date.
+A mapping is a decision, and one made for rule 1766 holds for every rule
+whose query ends with the same column; the tenant does not connect them, so
+the ledger does:
+
+- **On commit**, `update_correlation.py` records the mapping and lists the
+  other rules on the tenant that end with the column and lack the field.
+- **On the next audit**, `audit_correlation_mappings.py` reads the ledger as
+  decided columns, after the convention file's `columns:`, and proposes the
+  mapping to every rule it fits, with the ledger as the reason. The summary
+  ends with a cross-check: per entry, how many rules it still fits.
+- **A contradiction is reported**: one column mapped to two fields decides
+  nothing until the convention settles it.
+
+The file holds field and column names, rule ids and profile names, never a
+rule's name; it is committed with the convention it extends.
 
 ---
 
@@ -447,6 +476,7 @@ python scripts/sync_correlation.py --rule 1766 --rule 227 --from default --to xs
 | `--include-disabled` | Copy rules that are disabled on the source too. By default only enabled rules go: a disabled rule is not running anywhere. |
 | `--disabled` | Write every copy with `is_enabled` false. |
 | `--drop-field KEY` | Strip a key before sending. Repeatable. |
+| `--create-fields` | Create on the target, from the source's own definitions, the alert fields the copied rules map and the target lacks. Tenant-made fields only; a field a content pack ships is the pack's to install. Without it the dry run still lists them. |
 | `--endpoint PATH` | The write route (default `/public_api/v1/correlations/insert`, the route that rewrote rule 1766 on PROD on 2026-09-21). |
 | `--commit` | **Actually send it.** |
 
@@ -462,6 +492,10 @@ python scripts/sync_correlation.py --rule 1766 --rule 227 --from default --to xs
 - **Verified after.** Each written rule is found again by name on the target
   and compared with what was sent; the first that fails or does not verify
   stops the run and the output says which were copied.
+- **A key the target has no field for shows as the bare machine name** in its
+  rule editor: `sourceaccount` where PROD shows Source Account. The dry run
+  lists every such field with the rules that map it; `--create-fields`
+  creates them first, and the rules land on a tenant that can show them.
 - **What is copied is the rule as PROD holds it**, `is_enabled` included. DEV
   may lack the dataset a rule reads; the rule is copied all the same, and the
   events come from `clone_dataset.py`.

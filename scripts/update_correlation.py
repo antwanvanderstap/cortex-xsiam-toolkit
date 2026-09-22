@@ -150,11 +150,22 @@ than a lookup row:
   ``$whatever``. This script sends what it is given;
   ``audit_correlation_mappings.py --check-csv`` is what reads the query and
   checks each variable against it.
-* **A mapped field has to exist.** The write route takes any name, and a
-  mapping onto a field the tenant does not have carries nothing and reports
-  nothing. New fields are looked up in the tenant's alert-field catalog and a
-  missing one is refused, with the nearest real names; ``--no-field-check``
-  is the way past it.
+* **A mapped field has to exist, and goes in under the key the console
+  writes.** The write route takes any name, and a mapping onto a field the
+  tenant does not have carries nothing, reports nothing, and shows in the
+  rule editor as the bare key. New fields are looked up in the tenant's
+  alert-field catalog: a missing one is refused, with the nearest real names
+  (``--no-field-check`` is the way past it), and a field named by its
+  machine name or the name the console shows is written under the key the
+  console writes — ``agent_hostname`` for Host Name, not ``hostname`` — so
+  the editor shows the label. On DEV, a field PROD's rules map and DEV lacks
+  is what ``sync_correlation.py --create-fields`` is for.
+* **Every mapping made is remembered, and what else it fits is said.** A
+  verified commit records each added or changed mapping in the ledger
+  (``config/mapping_ledger.json``, ``--ledger`` to move it, ``--no-ledger``
+  to skip), and then lists the other rules on the tenant whose query ends
+  with the same column and do not map the field: the same decision, waiting
+  to be made there. The next audit proposes it for them.
 * **The insertion point is derived, not guessed.** A tuning filter has to land
   after the fields it reads exist and before the aggregation that consumes
   them. The aggregation is found by anchor, and a query without one is refused
@@ -182,6 +193,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from xsoar_dev import mapping_ledger  # noqa: E402
 from xsoar_dev.alert_fields import Catalog, is_native  # noqa: E402
 from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
 from xsoar_dev.config import load_profile  # noqa: E402
@@ -510,6 +522,32 @@ def csv_changes(rows: list[dict], rule_id: int | str) -> dict:
     return changes
 
 
+def resolve_key(asked: str, catalog: Catalog | None) -> str:
+    """The key a rule's alert_fields takes for a field named any way the console accepts.
+
+    A native column stays. A machine name or display name becomes the key the
+    console writes (``rule_key``: the native column where the platform fills
+    the field from one, the machine name otherwise). Without a catalog the
+    name is taken as given.
+    """
+    if is_native(asked) or catalog is None:
+        return asked
+    hit = catalog.named(asked)
+    return hit.rule_key if hit else asked
+
+
+def resolve_pairs(pairs: list[str], catalog: Catalog | None) -> list[str]:
+    """``FIELD=COLUMN`` pairs with FIELD as the console writes it, noting what changed."""
+    out = []
+    for pair in pairs:
+        asked, sep, column = pair.rpartition("=")
+        key = resolve_key(asked.strip(), catalog) if sep else asked
+        if sep and key != asked.strip():
+            print(f"{asked.strip()} is written as {key}, the key the console shows as a label")
+        out.append(f"{key}={column.strip()}" if sep else pair)
+    return out
+
+
 def add_mappings(alert_fields: dict | None, pairs: list[str]) -> dict:
     """The rule's alert_fields with ``field=column`` pairs added. Additions only.
 
@@ -627,7 +665,11 @@ def check_fields(
     for field in added:
         errors, warnings = catalog.problems(field)
         if errors:
-            raise Refused(f"{errors[0]}. --no-field-check sends it anyway.")
+            raise Refused(
+                f"{errors[0]}. A mapping onto a field the tenant lacks shows as the bare key "
+                "in the rule editor. On DEV, sync_correlation.py --create-fields copies the "
+                "field from PROD; --no-field-check sends it anyway."
+            )
         for text in warnings:
             print(f"warning: {text}")
 
@@ -768,6 +810,8 @@ def build_update(
 
     pairs = args.add_mapping + changes.get("mappings", [])
     if pairs or args.rekey_mapping or args.set_mapping:
+        if not args.no_field_check:
+            pairs = resolve_pairs(pairs, tenant_catalog(client, cache))
         rekeyed = rekey_mappings(rule.get("alert_fields"), args.rekey_mapping)
         fields = add_mappings(rekeyed, pairs)
         if args.set_mapping:
@@ -915,6 +959,56 @@ def send(
     return 1
 
 
+def remember(
+    rules: list[dict],
+    rule: dict,
+    updated: dict,
+    profile_name: str,
+    ledger: Path | None,
+    reason: str = "",
+    catalog: Catalog | None = None,
+) -> None:
+    """After a verified commit: record each new or changed mapping, and say what else it fits.
+
+    The same decision — this column is this field — holds for every other
+    rule whose query ends with the column. Those are listed, by id, so the
+    change can be made there too; the next audit proposes it for them.
+    """
+    before = rule.get("alert_fields") or {}
+    after = updated.get("alert_fields") or {}
+    changed = [(f, c) for f, c in after.items() if c and before.get(f) != c]
+    if not changed:
+        return
+    print()
+    for field_name, column in changed:
+        also: tuple[str, ...] = ()
+        if catalog:
+            cli = catalog.canonical(field_name)
+            also = (
+                tuple(k for k in (cli, catalog.fields[cli].rule_key) if k != field_name)
+                if cli in catalog.fields
+                else ()
+            )
+        if ledger:
+            entry, new = mapping_ledger.record(
+                ledger, field_name, column, int(rule.get("rule_id")), profile_name, reason
+            )
+            state = "recorded" if new else "already in"
+            print(f"ledger: {field_name} <- {column} {state} the ledger ({ledger.name})")
+        fits = mapping_ledger.also_fits(rules, field_name, column, also, skip=rule.get("rule_id"))
+        if fits:
+            ids = ", ".join(str(r.get("rule_id")) for r in fits[:20])
+            more = f" and {len(fits) - 20} more" if len(fits) > 20 else ""
+            print(
+                f"  also fits {len(fits)} other rule(s) that end with {column} and do not map "
+                f"{field_name}: {ids}{more}"
+            )
+            print("  the next audit proposes it there; or:")
+            print(f"    --rule ID --add-mapping {field_name}={column}")
+        else:
+            print(f"  no other rule ends with {column} without mapping {field_name}")
+
+
 def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved: list[dict]) -> int:
     """Every rule the CSV touches, in the CSV's order.
 
@@ -960,8 +1054,13 @@ def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved:
             left = ids[done + 1 :]
             print(f"\nStopped. Changed: {ids[:done] or 'none'}. Not attempted: {left or 'none'}.")
             return 1
+        remember(rules, rule, updated, profile.name, ledger_path(args), "csv", cache.get("catalog"))
     print(f"\n{len(planned)} rule(s) changed and verified.")
     return 0
+
+
+def ledger_path(args: argparse.Namespace) -> Path | None:
+    return None if args.no_ledger else args.ledger
 
 
 def main() -> int:
@@ -1080,6 +1179,14 @@ def main() -> int:
         help="commit a changed query without running it on the tenant first",
     )
     wire.add_argument(
+        "--ledger",
+        type=Path,
+        default=mapping_ledger.DEFAULT_PATH,
+        metavar="PATH",
+        help=f"where a committed mapping is recorded (default {mapping_ledger.DEFAULT_PATH.name})",
+    )
+    wire.add_argument("--no-ledger", action="store_true", help="do not record committed mappings")
+    wire.add_argument(
         "--timeout", type=int, default=90, help="seconds to wait on each tenant request"
     )
 
@@ -1167,7 +1274,8 @@ def main() -> int:
     if args.enable and args.disable:
         ap.error("--enable and --disable are mutually exclusive")
 
-    updated = build_update(client, rule, args, csv_changes(approved, args.rule), {})
+    cache: dict = {}
+    updated = build_update(client, rule, args, csv_changes(approved, args.rule), cache)
     if updated == rule:
         print("Nothing to change — the rule already looks like this.")
         return 0
@@ -1186,7 +1294,12 @@ def main() -> int:
 
     require_endpoint(args)
     confirm_destination(profile.name, profile.public_api_url, [args.rule])
-    return send(client, profile.name, rule, updated, endpoint, args.rules_field)
+    failed = send(client, profile.name, rule, updated, endpoint, args.rules_field)
+    if not failed:
+        remember(
+            rules, rule, updated, profile.name, ledger_path(args), "flag", cache.get("catalog")
+        )
+    return failed
 
 
 if __name__ == "__main__":

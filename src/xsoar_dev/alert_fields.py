@@ -107,6 +107,62 @@ def definition(label: str, *, type: str = "shortText", description: str = "") ->
     }
 
 
+# What a field definition carries that is the field's own, as against what
+# the server stamps on it (version, ids, timestamps, pack provenance).
+COPIED_KEYS = (
+    "cliName",
+    "name",
+    "type",
+    "description",
+    "associatedToAll",
+    "associatedTypes",
+    "selectValues",
+    "x2_fields",
+    "group",
+    "caseInsensitive",
+    "editForm",
+    "closeForm",
+    "required",
+    "hidden",
+    "isReadOnly",
+    "unsearchable",
+    "useAsKpi",
+    "openEnded",
+    "placeholder",
+    "validationRegex",
+    "columns",
+    "defaultRows",
+)
+
+
+def copy_definition(raw: dict[str, Any]) -> dict[str, Any]:
+    """A tenant-made field's definition as it can be created on another tenant.
+
+    The field's own properties travel; the server's stamps do not, and
+    ``version: -1`` makes it a create. A field a content pack ships is not
+    copied — the pack, installed on the other tenant, is where it comes from
+    — and is refused so that a vendor field is never re-created as a custom one.
+    """
+    if raw.get("packID") or raw.get("content"):
+        raise ValueError(
+            f"{raw.get('cliName')} comes from the {raw.get('packName') or raw.get('packID')} "
+            "pack; install the pack on the target instead of copying the field"
+        )
+    if not raw.get("cliName"):
+        raise ValueError("a definition without a cliName")
+    body = {k: raw[k] for k in COPIED_KEYS if k in raw}
+    body.update(
+        {
+            "id": f"{ALERT_PREFIX}{raw['cliName']}",
+            "version": NEW_VERSION,
+            "locked": False,
+            "system": False,
+            "content": False,
+        }
+    )
+    return body
+
+
 def create(client: Any, body: dict[str, Any]) -> Any:
     """Send one new definition. The reply is the definition as the tenant stored it."""
     return client.post_json(SAVE_ENDPOINT, body)
