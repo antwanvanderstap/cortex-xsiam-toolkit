@@ -132,6 +132,16 @@ class AlertField:
     native: str = ""
 
     @property
+    def rule_key(self) -> str:
+        """The key a correlation rule's ``alert_fields`` maps this field under.
+
+        The native column where there is one: the console writes
+        ``agent_hostname`` for Host Name, and shows a rule keyed ``hostname``
+        the bare key instead of the label.
+        """
+        return self.native or self.cli_name
+
+    @property
     def proposable(self) -> bool:
         """Could a correlation rule sensibly fill this from one column?"""
         return (

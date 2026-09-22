@@ -81,21 +81,25 @@ workflows:
         command: make correlation-edit ARGS="--rule 227 --add-filter '…' --expires 2026-12-31 --commit"
 
   - title: Fill in missing alert-field mappings
-    why: Rules compute the TLA, owner and environment on every run and drop them on every alert — and every alert has to carry the mandatory fields. The CSV is the approval, not the script.
+    why: Rules compute the TLA, owner and environment on every run and drop them on every alert — and every alert has to carry the mandatory fields. The CSV is the approval, not the script. Nothing here changes a query, and the change is made in DEV before PROD.
     radius: write
     steps:
       - text: Which rules lack a mandatory field, which compute a column they never map, and which columns need a decision. Reads; spends no quota.
         command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml"
       - text: One rule in full — what it maps, what it should add, the column recommended for each mandatory field, and the command that adds them.
         command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --rule 565"
-      - text: Write every rule to a CSV for its owners. A missing mandatory field has a column under recommended and, where the query has to change first, the XQL under suggested_xql. Refused inside the repository.
+      - text: Write every rule to a CSV for its owners. A missing mandatory field has a column the query already provides under recommended, or a reason saying the query provides none — left for later, never a suggested query change. Refused inside the repository.
         command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --csv ~/xsiam/output/mappings.csv"
       - text: Or write it as a page to open in a browser — one card per rule, filters by owner, tactic, dataset and field, approvals ticked in place. It loads nothing from the network and exports the same CSV. Refused inside the repository.
         command: make review-page
-      - text: Reviewers copy a recommendation into xql_column to accept it, type corrections, and yes under apply. Then check the file against the rules as they are now.
+      - text: Reviewers copy a recommendation into xql_column to accept it, type corrections, and yes under apply. Then check the file against the rules as they are now; a clean file ends with the three commands below.
         command: make correlation-mappings ARGS="--convention config/correlation_convention.yaml --check-csv ~/xsiam/output/mappings.csv"
-      - text: See every change the file makes. A dry run; add --commit and a probed --endpoint to send, and --rule ID for one rule.
-        command: make correlation-edit ARGS="--csv ~/xsiam/output/mappings.csv"
+      - text: Copy the enabled rules the file changes from PROD into DEV, by name. A dry run; add --commit to write them.
+        command: make correlation-sync ARGS="--csv ~/xsiam/output/mappings.csv"
+      - text: Make the changes in DEV. Each rule is found by the name the CSV carries, since its id differs there. A dry run; add --commit and --endpoint to send.
+        command: make correlation-edit ARGS="--profile xsiam_dev --csv ~/xsiam/output/mappings.csv"
+      - text: Once seen working in DEV, the same file on PROD, which asks for the number of rules to be typed back.
+        command: make correlation-edit ARGS="--csv ~/xsiam/output/mappings.csv --endpoint /public_api/v1/correlations/insert --commit"
 
   - title: Understand a queue before writing anything
     why: Answers "what is actually in this queue?" from an export, with no tenant and no credentials.
@@ -196,17 +200,25 @@ tools:
     script: scripts/update_correlation.py
     group: Rules and datasets
     radius: write
-    purpose: Change a deployed correlation rule by round-trip — XQL, alert-field mappings, names, enabled — one rule or a reviewed CSV of them.
+    purpose: Change a deployed correlation rule by round-trip — XQL, alert-field mappings, names, enabled — one rule or a reviewed CSV of them, each rule found by the name the CSV carries.
     call: make correlation-edit ARGS="--rule 227 --show"
-    warn: <b>--commit writes detection content.</b> Dry run by default; the write endpoint must be confirmed with --probe first.
+    warn: <b>--commit writes detection content.</b> Dry run by default; a CSV that carries XQL is refused without --allow-xql; a commit on a production-looking profile asks for the rule count to be typed back.
+
+  - id: sync_correlation.py
+    script: scripts/sync_correlation.py
+    group: Rules and datasets
+    radius: write
+    purpose: Copy the enabled correlation rules a reviewed CSV changes from PROD into DEV, by name, so the mapping changes are made and seen there first.
+    call: make correlation-sync ARGS="--csv ~/xsiam/output/mappings.csv"
+    warn: <b>--commit writes whole rules into the target.</b> The target must read as a test tenant and cannot be the source; a rule already there by name is backed up, then updated in place.
 
   - id: audit_correlation_mappings.py
     script: scripts/audit_correlation_mappings.py
     group: Rules and datasets
     radius: read
-    purpose: Find the alert-field mappings correlation rules are missing, flag unmapped mandatory fields with a recommended column for each, and export a CSV stakeholders review and correct.
+    purpose: Find the alert-field mappings correlation rules are missing, flag unmapped mandatory fields with a column the query already provides — or say that it provides none — and export a CSV stakeholders review and correct.
     call: make correlation-mappings ARGS="--rule 565"
-    warn: Proposes additions only and never writes to the tenant. The CSV holds rule names and is refused inside the repository.
+    warn: Proposes additions only, never a change to a query, and never writes to the tenant. The CSV holds rule names and is refused inside the repository.
 
   - id: xdm_coverage.py
     script: scripts/xdm_coverage.py

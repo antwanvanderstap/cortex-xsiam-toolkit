@@ -136,7 +136,6 @@
     <select id="f-dataset" aria-label="Dataset"></select>
     <select id="f-field" aria-label="Missing field"></select>
     <label class="chk"><input type="checkbox" id="f-enabled"> enabled only</label>
-    <label class="chk"><input type="checkbox" id="f-xql"> needs a query change</label>
     <label class="chk"><input type="checkbox" id="f-touched"> with approvals</label>
     <button class="small" id="clear" type="button">Clear</button>
   </div>
@@ -166,7 +165,7 @@ const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 // ---- what the reviewer has changed, saved in this browser as it is made ------
 // A change is keyed by what its row is, not where it sits, and stored under the
 // tenant alone: a page generated later finds it, and keeps what still applies.
-const EDITABLE = ["apply", "correction", "xql_column", "alert_field", "suggested_xql"];
+const EDITABLE = ["apply", "correction", "xql_column", "alert_field"];
 const KEYS = new Set();
 REVIEW.rules.forEach(r => {
   const seen = {};
@@ -244,7 +243,7 @@ const touched = rule => rule.rows.some((_, i) => approved(rule, i));
 REVIEW.rules.forEach(r => {
   r.owner = (r.name.replace(/^[^A-Za-z]*/, "").split(/\s*[-–]\s*|\s+/).slice(0, 2).join(" ") || "other").toUpperCase();
   r.missing = r.rows.filter(x => x.status === "missing" || (x.status === "proposed" && /^mandatory/.test(x.reason)));
-  r.needsXql = r.rows.some(x => x.suggested_xql);
+  r.unserved = r.rows.filter(x => x.status === "missing" && !x.recommended);
   r.text = [r.id, r.name, r.dataset, r.tactics.join(" "), r.techniques.join(" "),
             ...r.rows.map(x => [x.alert_field, x.xql_column, x.recommended].join(" "))].join(" ").toLowerCase();
 });
@@ -254,7 +253,7 @@ const all = REVIEW.rules;
 $("stats").innerHTML = [
   [all.length, "rules"], [all.filter(r => r.enabled).length, "enabled"],
   [all.filter(r => r.missing.length).length, "missing a mandatory field"],
-  [all.filter(r => r.needsXql).length, "need a query change"],
+  [all.filter(r => r.unserved.length).length, "with a field the query cannot serve"],
   [all.filter(r => !r.tactics.length).length, "no ATT&CK tags"],
 ].map(([n, l]) => `<div class="stat"><b>${n}</b><span>${esc(l)}</span></div>`).join("")
   + `<div class="stat"><b class="mono" style="font-size:13px;font-weight:500">${esc(REVIEW.meta.generated)}</b><span>${esc(REVIEW.meta.tenant)}</span></div>`;
@@ -298,15 +297,6 @@ function variableNote(rule, status, text) {
   return `<div class="vars">${bad.length ? `<span class="bad">${bad.map(v => "$" + esc(v)).join(", ")} — not a column this query ends with.</span> ` : ""}${list}</div>`;
 }
 
-// What the script will accept: one alter, one column, no placeholder left in it.
-function xqlNote(text) {
-  const t = String(text || "").trim();
-  if (/^datamodel\b/i.test(t)) return `<div class="vars"><span class="bad">A rewrite onto the datamodel is not applied from here.</span> Change the query by hand, then map the xdm path.</div>`;
-  if (!/^\|?\s*alter\s+[A-Za-z_]\w*\s*=\s*\S/i.test(t)) return `<div class="vars"><span class="bad">Must be one stage: | alter Column = expression</span></div>`;
-  if (/<[^<>]*>/.test(t.replace(/"[^"]*"/g, ""))) return `<div class="vars"><span class="bad">Name the source field</span> — replace the &lt;placeholder&gt; before approving.</div>`;
-  return `<div class="vars">Placed by the script where this query needs it; shown as a diff in the dry run, and run on the tenant before any commit.</div>`;
-}
-
 function aboutRow(rule, row, i) {
   const value = edit(rule, i).correction ?? "";
   const field = row.status === "enabled"
@@ -327,16 +317,15 @@ function mappingRow(rule, row, i) {
     ? `<input type="text" data-r="${rule.id}" data-i="${i}" data-k="alert_field" placeholder="alert field" value="${esc(fieldName)}">` : "";
   const use = row.recommended && row.recommended !== column
     ? `<button class="small" type="button" data-use="${rule.id}|${i}">use ${esc(row.recommended)}</button>` : "";
-  const text = edit(rule, i).suggested_xql ?? row.suggested_xql;
-  const xql = row.suggested_xql
-    ? `<div class="sec" style="margin:10px 0 4px">Query change — approving this row makes it, and maps the column</div>
-       <textarea data-r="${rule.id}" data-i="${i}" data-k="suggested_xql" spellcheck="false" aria-label="XQL to add">${esc(text)}</textarea>
-       <div data-xql="${rule.id}|${i}">${xqlNote(text)}</div>` : "";
+  // A missing field the query cannot serve: nothing to approve here. The query
+  // is not changed by this review; the reason says so, for whoever owns it.
+  const later = row.status === "missing" && !row.recommended
+    ? `<div class="vars"><span class="bad">No suitable column in the query.</span> Left for later; approving needs a column the query ends with.</div>` : "";
   return `<div class="row">${checkbox(rule, i, row.alert_field || row.xql_column)}
     <div class="what">${esc(row.alert_field || "—")}<small>${esc(row.status)}</small></div>
     <div class="how"><div class="inline">${fieldBox}<span class="mono">←</span>
       <input type="text" data-r="${rule.id}" data-i="${i}" data-k="xql_column" placeholder="query column" value="${esc(column)}">${use}</div>
-      <div class="why">${esc(row.reason)}</div>${xql}</div></div>`;
+      <div class="why">${esc(row.reason)}</div>${later}</div></div>`;
 }
 
 function body(rule) {
@@ -359,7 +348,7 @@ function card(rule) {
   const pills = [
     rule.enabled ? "" : `<span class="pill">disabled</span>`,
     rule.missing.length ? `<span class="pill bad">${rule.missing.length} mandatory missing</span>` : `<span class="pill ok">mandatory ok</span>`,
-    rule.needsXql ? `<span class="pill warn">query change</span>` : "",
+    rule.unserved.length ? `<span class="pill warn">${rule.unserved.length} the query cannot serve</span>` : "",
     rule.tactics.length ? "" : `<span class="pill info">no ATT&amp;CK</span>`,
   ].join("");
   return `<details class="rule ${rule.enabled ? "" : "off"} ${touched(rule) ? "touched" : ""}" data-id="${rule.id}">
@@ -377,7 +366,7 @@ function shown() {
     q.every(w => r.text.includes(w)) && (!owner || r.owner === owner) && (!dataset || r.dataset === dataset)
     && (!tactic || (tactic === "(no ATT&CK tags)" ? !r.tactics.length : r.tactics.includes(tactic)))
     && (!field || r.missing.some(x => x.alert_field === field))
-    && (!$("f-enabled").checked || r.enabled) && (!$("f-xql").checked || r.needsXql) && (!$("f-touched").checked || touched(r)));
+    && (!$("f-enabled").checked || r.enabled) && (!$("f-touched").checked || touched(r)));
 }
 function render() {
   const list = shown();
@@ -400,18 +389,16 @@ function changed(el) {
   const rule = byId.get(el.dataset.r), i = +el.dataset.i, k = el.dataset.k; if (!rule || !k) return;
   setEdit(rule, i, { [k]: el.type === "checkbox" ? el.checked : el.value });
   // Typing a value is the start of approving it; an empty one cannot be approved.
-  if (k !== "apply" && k !== "suggested_xql" && el.value && !approved(rule, i)) {
+  if (k !== "apply" && el.value && !approved(rule, i)) {
     setEdit(rule, i, { apply: true });
     const box = el.closest(".row").querySelector('input[data-k="apply"]'); if (box) box.checked = true;
   }
-  // Approving a row that needs XQL approves the column it computes.
+  // Approving a row with a recommendation takes that column unless one is typed.
   const row = rule.rows[i];
   if (k === "apply" && el.checked && row.recommended && !(edit(rule, i).xql_column ?? row.xql_column)) {
     setEdit(rule, i, { xql_column: row.recommended });
     const input = el.closest(".row").querySelector('input[data-k="xql_column"]'); if (input) input.value = row.recommended;
   }
-  const xqlNoteBox = document.querySelector(`[data-xql="${rule.id}|${i}"]`);
-  if (xqlNoteBox) xqlNoteBox.innerHTML = xqlNote(edit(rule, i).suggested_xql ?? row.suggested_xql);
   const note = document.querySelector(`[data-vars="${rule.id}|${i}"]`);
   if (note) note.innerHTML = variableNote(rule, rule.rows[i].status, edit(rule, i).correction);
   el.closest("details.rule").classList.toggle("touched", touched(rule));
@@ -428,10 +415,10 @@ $("rules").addEventListener("click", e => {
   if (copy && navigator.clipboard) navigator.clipboard.writeText(copy.dataset.copy).then(() => { copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy", 1200); });
 });
 
-["q", "f-owner", "f-tactic", "f-dataset", "f-field", "f-enabled", "f-xql", "f-touched"].forEach(id => $(id).addEventListener("input", render));
+["q", "f-owner", "f-tactic", "f-dataset", "f-field", "f-enabled", "f-touched"].forEach(id => $(id).addEventListener("input", render));
 $("clear").addEventListener("click", () => {
   ["q", "f-owner", "f-tactic", "f-dataset", "f-field"].forEach(id => $(id).value = "");
-  ["f-enabled", "f-xql", "f-touched"].forEach(id => $(id).checked = false); render();
+  ["f-enabled", "f-touched"].forEach(id => $(id).checked = false); render();
 });
 $("reset").addEventListener("click", () => { if (confirm("Discard every approval and correction made on this page?")) { edits = {}; save(); tally(); render(); } });
 
@@ -444,7 +431,7 @@ function exportRows() {
     const e = edit(r, i);
     out.push({ ...row, rule_id: r.id, rule_name: r.name, enabled: r.enabled ? "True" : "False",
                alert_field: e.alert_field ?? row.alert_field, xql_column: e.xql_column ?? row.xql_column,
-               suggested_xql: e.suggested_xql ?? row.suggested_xql,
+               suggested_xql: "",
                correction: e.correction ?? "", apply: "yes" });
   }));
   return out;

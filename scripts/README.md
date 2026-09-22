@@ -3,11 +3,13 @@
 Standalone tools. Nothing in `xsoar_dev` imports any of them, so each is
 independently removable, and each is runnable on its own without the Makefile.
 
-Every script here is read-only except four: `pull_lookups.py --add/--remove`,
+Every script here is read-only except six: `pull_lookups.py --add/--remove`,
 which edits lookup rows, `edit_list.py --add/--remove`, which edits XSOAR list
 entries, `test_correlation.py --live`, which writes example events into test
-datasets, and `clone_dataset.py replay --commit`, which writes captured
-production events into a second tenant. All four exceptions are called out in
+datasets, `clone_dataset.py replay --commit`, which writes captured
+production events into a second tenant, `update_correlation.py --commit`,
+which rewrites a correlation rule, and `sync_correlation.py --commit`, which
+copies correlation rules into DEV. Every exception is called out in
 every table below, because "which of these can change production" is the first
 thing you want to know and the last thing you want to infer from a `--help`.
 
@@ -17,8 +19,9 @@ thing you want to know and the last thing you want to infer from a `--help`.
 |---|---|---|
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
 | [`edit_list.py`](edit_list.py) | List, read and edit XSOAR lists — where an exemption usually lives | Tenant — **read, and write with `--commit`** |
-| [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL or add alert-field mappings, by round-trip | Tenant — **read, and write with `--commit`** |
-| [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
+| [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL or add alert-field mappings, by round-trip; apply a reviewed CSV, each rule found by name | Tenant — **read, and write with `--commit`** |
+| [`sync_correlation.py`](sync_correlation.py) | Copy the enabled rules a reviewed CSV changes from PROD into DEV, by name, so the changes are made there first | Two tenants: read one, **write the other with `--commit`** |
+| [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention, never a query change; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
@@ -351,6 +354,11 @@ make correlation-edit ARGS="--probe"                    # is there a write route
 | `--no-expiry` | Add a permanent exclusion, labelled `PERMANENT` in the query so it reads as a decision. |
 | `--anchor REGEX` | Insert above the first line matching REGEX instead of above the aggregation. |
 | `--set-query-file PATH` | Replace the whole query with a file you edited by hand. |
+| `--add-mapping FIELD=COLUMN` | Map a query column onto an alert field the rule does not map yet. Repeatable. |
+| `--set-mapping FIELD=COLUMN` | Map a column onto a field named as the console names it, replacing what is there. |
+| `--rekey-mapping OLD=NEW` | Move a mapping to the key the console writes, keeping its column. |
+| `--csv PATH` | Apply what a reviewer approved in the audit's CSV. Each rule is found by the `rule_name` the CSV carries, so a CSV written against PROD applies in DEV, where the ids differ; an id that lands on a rule of another name is refused. |
+| `--allow-xql` | Apply the XQL a CSV row carries under `suggested_xql`. Off by default: a mapping change leaves the query alone, and the audit never writes that column. |
 | `--enable` / `--disable` | Flip `is_enabled`. |
 | `--commit` | **Actually send it.** Also requires an explicit `--endpoint`. |
 | `--endpoint PATH` | The write route. No default is used for a commit — pass what `--probe` found. |
@@ -396,6 +404,11 @@ probe has confirmed one, `--commit` refuses to fall back on a guess.
   `~/xsiam/output` first, then re-reads it afterwards and compares the query
   against what was sent. A 200 means the tenant accepted the request, not that
   the rule changed.
+- **DEV first.** A reviewed CSV is applied on `xsiam_dev` before PROD:
+  [`sync_correlation.py`](sync_correlation.py) copies the enabled rules it
+  changes there, `--profile xsiam_dev --csv` changes them, and the same CSV on
+  the PROD profile is the promotion. The confirmation prompt on a
+  production-looking profile says so.
 
 It does not validate XQL. A filter naming a field the query has not defined is
 accepted here and fails, or quietly matches nothing, on the tenant. Baseline the
@@ -403,6 +416,56 @@ edited query in Query Builder first — `--print-query` gives you it to paste.
 
 Endpoints used: `/public_api/v1/correlations/get` (read, confirmed), and a write
 route that `--probe` identifies.
+
+---
+
+## `sync_correlation.py`
+
+Copies correlation rules from PROD into DEV, so that a reviewed mapping change
+is made and seen there before it reaches PROD. DEV holds almost none of PROD's
+rules, which is why the step exists.
+
+```bash
+# which enabled rules the CSV changes, and which of them DEV already has
+python scripts/sync_correlation.py --csv ~/xsiam/output/mappings.csv
+
+# copy them; then change them in DEV
+python scripts/sync_correlation.py --csv ~/xsiam/output/mappings.csv --commit
+python scripts/update_correlation.py --profile xsiam_dev --csv ~/xsiam/output/mappings.csv
+
+# named rules, profiles spelled out
+python scripts/sync_correlation.py --rule 1766 --rule 227 --from default --to xsiam_dev
+```
+
+| Flag | Meaning |
+|---|---|
+| `--csv PATH` | The reviewed CSV: every rule it approves a change for. |
+| `--rule ID` | A rule on the source, by `rule_id`. Repeatable; may be combined with `--csv`. |
+| `--from NAME` / `--to NAME` | Source and target profiles (default: the default profile, and `xsiam_dev`). |
+| `--include-disabled` | Copy rules that are disabled on the source too. By default only enabled rules go: a disabled rule is not running anywhere. |
+| `--disabled` | Write every copy with `is_enabled` false. |
+| `--drop-field KEY` | Strip a key before sending. Repeatable. |
+| `--endpoint PATH` | The write route (default `/public_api/v1/correlations/insert`, the route that rewrote rule 1766 on PROD on 2026-09-21). |
+| `--commit` | **Actually send it.** |
+
+- **A rule is the same rule by its name.** Ids are assigned per tenant. A rule
+  the target lacks is inserted without a `rule_id`, so the target assigns one;
+  one already there under the same name is backed up to `~/xsiam/output` and
+  updated in place under the target's id. Two rules of one name on the target
+  are refused. `update_correlation.py --csv` then finds each rule by the name
+  the CSV carries.
+- **The target has to look like a test tenant**, and cannot be the source.
+  Nothing here copies into PROD; promoting a change is `update_correlation.py
+  --csv` on the PROD profile, which shows the diff and asks for the count.
+- **Verified after.** Each written rule is found again by name on the target
+  and compared with what was sent; the first that fails or does not verify
+  stops the run and the output says which were copied.
+- **What is copied is the rule as PROD holds it**, `is_enabled` included. DEV
+  may lack the dataset a rule reads; the rule is copied all the same, and the
+  events come from `clone_dataset.py`.
+
+Endpoints used: `/public_api/v1/correlations/get` on both tenants, and the
+write route above on the target.
 
 ---
 

@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers xdm-coverage logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers xdm-coverage logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -213,6 +213,13 @@ correlation-edit: ## Edit a deployed correlation rule: make correlation-edit ARG
 # correlation-edit command that applies them. Reads; never writes.
 correlation-mappings: ## Audit alert-field mappings: make correlation-mappings ARGS="--rule 565"
 	$(PY) scripts/audit_correlation_mappings.py $(ARGS)
+
+# Mapping changes are made in DEV first. This copies the enabled rules a
+# reviewed CSV changes from PROD (the default profile) into xsiam_dev, by name,
+# so that correlation-edit ARGS="--profile xsiam_dev --csv …" can change them
+# there. Dry run until ARGS=--commit; the target has to look like a test tenant.
+correlation-sync: ## Copy the rules a CSV changes into DEV: make correlation-sync ARGS="--csv path --commit"
+	$(PY) scripts/sync_correlation.py $(ARGS)
 
 # The PROD -> DEV loop: capture real events from one tenant, replay them into
 # another, and diff a rule change over them. Each step is a separate target

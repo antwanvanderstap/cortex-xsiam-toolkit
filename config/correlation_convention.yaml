@@ -8,14 +8,16 @@
 # column to map the field to.
 #
 #   field     the alert field, by machine name or by the name the console shows
-#   column    what to call the column when the query has to be changed to
-#             compute it. One name per field, so the next audit can find it.
+#   column    the name a column carrying it is expected to have; looked for
+#             first. One name per field, so the next audit can find it.
 #   look_for  what the column is called in rules that already compute it, most
 #             preferred first. Compared with case and punctuation removed, so
 #             src_ip, srcIP and SrcIp are one name. The first one a rule's
 #             query ends with is recommended — to be confirmed, not applied:
 #             whether sourceAccount is the user or the target depends on what
-#             the rule detects.
+#             the rule detects. A rule whose query ends with none of them is
+#             reported as having no suitable column, and left for later: the
+#             audit never suggests a change to a query.
 #   when      makes the field required only of rules tagged, in their MITRE
 #             ATT&CK mapping, with one of these tactics or techniques. A parent
 #             technique covers its sub-techniques. No when: means every rule.
@@ -158,8 +160,11 @@ mandatory:
   #   columns  mandatory field (machine or console name) -> XQL expression
   # 
   # A bare field is mapped directly where nothing has replaced the source's
-  # columns — no query change. Anything else, or any query with a comp or a plain
-  # fields stage, gets an `| alter` suggested, placed by the query's shape.
+  # columns — no query change. An expression (lowercase(x), a -> path) is not
+  # a field of the source and is never recommended: mapping it would take a
+  # query change, which this review does not make. Such a rule, or one whose
+  # comp or plain fields stage has replaced the source's columns, is reported
+  # as having no suitable column.
   # 
   # Endpoint presets carry the agent's identity on every row; only network
   # activity carries a remote side, so those are listed for it alone.
