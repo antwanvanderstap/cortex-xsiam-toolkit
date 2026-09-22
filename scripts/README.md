@@ -39,7 +39,6 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`diagnose_proxy.py`](diagnose_proxy.py) | Work out which proxy macOS would use, and prove it | Local settings; the network with `--probe` |
 | [`compare_hosts.py`](compare_hosts.py) | Probe two hosts identically and diff what differs | Network (TLS handshake only) |
 | [`bootstrap.sh`](bootstrap.sh) / [`bootstrap.ps1`](bootstrap.ps1) | Create `~/.xsoar/credentials.yaml` from the template, 0600 | Offline |
-| [`../lab/mock_xsiam.py`](../lab/mock_xsiam.py) | A stand-in tenant you control, including its failure modes | Offline (serves locally) |
 
 Run them as `.venv/bin/python scripts/<name>.py`, or via the `make` target where
 one exists (`make help` lists them all).
@@ -1003,25 +1002,6 @@ powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
 
 ---
 
-## `../lab/mock_xsiam.py`
-
-A local stand-in tenant serving the same endpoints, the same advanced-auth
-scheme and the same response shapes as the real thing — including failures on
-demand. Lets you rehearse the error paths without a network you don't control.
-`make lab`.
-
-| Argument | Description |
-|---|---|
-| `--host ADDR` | Bind address (default `0.0.0.0`). |
-| `--port PORT` | Port (default 8443). |
-| `--mode MODE` | Failure mode to start in: `ok`, `401`, `403`, `404`, `500`, `slow`, `hang`. |
-| `--auth-type {advanced,standard}` | Which auth scheme the tenant expects. Mismatches produce the real 401 with an explanation. |
-| `--api-key`, `--api-key-id` | The credential it accepts. |
-| `--cert PEM` | PEM certificate; enables TLS. Generate with `lab/make_certs.sh`. |
-| `--key PEM` | PEM private key (defaults to `--cert`). |
-
----
-
 ## Where tenant data is allowed to land
 
 Lookup contents are asset inventories, user lists and exception tables.
@@ -1062,6 +1042,10 @@ Two sources, and the split is the point:
 Presentation is [`docs/atlas.template.html`](../docs/atlas.template.html).
 The generated `atlas.html` is committed and carries no timestamp, so an
 unchanged build is byte-identical and `make ui-check` is a real drift gate.
+It is part of the standard: `make check` runs it, and the pre-commit guard
+runs it whenever a tool, its help, the sidecar or the template is staged, so
+a commit that would leave the page stale is blocked with the two commands
+that fix it (`make ui && git add docs/atlas.html`).
 
 Adding a tool is one entry in `atlas.yaml`. Give it `script:` or `module:` so
 its `--help` can be read, or `help: false` plus `flags:` for a tool with no

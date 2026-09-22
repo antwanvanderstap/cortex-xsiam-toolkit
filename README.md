@@ -64,9 +64,6 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 │   ├── clone_dataset.py               # PROD dataset -> DEV; diff a rule change over it
 │   ├── build_capability_map.py        # docs/atlas.html from each tool's --help (make ui)
 │   └── example_list_alerts.py         # copy-me sample
-├── lab/              # a stand-in tenant for testing the connection path
-│   ├── mock_xsiam.py                  # same endpoints, auth and error shapes
-│   └── make_certs.sh                  # lab CA, so ca_bundle is testable
 ├── Packs/            # demisto-sdk content packs, where the SDK expects them
 │   └── <Pack>/ModelingRules/          # raw dataset → XDM mappings (.xif)
 ├── tests/            # offline unit tests
@@ -194,20 +191,6 @@ ciphertext, and everything worth reading is plaintext in the process a moment
 before encryption. Credentials are masked by default, since the output is meant
 to be pasted into a ticket.
 
-### Testing all of it without a tenant
-
-[`lab/`](lab/) is a stand-in Cortex `public_api` — same endpoints, same auth
-scheme, same error envelopes — that will produce any failure on demand:
-401, 403, 500, a hang that outlasts the client timeout, TLS you have no CA for.
-Runs in a Proxmox CT on the standard library alone. See
-[lab/README.md](lab/README.md).
-
-```bash
-./lab/make_certs.sh 127.0.0.1        # once
-make lab                             # serve it
-XSOAR_PROFILE=lab make test          # from another shell
-```
-
 ---
 
 ## Credentials
@@ -246,8 +229,10 @@ most likely thing in this workflow to end up somewhere it should not be.
   [`alert_analyzer/sample_alerts.tsv`](alert_analyzer/sample_alerts.tsv) is the
   one deliberate exception.
 - [`.githooks/pre-commit`](.githooks/pre-commit) blocks a force-added export, a
-  credential file, and secret-shaped strings in staged diffs. Enable it per
-  clone with `make hooks`; bypass a false positive with `git commit --no-verify`.
+  credential file, and secret-shaped strings in staged diffs, and a commit that
+  would leave [docs/atlas.html](docs/atlas.html) stale (`make ui` rebuilds it;
+  `make check` runs the same drift gate). Enable it per clone with
+  `make hooks`; bypass a false positive with `git commit --no-verify`.
 - Keep exports outside the repo when you can — `make analyze FILE=~/exports/x.csv`
   works fine and removes the question entirely.
 

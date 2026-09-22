@@ -67,6 +67,21 @@ for pattern in "${patterns[@]}"; do
   fi
 done
 
+# --- 4. The capability atlas ------------------------------------------------
+# docs/atlas.html is generated from docs/atlas.yaml and every tool's --help,
+# and committed. A change to a tool, its help, the sidecar or the template
+# that leaves the page as it was is drift the page would carry until somebody
+# noticed. Rebuilt with `make ui`; the page is checked here whenever anything
+# it is built from is staged.
+if printf '%s\n' "${staged}" | grep -qE '^(scripts/|src/|asm/|alert_analyzer/|xql_creator/|docs/atlas\.(yaml|template\.html)$)'; then
+  py=".venv/bin/python"; [[ -x "${py}" ]] || py="python3"
+  if ! "${py}" scripts/build_capability_map.py --check >/dev/null 2>&1; then
+    echo "✗ BLOCKED: docs/atlas.html is out of date for the tools staged."
+    echo "  Run: make ui && git add docs/atlas.html"
+    fail=1
+  fi
+fi
+
 if (( fail )); then
   echo
   echo "Commit aborted. If this is a false positive: git commit --no-verify"

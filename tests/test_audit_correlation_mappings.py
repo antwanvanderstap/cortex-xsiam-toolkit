@@ -12,6 +12,9 @@ mapping somebody already chose is never touched.
 
 from __future__ import annotations
 
+import json
+import shutil
+
 import audit_correlation_mappings as acm
 import pytest
 
@@ -1239,3 +1242,54 @@ def test_a_clean_csv_is_sent_through_dev_first():
     assert "--allow-xql" in acm.workflow(acm.Path("/tmp/m.csv"), rules, ["1"], None, True)
     named = acm.workflow(acm.Path("/tmp/m.csv"), rules, ["1"], "prod", False)
     assert "--from prod --to xsiam_dev" in named and "--profile prod --csv" in named
+
+
+# The page's script runs top to bottom when the browser loads it; one reference
+# to a `const` declared further down throws, and the page stays blank with the
+# only word of it in the console. A stand-in document is enough to run it.
+STUB_DOM = """
+const fs = require("fs");
+const lines = fs.readFileSync(process.argv[2], "utf8").split("\\n");
+const start = lines.findIndex(l => l.trim() === "<script>");
+const end = lines.findIndex((l, i) => i > start && l.trim() === "</script>");
+const els = {};
+const el = () => ({
+  value: "", checked: false, textContent: "", innerHTML: "", disabled: false, hidden: true,
+  dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} },
+  addEventListener() {}, querySelector() { return el(); }, querySelectorAll() { return []; },
+  matches() { return false; },
+});
+const store = {};
+global.localStorage = {
+  getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; },
+  removeItem: k => { delete store[k]; },
+};
+global.document = {
+  getElementById: id => els[id] || (els[id] = el()), createElement: () => el(), body: el(),
+};
+global.window = { addEventListener() {} };
+global.navigator = {};
+global.confirm = () => false;
+global.URL = { createObjectURL: () => "" };
+new Function(lines.slice(start + 1, end).join("\\n"))();
+const cards = (els.rules.innerHTML.match(/<details class="rule/g) || []).length;
+process.stdout.write(JSON.stringify({ count: els.count.textContent, cards }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_page_draws_every_rule_when_a_browser_loads_it(tmp_path):
+    import subprocess
+
+    page = tmp_path / "review.html"
+    acm.write_review(
+        page,
+        page_data([rule(1, {}), rule(2, {"hostname": "destinationHostname"})], mandatory=(HOST,)),
+    )
+    stub = tmp_path / "stub.js"
+    stub.write_text(STUB_DOM, encoding="utf-8")
+    ran = subprocess.run(
+        ["node", str(stub), str(page)], capture_output=True, text=True, check=False
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert json.loads(ran.stdout) == {"count": "2 of 2 rules", "cards": 2}

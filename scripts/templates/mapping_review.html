@@ -239,6 +239,11 @@ function setEdit(rule, i, patch) {
 const approved = (rule, i) => !!edit(rule, i).apply;
 const touched = rule => rule.rows.some((_, i) => approved(rule, i));
 
+// A field is shown by the name the console shows, and its key is kept in small
+// print: the key is what the CSV carries and the rule stores.
+const LABELS = REVIEW.labels || {};
+const label = key => LABELS[key] || key;
+
 // ---- derived facts about a rule ------------------------------------------
 REVIEW.rules.forEach(r => {
   r.owner = (r.name.replace(/^[^A-Za-z]*/, "").split(/\s*[-–]\s*|\s+/).slice(0, 2).join(" ") || "other").toUpperCase();
@@ -258,10 +263,6 @@ $("stats").innerHTML = [
 ].map(([n, l]) => `<div class="stat"><b>${n}</b><span>${esc(l)}</span></div>`).join("")
   + `<div class="stat"><b class="mono" style="font-size:13px;font-weight:500">${esc(REVIEW.meta.generated)}</b><span>${esc(REVIEW.meta.tenant)}</span></div>`;
 
-// A field is shown by the name the console shows, and its key is kept in small
-// print: the key is what the CSV carries and the rule stores.
-const LABELS = REVIEW.labels || {};
-const label = key => LABELS[key] || key;
 function options(select, label, values) {
   select.innerHTML = `<option value="">${esc(label)}</option>`
     + values.map(v => Array.isArray(v) ? `<option value="${esc(v[0])}">${esc(v[1])}</option>` : `<option>${esc(v)}</option>`).join("");
