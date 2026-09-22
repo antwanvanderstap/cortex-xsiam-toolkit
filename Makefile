@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -108,16 +108,6 @@ search: ## Find a string across tenant content: make search TERMS=file.yaml
 xql: ## Run XQL: make xql ARGS='-q "dataset = xdr_data | limit 5"'
 	$(PY) scripts/run_xql.py $(ARGS)
 
-# A stand-in tenant for testing the connection path, including its failure
-# modes. See lab/README.md; certificates come from lab/make_certs.sh.
-lab: ## Run the lab XSIAM tenant (TLS if lab/certs exists)
-	@if [ -f lab/certs/server.pem ]; then \
-		$(PY) lab/mock_xsiam.py --cert lab/certs/server.pem --key lab/certs/server.key $(ARGS); \
-	else \
-		echo "no certs — run ./lab/make_certs.sh <host> first, or serving plain HTTP"; \
-		$(PY) lab/mock_xsiam.py $(ARGS); \
-	fi
-
 analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
 	$(PY) -m alert_analyzer $(FILE) $(ARGS)
 
@@ -145,10 +135,11 @@ format: ## Ruff: auto-fix lint issues AND reformat Python code in place
 	$(VENV)/bin/ruff check --fix .
 	$(VENV)/bin/ruff format .
 
-check: ## CI gate: lint + format-check + tests, all non-mutating (fails on drift)
+check: ## CI gate: lint + format-check + tests + atlas drift, all non-mutating
 	$(VENV)/bin/ruff check .
 	$(VENV)/bin/ruff format --check .
 	$(VENV)/bin/pytest -q
+	$(PY) scripts/build_capability_map.py --check
 
 # A report definition is a YAML of XQL panels. The same file renders to HTML
 # here and becomes a native XSIAM dashboard via dashboard-from-report, so a

@@ -174,8 +174,6 @@ workflows:
         command: make compare-hosts ARGS="api-a.example api-b.example"
       - text: "Every layer of one call: CONNECT, TLS, request, reply. Pasteable, credentials masked."
         command: python scripts/trace_request.py
-      - text: A stand-in tenant you control, including its failure modes.
-        command: make lab
 
 tools:
   # ---- Rules and datasets --------------------------------------------------
@@ -376,15 +374,6 @@ tools:
     radius: read
     purpose: Copy-me template showing the request_data shape and paging.
     call: python scripts/example_list_alerts.py -n 5
-
-  - id: lab/mock_xsiam.py
-    help: false
-    group: Connection and diagnostics
-    radius: offline
-    purpose: A stand-in tenant you control, with the same endpoints, auth and error shapes.
-    call: make lab
-    flags:
-      - ["", "TLS if lab/certs exists — see lab/make_certs.sh"]
 
   # ---- Offline analysis ----------------------------------------------------
   - id: alert_analyzer

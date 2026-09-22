@@ -86,4 +86,3 @@ Thumbs.db
 *.swp
 
 # Lab tenant certificates — generated, never committed
-lab/certs/
