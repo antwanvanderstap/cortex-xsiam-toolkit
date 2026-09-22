@@ -23,6 +23,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`sync_correlation.py`](sync_correlation.py) | Copy the enabled rules a reviewed CSV changes from PROD into DEV, by name, so the changes are made there first | Two tenants: read one, **write the other with `--commit`** |
 | [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention, never a query change; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
+| [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
@@ -467,6 +468,53 @@ python scripts/sync_correlation.py --rule 1766 --rule 227 --from default --to xs
 
 Endpoints used: `/public_api/v1/correlations/get` on both tenants, and the
 write route above on the target.
+
+---
+
+## `audit_playbook_failures.py`
+
+Why are playbooks failing on XSIAM? Reads the tenant's own `playbook_runs`,
+`playbook_tasks` and `alerts` datasets over a window and lays the evidence out:
+runs by playbook and final status, every task-error group with the alerts it
+happened on, and errors per day.
+
+```bash
+make playbook-failures                                    # last 7 days, default profile
+make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/playbooks.pdf"
+make playbook-failures ARGS="--csv ~/xsiam/output/playbook-failures.csv --save-dir ~/xsiam/output/pb"
+make playbook-failures ARGS="--from-dir ~/xsiam/output/pb"    # again, without the tenant
+```
+
+| Flag | Meaning |
+|---|---|
+| `--days N` | How far back (default 7). |
+| `--contrast N` | For the N largest groups whose error has no message, also fetch the alerts on which the same task completed, and list the names seen only where it errored (default 5; 0 off). |
+| `--csv PATH` / `--pdf PATH` | One row per error group; or the whole report as a document. |
+| `--json` | The evidence as JSON. |
+| `--save-dir DIR` / `--from-dir DIR` | Keep what the tenant answered; rerun from it without the tenant. |
+| `-p, --profile`, `--timeout` | As elsewhere. |
+
+- **A run's final status is the newest row per issue and playbook.** A run left
+  in `waiting` after a task errored is what an analyst sees as a failed
+  playbook on the alert, so `waiting` is counted with `failed`.
+- **Scripts record errors with no message.** Built-in and custom scripts leave
+  the error text empty; condition tasks and the playbook's own error handling
+  carry one. The alert names behind a group, and the contrast with where the
+  task completed, are what say why: a task erroring on every alert of one kind
+  and completing on every alert of another is a playbook run on the wrong
+  alerts.
+- **A failed sub-playbook is a cascade.** A task of type `playbook` in `Error`
+  is marked as such; the root is the group inside that playbook.
+- **The change history is elsewhere.** For a one-off cluster, `search_logs.py
+  management` around the window, on XSIAM and on XSOAR where a task reaches
+  across, is where the cause of that window lives.
+
+Nothing here decides a root cause; the tables are the evidence and the
+conclusion belongs to whoever owns the playbook. Outputs hold alert and rule
+names and are refused inside the repository.
+
+Datasets read: `playbook_runs`, `playbook_tasks`, `alerts`, by XQL (a week
+costs well under one unit of quota).
 
 ---
 

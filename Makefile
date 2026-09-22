@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers xdm-coverage logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff lab analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -174,6 +174,12 @@ field-consumers: ## Which alert fields playbooks/automations read vs. what rules
 
 xdm-coverage: ## Which datasets are modelled into XDM, and which universal fields fill (spends quota)
 	$(PY) scripts/xdm_coverage.py --convention config/correlation_convention.yaml $(ARGS)
+
+# Why are playbooks failing? Runs by final status, task errors grouped with
+# the alerts behind them, and where the same task completed instead. Reads
+# three datasets by XQL (a little quota); --pdf/--csv write outside the repo.
+playbook-failures: ## Why playbooks fail on XSIAM: make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/pb.pdf"
+	$(PY) scripts/audit_playbook_failures.py $(ARGS)
 
 logs: ## Search tenant logs over a time frame: make logs ARGS="management --since 24h"
 	$(PY) scripts/search_logs.py $(ARGS)
