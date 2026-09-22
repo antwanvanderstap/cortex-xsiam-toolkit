@@ -22,7 +22,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL or add alert-field mappings, by round-trip; apply a reviewed CSV, each rule found by name | Tenant — **read, and write with `--commit`** |
 | [`sync_correlation.py`](sync_correlation.py) | Copy the enabled rules a reviewed CSV changes from PROD into DEV, by name, so the changes are made there first | Two tenants: read one, **write the other with `--commit`** |
 | [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention, never a query change; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
-| [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
+| [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
@@ -354,6 +354,7 @@ make correlation-edit ARGS="--probe"                    # is there a write route
 | `--no-expiry` | Add a permanent exclusion, labelled `PERMANENT` in the query so it reads as a decision. |
 | `--anchor REGEX` | Insert above the first line matching REGEX instead of above the aggregation. |
 | `--set-query-file PATH` | Replace the whole query with a file you edited by hand. |
+| `--restore FILE` | Write the backup a commit wrote to `~/xsiam/output` back over its rule, whole. Shows the diff against the rule as it is now; a dry run without `--commit`; refused onto a profile other than the one the file names. |
 | `--add-mapping FIELD=COLUMN` | Map a query column onto an alert field the rule does not map yet. Repeatable. |
 | `--set-mapping FIELD=COLUMN` | Map a column onto a field named as the console names it, replacing what is there. |
 | `--rekey-mapping OLD=NEW` | Move a mapping to the key the console writes, keeping its column. |

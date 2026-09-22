@@ -1129,15 +1129,45 @@ REVIEW_TEMPLATE = Path(__file__).resolve().parent / "templates" / "mapping_revie
 REVIEW_TOKEN = "__REVIEW_DATA__"
 
 
+def field_labels(keys: set[str], mandatory: tuple, catalog: Catalog | None) -> dict[str, str]:
+    """The name the console shows for each key a rule's ``alert_fields`` uses.
+
+    The convention's spelling of a mandatory field comes first ("Host Name",
+    where the tenant's definition says "Hostname"); then the catalog, by
+    machine name or by the native column a field is filled from. A key that
+    is neither is left out, and the page shows the key.
+    """
+    labels: dict[str, str] = {}
+    for need in as_requirements(mandatory):
+        if need.label and need.label != need.field:
+            labels[need.field] = need.label
+            for other in need.also:
+                labels.setdefault(other, need.label)
+    for key in keys:
+        if key in labels or not catalog:
+            continue
+        field = catalog.fields.get(catalog.canonical(key)) if key else None
+        if field and field.name and field.name != key:
+            labels[key] = field.name
+    return labels
+
+
 def review_data(
-    results: list[dict], rules: list[dict], mandatory: tuple, matrix: dict, meta: dict
+    results: list[dict],
+    rules: list[dict],
+    mandatory: tuple,
+    matrix: dict,
+    meta: dict,
+    catalog: Catalog | None = None,
 ) -> dict:
     """Everything the review page shows: the CSV's rows, grouped by rule, with
     what a card needs around them. The rows are the CSV's rows exactly, so what
     the page exports is what --check-csv already knows how to read."""
     by_id = {r.get("rule_id"): r for r in alert_rules(rules)}
     grouped: dict = collections.defaultdict(list)
+    keys: set[str] = set()
     for row in csv_rows(results, rules):
+        keys.add(row["alert_field"])
         grouped[row["rule_id"]].append(
             {k: v for k, v in row.items() if k not in ("rule_id", "rule_name", "enabled", "apply")}
         )
@@ -1170,6 +1200,7 @@ def review_data(
             {"field": n.field, "label": n.label or n.field, "exists": n.exists}
             for n in as_requirements(mandatory)
         ],
+        "labels": field_labels(keys, mandatory, catalog),
         "matrix": {
             tactic: {"rules": row["rules"], "carry": dict(row["carry"])}
             for tactic, row in matrix.items()
@@ -1754,7 +1785,7 @@ def main() -> int:
             "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
             "tenant": tenant,
         }
-        write_review(path, review_data(results, rules, mandatory, matrix, meta))
+        write_review(path, review_data(results, rules, mandatory, matrix, meta, catalog))
         print(f"wrote {len(results)} rules to {path}")
         print(
             "\nOpen it in a browser. It loads nothing from the network and never reaches the "

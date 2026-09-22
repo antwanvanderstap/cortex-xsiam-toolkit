@@ -111,3 +111,59 @@ def test_a_production_looking_profile_is_confirmed_by_count(run, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt: "1")
     assert run(client, "--field", "Vault Name", "--commit", profile="default") == 0
     assert len(client.posted) == 1
+
+
+# --------------------------------------------------------------------------
+# renaming: the display name and nothing else
+
+CORE = {
+    **existing("hostname", "Hostname"),
+    "version": 16,
+    "packID": "CoreAlertFields",
+    "packName": "Core Alert Fields",
+    "x2_fields": "agent_hostname",
+    "description": "kept",
+    "pretty_name": "Hostname",
+}
+
+
+def test_a_rename_sends_the_whole_definition_with_only_the_name_changed(run, capsys):
+    client = FakeClient([*TENANT, CORE])
+    assert run(client, "--rename", "Hostname=Host Name", "--commit") == 0
+    ((endpoint, body),) = client.posted
+    assert endpoint == "/xsoar/public/v1/incidentfield"
+    assert body["name"] == body["pretty_name"] == "Host Name"
+    assert {k: v for k, v in body.items() if k not in ("name", "pretty_name")} == {
+        k: v for k, v in CORE.items() if k not in ("name", "pretty_name")
+    }
+    assert body["version"] == 16 and body["cliName"] == "hostname"
+    out = capsys.readouterr().out
+    assert "Core Alert Fields pack" in out and "map it as agent_hostname" in out
+    assert "verified: hostname (Host Name" in out
+
+
+def test_a_rename_is_a_dry_run_until_committed_and_finds_the_field_either_way(run, capsys):
+    client = FakeClient([*TENANT, CORE])
+    assert run(client, "--rename", "hostname=Host Name") == 0
+    assert client.posted == [] and "dry run" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "pair, why",
+    [
+        ("Hostname=Hostname", "already called"),
+        ("Hostname=User name", "already the name of username"),
+        ("Hostnme=Host Name", "no alert field named 'Hostnme'"),
+        ("Hostname", "OLD=NEW"),
+    ],
+)
+def test_a_rename_that_would_lose_or_double_a_name_is_refused(run, capsys, pair, why):
+    client = FakeClient([*TENANT, CORE])
+    assert run(client, "--rename", pair, "--commit") == 1
+    assert client.posted == [] and why in capsys.readouterr().err
+
+
+def test_a_rename_the_tenant_did_not_keep_is_a_failure(run, capsys):
+    client = FakeClient([*TENANT, CORE], stores=False)
+    assert run(client, "--rename", "Hostname=Host Name", "--commit") == 1
+    assert "found 'Hostname'" in capsys.readouterr().out

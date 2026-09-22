@@ -226,6 +226,9 @@ def send(client: CortexClient, profile_name: str, copy: Copy, endpoint: str) -> 
     if copy.twin:
         saved = backup(copy.twin, profile_name)
         print(f"backed up the target's rule → {saved}")
+        print(
+            f"  put it back with: update_correlation.py --profile {profile_name} --restore {saved}"
+        )
     try:
         client.post(endpoint, write_body(copy.body))
     except CortexApiError as exc:

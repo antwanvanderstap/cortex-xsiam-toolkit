@@ -9,6 +9,10 @@
     # one field that is in no convention
     python scripts/create_alert_fields.py --field "Vault Name" --description "..." --commit
 
+    # change the name the console shows for a field; its machine name stays
+    python scripts/create_alert_fields.py --rename "Hostname=Host Name"
+    python scripts/create_alert_fields.py --rename "Hostname=Host Name" --commit
+
 The audit (``audit_correlation_mappings.py``) holds rules to a list of mandatory
 alert fields, and warns when one of them is not a field on the tenant: every
 rule is flagged for it and no mapping can fix that, because a mapping onto a
@@ -34,6 +38,19 @@ The definition is the shape of the fields this tenant made in the console:
 ``shortText``, associated to every alert type, searchable, not required. Tied
 to some alert types, a field is silently empty on the alerts of every other.
 
+Renaming
+--------
+``--rename OLD=NEW`` changes the name the console shows for a field — the
+one the review page and the field list carry — and nothing else. The field
+is found by machine name or by its current display name; its definition is
+read from the tenant whole, ``name`` is changed in it, and the whole
+definition goes back under its current version, so nothing else about the
+field is lost. The machine name is what rules map by and cannot change, so
+every mapping and every alert keeps working. A field that came from a
+content pack (``Hostname`` is Core Alert Fields) is held by the tenant as
+modified content afterwards, and a pack update may put the old name back;
+the dry run says so.
+
 The guards
 ----------
 A field definition is tenant-wide content, and its machine name cannot be
@@ -41,9 +58,11 @@ changed once it exists:
 
 * **Dry run by default.** The definitions are printed and nothing is sent
   until ``--commit``.
-* **Only ever new.** A name that is any alert field's machine name or display
-  name is skipped — hidden and vendor-pack fields included. ``version: -1`` is
-  sent, which the server reads as a create; nothing here can modify a field.
+* **Only ever new, or a display name.** A name that is any alert field's
+  machine name or display name is skipped — hidden and vendor-pack fields
+  included. ``version: -1`` is sent, which the server reads as a create.
+  The one change to an existing field is ``--rename``, which changes its
+  display name and is refused where the new name is already another field's.
 * **Near names are shown.** ``Targeted User`` beside an existing ``Target
   User`` is a reason to stop and use that one instead. They are printed with
   the dry run, not decided here.
@@ -74,6 +93,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import yaml  # noqa: E402
 
 from xsoar_dev.alert_fields import (  # noqa: E402
+    ENDPOINT,
     SAVE_ENDPOINT,
     Catalog,
     create,
@@ -139,12 +159,57 @@ def missing(asked: list[dict[str, str]], catalog: Catalog) -> list[dict[str, Any
     return bodies
 
 
-def confirm_destination(profile_name: str, base_url: str, count: int) -> None:
+def renames(pairs: list[str], raw: list[dict], catalog: Catalog) -> list[tuple[dict, dict]]:
+    """(definition as the tenant holds it, the same with its display name changed).
+
+    ``OLD`` is a machine name or the name the console shows. ``NEW`` is refused
+    where it is blank, the name already, or another field's name: two fields
+    called Host Name is a review nobody can read.
+    """
+    by_id = {str(d.get("id")): d for d in raw if isinstance(d, dict)}
+    out = []
+    for pair in pairs:
+        old, sep, new = pair.partition("=")
+        old, new = old.strip(), new.strip()
+        if not sep or not old or not new:
+            raise Refused(f"--rename takes OLD=NEW, got {pair!r}")
+        hit = catalog.named(old)
+        if hit is None:
+            near = catalog.close(old, cutoff=0.8)
+            hint = f"; did you mean {', '.join(near)}?" if near else ""
+            raise Refused(f"no alert field named {old!r} on the tenant{hint}")
+        if hit.name == new:
+            raise Refused(f"{hit.cli_name} is already called {new!r}")
+        taken = catalog.named(new)
+        if taken and taken.cli_name != hit.cli_name:
+            raise Refused(f"{new!r} is already the name of {taken.cli_name}")
+        before = by_id.get(f"incident_{hit.cli_name}")
+        if before is None:
+            raise Refused(f"the definition of {hit.cli_name} could not be read whole")
+        after = {**before, "name": new}
+        if "pretty_name" in after:
+            after["pretty_name"] = new
+        out.append((before, after))
+    return out
+
+
+def show_rename(before: dict, after: dict) -> None:
+    print(f"\n  ~ {before['cliName']}: {before.get('name')!r} -> {after['name']!r}")
+    if before.get("packID"):
+        print(
+            f"    ! from the {before.get('packName') or before['packID']} pack: the tenant will "
+            "hold it as modified content, and a pack update may put the old name back"
+        )
+    if before.get("x2_fields"):
+        print(f"    rules map it as {before['x2_fields']}; that does not change")
+
+
+def confirm_destination(profile_name: str, base_url: str, count: int, what: str = "create") -> None:
     if TEST_PROFILE.search(profile_name):
         return
     print(
         f"\n  Profile '{profile_name}' does not look like a test tenant.\n"
-        f"  This will create {count} alert field(s) on {base_url}\n"
+        f"  This will {what} {count} alert field(s) on {base_url}\n"
         "  A field's machine name cannot be changed afterwards.\n"
     )
     typed = input(f"  Type the number of fields ({count}) to continue, anything else to stop: ")
@@ -177,7 +242,10 @@ def record(profile_name: str, sent: list[dict], replies: list[Any]) -> Path:
 
 
 def verify(client: CortexClient, sent: list[dict[str, Any]]) -> bool:
-    """Re-read the catalog: each field there, under the name and type sent."""
+    """Re-read the catalog: each field there, under the name and type sent.
+
+    A renamed field is verified the same way: by machine name, and the name
+    the catalog now holds is the one that was sent."""
     fresh = Catalog.fetch(client)
     ok = True
     for body in sent:
@@ -206,6 +274,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="a field to create, by the name the console should show; repeatable",
     )
+    ap.add_argument(
+        "--rename",
+        action="append",
+        default=[],
+        metavar="OLD=NEW",
+        help="change the name the console shows for a field, by machine or display name; "
+        "repeatable",
+    )
     ap.add_argument("--type", default="shortText", help="for fields that do not say (shortText)")
     ap.add_argument("--description", default="", help="for fields that do not say")
     ap.add_argument("--commit", action="store_true", help="actually send it")
@@ -215,8 +291,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if not args.convention and not args.field:
-        print("nothing asked for: pass --convention and/or --field", file=sys.stderr)
+    if not args.convention and not args.field and not args.rename:
+        print("nothing asked for: pass --convention, --field and/or --rename", file=sys.stderr)
         return 2
     try:
         asked = wanted_fields(args)
@@ -224,14 +300,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"tenant : {profile.public_api_url}")
         print(f"profile: {profile.name}\n")
         client = CortexClient(profile, timeout=args.timeout)
-        catalog = Catalog.fetch(client)
+        raw = client.get(ENDPOINT)
+        catalog = Catalog.from_reply(raw)
         print(f"catalog: {len(catalog)} alert fields\n")
 
-        bodies = missing(asked, catalog)
-        if not bodies:
-            print("\nnothing to create.")
+        bodies = missing(asked, catalog) if asked else []
+        renamed = renames(args.rename, raw, catalog)
+        if not bodies and not renamed:
+            print("\nnothing to create or rename.")
             return 0
-        print(f"\nto create ({len(bodies)}):")
+        if bodies:
+            print(f"\nto create ({len(bodies)}):")
         for body in bodies:
             print(f"\n  + {body['cliName']} ({body['name']}), {body['type']}")
             if body["description"]:
@@ -239,17 +318,24 @@ def main(argv: list[str] | None = None) -> int:
             near = catalog.close(body["cliName"], cutoff=0.8)
             if near:
                 print(f"    ! similar fields already exist: {', '.join(near)} — use one instead?")
+        if renamed:
+            print(f"\nto rename ({len(renamed)}):")
+        for before, after in renamed:
+            show_rename(before, after)
         if not args.commit:
-            print("\ndry run — nothing was sent. The full definitions:\n")
-            print(json.dumps(bodies, indent=2))
-            print("\nRe-run with --commit to create them.")
+            print("\ndry run — nothing was sent.")
+            if bodies:
+                print("The full definitions to create:\n")
+                print(json.dumps(bodies, indent=2))
+            print("\nRe-run with --commit to send.")
             return 0
 
-        confirm_destination(profile.name, profile.public_api_url, len(bodies))
+        what = "create" if not renamed else ("rename" if not bodies else "create or rename")
+        confirm_destination(profile.name, profile.public_api_url, len(bodies) + len(renamed), what)
         sent: list[dict] = []
         replies: list[Any] = []
         try:
-            for body in bodies:
+            for body in [*bodies, *(after for _, after in renamed)]:
                 replies.append(send(client, body))
                 sent.append(body)
                 print(f"  → sent {body['cliName']}")

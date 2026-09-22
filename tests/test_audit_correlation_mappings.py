@@ -1059,6 +1059,46 @@ def test_the_page_carries_the_csvs_rows_grouped_by_rule():
     assert data["fields"] == [{"field": "hostname", "label": "Host Name", "exists": True}]
 
 
+def test_the_page_carries_the_name_the_console_shows_for_each_key():
+    """The convention's spelling of a mandatory field first, the catalog next;
+    the key itself is what the CSV keeps."""
+    host = acm.Requirement("agent_hostname", "Host Name", "Host_Name", also=("hostname",))
+    rules = [rule(1, {"sourceaccount": "u", "action_local_ip": "ip", "mystery": "m"})]
+    catalog = Catalog.from_reply(
+        [
+            {"id": "incident_sourceaccount", "cliName": "sourceaccount", "name": "Source Account"},
+            {
+                "id": "incident_localip",
+                "cliName": "localip",
+                "name": "Local IP",
+                "x2_fields": "action_local_ip",
+            },
+            {
+                "id": "incident_hostname",
+                "cliName": "hostname",
+                "name": "Hostname",
+                "x2_fields": "agent_hostname",
+            },
+        ]
+    )
+    results, _, _ = acm.audit(rules, mandatory=(host,), catalog=catalog)
+    data = acm.review_data(results, rules, (host,), {}, {"generated": "", "tenant": "t"}, catalog)
+    assert data["labels"] == {
+        "agent_hostname": "Host Name",
+        "hostname": "Host Name",
+        "sourceaccount": "Source Account",
+        "action_local_ip": "Local IP",
+    }
+    assert "mystery" not in data["labels"]
+    rows = data["rules"][0]["rows"]
+    assert {r["alert_field"] for r in rows} >= {
+        "sourceaccount",
+        "action_local_ip",
+        "agent_hostname",
+    }
+    assert "labels" in page_data(rules) and page_data(rules)["labels"] == {}
+
+
 def test_what_the_page_exports_is_what_the_csv_check_reads(tmp_path):
     """A row as the page writes it: the CSV's columns, the reviewer's column, apply=yes."""
     import csv as csvlib

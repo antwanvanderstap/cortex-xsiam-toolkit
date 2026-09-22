@@ -742,3 +742,30 @@ def test_a_csv_without_names_falls_back_to_the_id():
     assert uc.find_csv_rule([RULE, OTHER], 227, rows) is RULE
     with pytest.raises(uc.Refused, match="names rule 227 2 different ways"):
         uc.find_csv_rule([RULE], 227, [named(227, "A"), named(227, "B")])
+
+
+# --------------------------------------------------------------------------
+# putting a rule back from the backup a commit wrote
+
+
+def test_a_backup_is_read_back_whole_and_only_onto_the_profile_it_came_from(tmp_path):
+    path = tmp_path / "correlation_227_xsiam_dev_20260922T081500.json"
+    path.write_text(uc.json.dumps(RULE), encoding="utf-8")
+    assert uc.load_backup(path, "xsiam_dev") == RULE
+    with pytest.raises(uc.Refused, match="taken on profile 'xsiam_dev'.*--profile xsiam_dev"):
+        uc.load_backup(path, "default")
+
+
+def test_a_file_that_is_not_a_rule_backup_is_refused(tmp_path):
+    path = tmp_path / "notes.json"
+    path.write_text('{"name": "x"}', encoding="utf-8")
+    with pytest.raises(uc.Refused, match="does not look like a correlation-rule backup"):
+        uc.load_backup(path, "default")
+    with pytest.raises(uc.Refused, match="cannot be read"):
+        uc.load_backup(tmp_path / "missing.json", "default")
+
+
+def test_a_backup_named_by_hand_is_taken_on_trust(tmp_path):
+    path = tmp_path / "before.json"
+    path.write_text(uc.json.dumps(RULE), encoding="utf-8")
+    assert uc.load_backup(path, "anything")["rule_id"] == 227
