@@ -15,9 +15,11 @@
         --add-filter '...' --comment '...' --expires 2026-11-30 --commit
 
     # or apply what somebody approved in the audit's CSV — mappings, renames,
-    # enable/disable — for one rule, or for every rule the CSV touches
+    # enable/disable — for one rule, or for every rule the CSV touches. In DEV
+    # first (sync_correlation.py puts the rules there); each rule is found by
+    # the name the CSV carries, since its rule_id differs between tenants
+    python scripts/update_correlation.py --profile xsiam_dev --csv ~/xsiam/output/mappings.csv
     python scripts/update_correlation.py --rule 565 --csv ~/xsiam/output/mappings.csv
-    python scripts/update_correlation.py --csv ~/xsiam/output/mappings.csv
 
     # replace the whole query from a file you edited by hand
     python scripts/update_correlation.py --rule 227 --set-query-file /tmp/227.xql
@@ -105,8 +107,18 @@ than a lookup row:
   of rules; and the first rule that fails or does not verify stops it, saying
   which rules were changed and which were not attempted. A value set by a flag
   and set differently by the CSV is refused rather than ordered.
-* **A CSV may add a column to a query, and only that.** A mapping row may carry
-  one ``| alter Column = expression``, approved with the mapping it serves.
+* **A CSV is applied to the rule it names.** A rule's ``rule_id`` differs
+  between tenants, and the CSV was written against one and is applied in DEV
+  first, so a rule is found by the ``rule_name`` the CSV carries; the id is
+  trusted alone only where the CSV has no name. Two rules of that name, none,
+  or an id that lands on a rule of another name are refused rather than
+  guessed at.
+* **A CSV does not change a query unless told to.** A mapping row may carry
+  one ``| alter Column = expression`` under ``suggested_xql``, but the audit
+  never writes one there and this script refuses to apply one without
+  ``--allow-xql``: management's rule is that mapping changes leave the XQL
+  alone, and a query change is made on purpose or not at all. With the flag,
+  the alter is approved with the mapping it serves.
   ``xsoar_dev.xql_edit`` places it by the query's shape — appended, or before a
   final ``fields`` stage and named in it, or before a ``comp`` and carried
   through as ``values()``, an aggregate, so the grouping and what fires are
@@ -217,6 +229,10 @@ TEST_PROFILE = re.compile(r"dev|test|stag|sandbox|lab|qa|uat", re.I)
 
 OUTPUT_DIR = Path.home() / "xsiam" / "output"
 
+# Where a change is made first. The enabled rules a CSV touches are copied here
+# by sync_correlation.py, the CSV is applied here, and only then to PROD.
+DEV_PROFILE = "xsiam_dev"
+
 
 class Refused(RuntimeError):
     """A guard stopped the run. The message is for the operator."""
@@ -266,6 +282,47 @@ def find_rule(rules: list[dict], rule_id: int) -> dict:
                 "content. Refusing to choose one."
             )
     return hits[0]
+
+
+def csv_rule_name(rows: list[dict], rule_id: int | str) -> str:
+    """The name the CSV gives a rule, or blank where it gives none."""
+    names = {row.get("rule_name", "").strip() for row in rows if row["rule_id"] == str(rule_id)}
+    names.discard("")
+    if len(names) > 1:
+        raise Refused(f"the CSV names rule {rule_id} {len(names)} different ways: {sorted(names)}")
+    return names.pop() if names else ""
+
+
+def find_csv_rule(rules: list[dict], rule_id: int | str, rows: list[dict]) -> dict:
+    """The rule on this tenant that a CSV's rows are about.
+
+    By the name the CSV carries, where it carries one: the same rule has a
+    different ``rule_id`` on each tenant, and a CSV written against PROD is
+    applied in DEV first. The id alone is trusted only when the CSV has no
+    name for the rule. A tenant with two rules of that name, or none, is
+    refused rather than guessed at — and an id that lands on a rule of another
+    name is the wrong tenant, or a rule renamed since the export.
+    """
+    name = csv_rule_name(rows, rule_id)
+    if not name:
+        return find_rule(rules, rule_id)
+    twins = {r.get("rule_id"): r for r in rules if (r.get("name") or "").strip() == name}
+    if len(twins) == 1:
+        return find_rule(rules, next(iter(twins)))
+    if twins:
+        ids = ", ".join(str(i) for i in twins)
+        raise Refused(f"{len(twins)} rules on this tenant are named {name!r} ({ids}); which?")
+    here = next((r for r in rules if str(r.get("rule_id")) == str(rule_id)), None)
+    if here is not None:
+        raise Refused(
+            f"rule {rule_id} on this tenant is {here.get('name')!r}; the CSV's rows are for "
+            f"{name!r}. Rule ids differ between tenants: copy the rule here first "
+            f"(sync_correlation.py), or correct rule_name in the CSV if it was renamed."
+        )
+    raise Refused(
+        f"no rule named {name!r} (rule {rule_id} in the CSV) on this tenant; copy it here "
+        "first with sync_correlation.py."
+    )
 
 
 # --------------------------------------------------------------------------
@@ -611,6 +668,8 @@ def confirm_destination(profile_name: str, base_url: str, rule_ids: list[int]) -
     print(
         f"\n  Profile '{profile_name}' does not look like a test tenant.\n"
         f"  This will change {what} on {base_url}\n"
+        f"  Changes are made on {DEV_PROFILE} first (sync_correlation.py copies the rules "
+        "there);\n  a commit here is the promotion of what was seen working there.\n"
     )
     typed = input(f"  Type {ask} to continue, anything else to stop: ")
     if typed.strip() != token:
@@ -655,6 +714,13 @@ def build_update(
     # XQL a reviewer approved alongside a mapping: the column has to exist before
     # it can be mapped, so both travel in one write. A column the query already
     # ends with needs nothing — the XQL was applied some other way, or already.
+    # Off unless asked for: a mapping review does not change queries.
+    if changes.get("xql") and not args.allow_xql:
+        listed = "; ".join(text.strip() for _, text in changes["xql"])
+        raise Refused(
+            f"rule {rule.get('rule_id')}: the CSV carries XQL ({listed}). Mapping changes do "
+            "not change a query; clear suggested_xql, or pass --allow-xql to change it on purpose."
+        )
     for column, text in changes.get("xql", []):
         if norm(column) in {norm(c) for c in output_columns(new_query)[0]}:
             continue
@@ -834,9 +900,11 @@ def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved:
     cache: dict = {}
     planned = []
     for rule_id in rule_ids:
-        rule = find_rule(rules, rule_id)
+        rule = find_csv_rule(rules, rule_id, approved)
         updated = build_update(client, rule, args, csv_changes(approved, rule_id), cache)
         print(f"---------- rule {rule_id}: {rule.get('name')}")
+        if str(rule.get("rule_id")) != str(rule_id):
+            print(f"(rule {rule.get('rule_id')} on this tenant; the CSV's id is {rule_id})")
         if updated == rule:
             print("nothing to change — the rule already looks like this.\n")
             continue
@@ -922,6 +990,12 @@ def main() -> int:
         metavar="PATH",
         help="apply what a reviewer approved in audit_correlation_mappings.py's CSV: mappings, "
         "renames, enable/disable. With --rule, that rule's rows; without, every rule in the file",
+    )
+    edit.add_argument(
+        "--allow-xql",
+        action="store_true",
+        help="apply the XQL a CSV row carries under suggested_xql; a query change, made on "
+        "purpose, that a mapping review does not otherwise make",
     )
     edit.add_argument("--set-name", metavar="TEXT", help="rename the rule as the console lists it")
     edit.add_argument(
@@ -1014,7 +1088,10 @@ def main() -> int:
     if args.csv and not csv_changes(approved, args.rule):
         raise Refused(f"{args.csv} approves nothing for rule {args.rule}.")
 
-    rule = find_rule(fetch_rules(client), args.rule)
+    rules = fetch_rules(client)
+    rule = find_csv_rule(rules, args.rule, approved) if args.csv else find_rule(rules, args.rule)
+    if str(rule.get("rule_id")) != str(args.rule):
+        print(f"rule {args.rule} in the CSV is rule {rule.get('rule_id')} on this tenant\n")
     original_query = rule.get("xql_query") or ""
 
     if args.print_query:

@@ -524,6 +524,7 @@ def flags(**given):
         "set_description": None,
         "set_alert_description": None,
         "drop_field": [],
+        "allow_xql": False,
     }
     return argparse.Namespace(**{**base, **given})
 
@@ -638,7 +639,7 @@ def test_the_query_gains_the_column_and_the_rule_gains_the_mapping_in_one_update
         "mappings": ["username=User_Name"],
         "xql": [("User_Name", "| alter User_Name = identity_name")],
     }
-    updated = uc.build_update(None, RULE, flags(), changes, {})
+    updated = uc.build_update(None, RULE, flags(allow_xql=True), changes, {})
     assert "alter User_Name = identity_name" in updated["xql_query"]
     assert updated["alert_fields"]["username"] == "User_Name"
     assert {k for k in updated if updated[k] != RULE.get(k)} == {"xql_query", "alert_fields"}
@@ -647,7 +648,22 @@ def test_the_query_gains_the_column_and_the_rule_gains_the_mapping_in_one_update
 def test_xql_for_a_column_the_query_already_has_changes_nothing():
     have = uc.output_columns(QUERY_227)[0][0]
     changes = {"xql": [(have, f"| alter {have} = something")]}
-    assert uc.build_update(None, RULE, flags(), changes, {})["xql_query"] == QUERY_227
+    updated = uc.build_update(None, RULE, flags(allow_xql=True), changes, {})
+    assert updated["xql_query"] == QUERY_227
+
+
+def test_xql_in_the_csv_is_refused_unless_a_query_change_is_asked_for():
+    """Management's rule: a mapping change leaves the XQL alone. The audit never
+    writes suggested_xql; a reviewer who does has to say --allow-xql."""
+    changes = {
+        "mappings": ["username=User_Name"],
+        "xql": [("User_Name", "| alter User_Name = identity_name")],
+    }
+    with pytest.raises(uc.Refused, match="carries XQL .*--allow-xql"):
+        uc.build_update(None, RULE, flags(), changes, {})
+    # Without the XQL the same row is an ordinary mapping, and goes through.
+    updated = uc.build_update(None, RULE, flags(), {"mappings": ["username=User_Name"]}, {})
+    assert updated["xql_query"] == QUERY_227 and updated["alert_fields"]["username"] == "User_Name"
 
 
 @pytest.mark.parametrize(
@@ -660,7 +676,7 @@ def test_xql_for_a_column_the_query_already_has_changes_nothing():
 )
 def test_xql_that_is_not_one_alter_of_the_rows_column_is_refused(xql, why):
     with pytest.raises(uc.Refused, match=why):
-        uc.build_update(None, RULE, flags(), {"xql": [("User_Name", xql)]}, {})
+        uc.build_update(None, RULE, flags(allow_xql=True), {"xql": [("User_Name", xql)]}, {})
 
 
 def test_a_changed_query_is_run_on_the_tenant_and_a_failure_refuses_the_write(monkeypatch):
@@ -685,3 +701,44 @@ def test_a_changed_query_is_run_on_the_tenant_and_a_failure_refuses_the_write(mo
 def test_an_unchanged_query_is_not_run(monkeypatch):
     monkeypatch.setattr(uc, "run_query", lambda *a, **k: pytest.fail("the query was run"))
     uc.validate_query(None, RULE, {**RULE, "name": "only the name changed"})
+
+
+# --------------------------------------------------------------------------
+# the rule a CSV's rows are about, on a tenant where the ids differ
+
+OTHER = {**RULE, "rule_id": 9, "name": "Some other rule"}
+
+
+def named(rule_id, name):
+    return {"rule_id": str(rule_id), "rule_name": name, "alert_field": "a", "xql_column": "b"}
+
+
+def test_a_csv_row_finds_its_rule_by_name_whatever_the_id_here():
+    """The CSV was written against PROD, where the rule is 227; on DEV it is 41."""
+    here = [{**RULE, "rule_id": 41}, OTHER]
+    assert uc.find_csv_rule(here, 227, [named(227, RULE["name"])])["rule_id"] == 41
+
+
+def test_an_id_that_lands_on_another_rule_is_refused_not_applied():
+    """The dangerous case: DEV's own rule 227 is not PROD's rule 227."""
+    here = [{**OTHER, "rule_id": 227}]
+    with pytest.raises(uc.Refused, match="rule 227 on this tenant is 'Some other rule'"):
+        uc.find_csv_rule(here, 227, [named(227, RULE["name"])])
+
+
+def test_a_rule_not_yet_on_the_tenant_says_to_copy_it_first():
+    with pytest.raises(uc.Refused, match="copy it here first with sync_correlation.py"):
+        uc.find_csv_rule([OTHER], 227, [named(227, RULE["name"])])
+
+
+def test_two_rules_of_the_csvs_name_are_refused_rather_than_picked_between():
+    here = [{**RULE, "rule_id": 41}, {**RULE, "rule_id": 42}]
+    with pytest.raises(uc.Refused, match="2 rules on this tenant are named"):
+        uc.find_csv_rule(here, 227, [named(227, RULE["name"])])
+
+
+def test_a_csv_without_names_falls_back_to_the_id():
+    rows = [{"rule_id": "227", "alert_field": "a", "xql_column": "b"}]
+    assert uc.find_csv_rule([RULE, OTHER], 227, rows) is RULE
+    with pytest.raises(uc.Refused, match="names rule 227 2 different ways"):
+        uc.find_csv_rule([RULE], 227, [named(227, "A"), named(227, "B")])

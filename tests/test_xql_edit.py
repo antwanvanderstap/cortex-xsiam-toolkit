@@ -142,3 +142,12 @@ def test_a_column_the_query_already_ends_with_is_refused():
 def test_fields_minus_and_fields_star_do_not_replace_the_columns():
     query = "dataset = x | fields - secret | fields *\n"
     assert add_column(query, "Host_Name", "h") == query + "| alter Host_Name = h\n"
+
+
+def test_a_fields_star_stage_names_columns_the_query_ends_with():
+    """`fields a, b, *` orders a and b first and keeps everything else: a and b
+    are columns the query ends with, and the source's columns survive too."""
+    query = "dataset = x | fields _time, user_name, email as mail, * | alter h = 1"
+    columns, replaced, dropped = output_columns(query)
+    assert columns == ["_time", "user_name", "mail", "h"] and not replaced
+    assert output_columns("dataset = x | fields - a | fields a, *") == (["a"], False, set())

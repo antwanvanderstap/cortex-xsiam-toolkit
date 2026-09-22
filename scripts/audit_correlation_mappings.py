@@ -86,37 +86,41 @@ A rule already mapped under either key counts as having the field.
 A rule that does not map one is flagged: in the summary, by field and by rule;
 under ``--rule``; and in the CSV. There, a field the audit can propose a column
 for is a ``proposed`` row marked mandatory; one it cannot is a ``missing`` row,
-``xql_column`` blank, with a column under ``recommended``, any query change it
-needs under ``suggested_xql``, and the reasoning under ``reason``. There are
-three answers, and the best one available is given:
+``xql_column`` blank, with a column under ``recommended`` where there is one and
+the reasoning under ``reason``. **The query is never part of the answer.** A
+recommendation is a mapping onto a column the query already provides, and
+nothing else; where the query provides none, the row says so and the field is
+left for whoever owns the query to address later. There are two answers:
 
 * **A column the query already ends with** — ``column``, the field's own name,
-  or anything under ``look_for``, first match wins. No query change;
-  ``sourceAccount`` is probably the user name, and somebody who knows the rule
-  should say so.
+  or anything under ``look_for``, first match wins, among the columns its
+  ``alter`` stages define and its final ``fields`` stage names (``fields a, b,
+  *`` names ``a`` and ``b``). ``sourceAccount`` is probably the user name, and
+  somebody who knows the rule should say so.
 * **A field of the source itself**, where nothing has replaced the source's
   columns. It is in the output whether or not the query names it, so it maps
   with no query change either. Which field comes from the evidence below.
-* **A name, and the XQL that computes it.** ``recommended`` is ``column`` and
-  ``suggested_xql`` is the ``| alter`` to add — placed by the query's shape,
-  because a column added after a ``comp`` has nothing left to read: appended to
-  an open query, put before a final ``fields`` stage and added to it, or put
-  before a ``comp`` and carried through its by-clause.
 
-Where the expression comes from, in order: how at least two sibling rules on the
-same source already compute the value (26 rules read the GCP account from
-``protoPayload -> authenticationInfo.principalEmail``, so a GCP rule lacking it
-is told that); then the convention file's ``sources:`` table of fields known to
-hold it (``agent_hostname`` on endpoint data, ``xdm.source.ipv4`` on the
-datamodel); then a lone sibling. With none of those the suggestion is
-``| alter Host_Name = <source field>`` and the reason says it needs someone who
-knows the data. Only an expression that stands on the source's own fields is
-learned — one built on an earlier ``alter`` cannot be lifted into another rule.
+Failing both, ``recommended`` is blank and ``reason`` says that the query does
+not provide a suitable column for the field, and lists what it does end with.
+Approving such a row without typing a column is refused by ``--check-csv``; a
+column typed in has to be one the query ends with. The XQL that would compute
+the value is not suggested, in the CSV, on the page or under ``--rule``: a
+mapping review changes mappings, and a query is changed by its owner, on
+purpose, somewhere else.
 
-A suggestion is text for a person. Nothing here edits a query: accepting a
-recommendation is copying it into ``xql_column`` and typing ``yes``, and
-``--check-csv`` still holds it to the query as it is on the tenant, so a name
-nothing computes yet is refused until the XQL has been changed.
+Where a source field comes from, in order: a bare field at least two sibling
+rules on the same source already map or copy into a column (``| alter Host_Name
+= agent_hostname``); then the convention file's ``sources:`` table of fields
+known to hold the value (``agent_hostname`` on endpoint data,
+``xdm.source.ipv4`` on the datamodel); then a lone sibling. An expression —
+``lowercase(actor_username)``, ``protoPayload -> …`` — is not a field of the
+source and is never recommended: mapping it would take a query change.
+
+A CSV row may still carry XQL under ``suggested_xql``, typed by a reviewer.
+``--check-csv`` refuses it, and ``update_correlation.py --csv`` refuses to
+apply it, unless both are told ``--allow-xql``; that is a decision to change a
+query, made out loud, and not part of this review.
 
 A field mapped to nothing does not count as mapped. A native column under the
 AUTO strategy does: the tenant fills those itself. A mandatory field the tenant
@@ -144,14 +148,14 @@ One mapping for every vendor: XDM
 ---------------------------------
 ``dataset = okta_sso_raw`` speaks Okta; ``datamodel dataset = okta_sso_raw``
 speaks XDM, where the user is ``xdm.source.user.username`` whoever sent the
-log. ``--xdm-coverage`` takes what ``xdm_coverage.py`` measured. Where a rule's
-dataset is modelled and fills the path the convention's ``datamodel:*`` entry
-names, that path is what is recommended — after a column the query already ends
-with, before anything vendor-specific — with the change it costs: reading the
-rule through the datamodel. Where the dataset is modelled but leaves the path
-empty, or has no modeling rule, the vendor-specific answer is given and the
-reason says which modeling rule to extend or write. That list, across the CSV,
-is the modeling backlog.
+log. A rule that already reads its dataset through the datamodel is
+recommended that path, as a field of its source. One that reads the raw
+dataset is not told to switch: that is a rewrite of the query. With
+``--xdm-coverage`` (what ``xdm_coverage.py`` measured) the reason on a row the
+query cannot serve says whether the dataset is modelled and fills the path,
+is modelled but leaves it empty, or has no modeling rule — so that whoever
+addresses the query later knows which modeling rule to extend or write. That
+list, across the CSV, is the modeling backlog.
 
 Rules that are somebody else's
 ------------------------------
@@ -170,9 +174,21 @@ What it will not do
   tenant fills host, user and process fields from ``xdr_data`` itself; checked
   against a live alert from an AUTO rule that maps two fields and carries
   eleven. Proposing them would be noise.
+* **Suggest a change to a query.** Every recommendation is a column the query
+  already provides. A test holds the CSV, the page and ``--rule`` to that.
 * **Write anything.** ``--rule`` prints the ``update_correlation.py`` command
   that applies the additions, by round-trip, dry-run first, with that script's
   guards. Dataset-action rules are skipped entirely: they raise no alert.
+
+Where the changes are made
+--------------------------
+Not on PROD first. ``--check-csv`` ends by printing the workflow: the enabled
+rules the CSV changes are copied to DEV with ``sync_correlation.py``, the CSV
+is applied there with ``update_correlation.py --profile xsiam_dev``, and what
+was tested in DEV is promoted by applying the same CSV to PROD, where the
+commit asks for the number of rules to be typed back. A CSV names its rules;
+``update_correlation.py`` finds each rule by that name, because the same rule
+carries a different ``rule_id`` on each tenant.
 
 The CSV
 -------
@@ -203,16 +219,15 @@ The ``apply`` column is written empty. A reviewer fills in the blanks they can,
 types ``yes`` against what should change, and may add rows of their own;
 ``mapped`` rows are context and are never applied.
 
-A ``missing`` row whose field needs the query changed first carries that change
-under ``suggested_xql`` — one ``| alter Column = expression`` — and approving
-the row approves both: the script adds the column to the query, placed by the
-query's shape, and maps it, in one write. A reviewer may edit the expression,
-and has to where it still says ``<source field>``. That is the one change to a
-query a CSV can make. It cannot carry any other stage, a rewrite onto the
-datamodel, or a change to a mapping somebody already chose; and a query that
-replaces its columns more than once is left to whoever owns it.
-``update_correlation.py`` shows the splice as a diff and runs the changed query
-on the tenant before committing it.
+A ``missing`` row the query cannot serve has ``recommended`` blank and says so
+under ``reason``. It is written with ``suggested_xql`` empty, and the audit
+never fills that column. A reviewer who types one ``| alter Column =
+expression`` there is asking for a query change, and both ``--check-csv`` and
+``update_correlation.py`` refuse the row unless run with ``--allow-xql``; with
+it, the column is added to the query, placed by the query's shape, and mapped,
+in one write, and the changed query is run on the tenant before it is
+committed. That is the one change to a query a CSV can make, and it is off by
+default.
 
 The file is an approval, not an instruction to be trusted: it was edited by
 hand, possibly days ago, against rules that have since changed. ``--check-csv``
@@ -284,6 +299,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from update_correlation import (  # noqa: E402
+    DEV_PROFILE,
     RULE_STATUSES,
     Refused,
     approved_rows,
@@ -626,26 +642,32 @@ def family_expression(families: list[dict], rule: dict, need: Requirement) -> tu
     return "", ""
 
 
-def source_expression(
+def source_field(
     rule: dict, need: Requirement, learned: dict, families: list[dict]
 ) -> tuple[str, str]:
-    """(expression that yields ``need`` on this rule's source, the evidence for it).
+    """(bare field of this rule's source that holds ``need``, the evidence for it).
 
-    Sibling rules first, where at least ``MIN_SIBLINGS`` agree: how other rules
-    on the same source already compute the value is the tenant's own answer.
-    The convention's table of known source fields second. A lone sibling last,
-    as better than nothing.
+    A field, never an expression: ``agent_hostname`` is in the output of any
+    query that has not replaced its columns, ``lowercase(agent_hostname)`` is
+    in the output of no query until somebody writes it in. Sibling rules
+    first, where at least ``MIN_SIBLINGS`` copy the same field into a column:
+    what other rules on the same source do is the tenant's own answer. The
+    convention's table of known source fields second. A lone sibling last, as
+    better than nothing.
     """
     _, name = source_of(rule.get("xql_query") or "")
     mined = ("", "", 0)
     for wanted in (need.column, need.field, *need.also, *need.look_for):
         seen = learned.get(name, {}).get(norm(wanted))
-        if seen:
-            expression, count = seen.most_common(1)[0]
-            mined = (expression, f"{count} rule(s) on {name} compute {wanted} this way", count)
+        bare = [(e, n) for e, n in (seen or {}).items() if BARE_FIELD.match(e)]
+        if bare:
+            expression, count = max(bare, key=lambda pair: pair[1])
+            mined = (expression, f"{count} rule(s) on {name} take {wanted} from it", count)
             break
     # One rule's way of doing it is an anecdote; the table is somebody's decision.
     expression, family = family_expression(families, rule, need)
+    if not BARE_FIELD.match(expression):
+        expression = ""
     if mined[2] >= MIN_SIBLINGS or (mined[0] and not expression):
         return mined[0], mined[1]
     if expression:
@@ -653,16 +675,22 @@ def source_expression(
     return "", ""
 
 
-def placement(shape: str, column: str) -> str:
-    """What approving the suggested ``alter`` does to a query of this shape."""
-    if shape == "comp":
+# How many of the columns a query ends with are named on a row it cannot serve.
+LISTED_COLUMNS = 8
+
+
+def ends_with(query: str) -> str:
+    """The columns a query ends with, for a person, or what has replaced them."""
+    columns, replaced, _ = output_columns(query)
+    if not columns:
         return (
-            f"approving adds it before the comp and carries it through as values({column}), "
-            "an aggregate: the grouping, and so what fires, is unchanged"
+            "only what its last comp or fields stage kept"
+            if replaced
+            else "no column it names; the source's own columns pass through"
         )
-    if shape == "fields":
-        return f"approving adds it before the final fields stage and names {column} in that stage"
-    return "approving appends it to the query"
+    shown = ", ".join(columns[:LISTED_COLUMNS])
+    more = f" and {len(columns) - LISTED_COLUMNS} more" if len(columns) > LISTED_COLUMNS else ""
+    return f"{shown}{more}"
 
 
 def universal_path(families: list[dict], need: Requirement) -> str:
@@ -686,22 +714,24 @@ def xdm_state(coverage: dict | None, dataset: str, path: str) -> tuple[str, floa
     return entry.get("state", ""), float((entry.get("populated") or {}).get(path, 0))
 
 
+NOT_PROVIDED = "the query does not provide a suitable column"
+
+
 def recommend(
     rule: dict,
     need: Requirement,
     learned: dict | None = None,
     families: list[dict] | None = None,
     coverage: dict | None = None,
-) -> tuple[str, str, str]:
-    """(column to map ``need`` to, why, XQL to add first — blank if none is needed).
+) -> tuple[str, str]:
+    """(column to map ``need`` to — blank where the query provides none, why).
 
-    Three answers, best first. A column the query already ends with, to be
-    confirmed. Failing that, where nothing has replaced the source's columns, a
-    field of the source itself that is known to hold the value: it is in the
-    output whether or not the query names it, so it can be mapped with no
-    change to the query. Failing that, a name and the ``alter`` that computes
-    it — placed by the query's shape, because a column added after a ``comp``
-    has nothing left to read.
+    Two answers, best first, and neither changes the query. A column the query
+    already ends with, to be confirmed. Failing that, where nothing has
+    replaced the source's columns, a field of the source itself that is known
+    to hold the value: it is in the output whether or not the query names it.
+    Failing both, no column and a reason that says so — the field is left for
+    whoever owns the query, and the XQL that would compute it is not suggested.
     """
     # The column is worth knowing even where the field has yet to be created.
     first = (
@@ -720,57 +750,34 @@ def recommend(
     for wanted in (need.column, need.field, *need.also, *need.look_for):
         hit = by_norm.get(norm(wanted))
         if hit:
-            return (
-                hit,
-                f"{first}the query already ends with {hit}; confirm it is the {need.label}",
-                "",
-            )
+            return hit, f"{first}the query already ends with {hit}; confirm it is the {need.label}"
 
-    # The universal answer, where xdm_coverage.py has measured that it holds:
-    # the same XDM path for every vendor, at the price of reading the rule
-    # through the datamodel. Where it does not hold, say what would make it.
-    kind, name = source_of(query)
+    field, evidence = source_field(rule, need, learned or {}, families or [])
+    if field and not replaced and norm(field) not in dropped:
+        return (
+            field,
+            f"{first}no query change: {field} is a field of the source ({evidence}); "
+            f"confirm it is the {need.label}",
+        )
+
+    # Nothing to map without a query change, which is not this review's to
+    # make. Say what the query does end with, and — where xdm_coverage.py has
+    # measured it — what would make the field universal, for whoever addresses
+    # the query later.
+    _, name = source_of(query)
     path = universal_path(families or [], need)
     state, share = xdm_state(coverage, name, path)
-    if kind == "dataset" and state == "modelled" and share > 0:
-        return (
-            path,
-            f"{first}universal: {name} is modelled and {path} held a value in {share:.0%} of "
-            f"sampled rows; the same mapping holds for every vendor's rules",
-            f"datamodel dataset = {name}   -- read the rule through XDM in place of "
-            f"dataset = {name}; its vendor fields become xdm.* paths, and {path} maps as it is",
-        )
-    if state == "modelled":
-        first += f"XDM: {name} is modelled but leaves {path} empty, extend its modeling rule; "
+    later = ""
+    if state == "modelled" and share > 0:
+        later = f"; XDM: {name} is modelled and {path} holds a value in {share:.0%} of sampled rows"
+    elif state == "modelled":
+        later = f"; XDM: {name} is modelled but leaves {path} empty, extend its modeling rule"
     elif state == "not modelled":
-        first += f"XDM: {name} has no modeling rule, one filling {path} would make this universal; "
-
-    expression, evidence = source_expression(rule, need, learned or {}, families or [])
-    if (
-        expression
-        and not replaced
-        and BARE_FIELD.match(expression)
-        and norm(expression) not in dropped
-    ):
-        return (
-            expression,
-            f"{first}no query change: {expression} is a field of the source ({evidence}); "
-            f"confirm it is the {need.label}",
-            "",
-        )
-    if expression:
-        return (
-            need.column,
-            f"{first}the query does not compute the {need.label} ({evidence}); "
-            f"add the XQL, then map it — {placement(shape_of(query), need.column)}",
-            f"| alter {need.column} = {expression}",
-        )
+        later = f"; XDM: {name} has no modeling rule, one filling {path} would make this universal"
     return (
-        need.column,
-        f"{first}nothing in the query looks like the {need.label}, and no rule on "
-        f"{name or 'this source'} computes it; needs someone who knows the data — name the "
-        f"source field in the XQL and {placement(shape_of(query), need.column)}",
-        f"| alter {need.column} = <source field>",
+        "",
+        f"{first}{NOT_PROVIDED} for the {need.label}; it ends with {ends_with(query)}. "
+        f"Left for later: the query is not changed by this review{later}",
     )
 
 
@@ -865,7 +872,7 @@ def audit_rule(
     missing = [need.field for need in needs]
     recommended = {
         need.field: (
-            (*proposals[need.field], "")
+            proposals[need.field]
             if need.field in proposals
             else recommend(rule, need, learned, families, coverage)
         )
@@ -929,10 +936,7 @@ def audit(
 
 def carries(rule: dict, need: Requirement, learned: dict, families: list[dict]) -> bool:
     """Does the rule already hold this value — mapped, or mappable with no query change?"""
-    if maps(rule, need):
-        return True
-    _, why, xql = recommend(rule, need, learned, families)
-    return not xql and "needs someone" not in why
+    return maps(rule, need) or bool(recommend(rule, need, learned, families)[0])
 
 
 def attack_matrix(
@@ -1085,11 +1089,9 @@ def csv_rows(results: list[dict], rules: list[dict]) -> list[dict]:
                     "alert_field": field,
                     "xql_column": column,
                     "recommended": recommended_for(result, status, field),
-                    "suggested_xql": (
-                        result["recommended"][field][2]
-                        if status == "missing" and field in result["recommended"]
-                        else ""
-                    ),
+                    # Never written by the audit: a query change is not a
+                    # recommendation this review makes. See --allow-xql.
+                    "suggested_xql": "",
                     "reason": reason,
                     "current": current_value(source, status),
                     "correction": "",
@@ -1238,11 +1240,14 @@ def check_rows(
     rules: list[dict],
     catalog: Catalog | None = None,
     families: list[dict] | None = None,
+    allow_xql: bool = False,
 ) -> tuple[list[str], list[str]]:
     """(errors, warnings) for the approved rows, judged against the rules as they are now.
 
     With a catalog a field either exists or it does not. Without one, the only
     evidence is whether some rule already uses it, and that is only a warning.
+    A row carrying XQL is an error unless ``allow_xql``: this review does not
+    change queries.
     """
     by_id = {str(r.get("rule_id")): r for r in alert_rules(rules)}
     _, known_fields = tally(list(by_id.values()))
@@ -1275,8 +1280,21 @@ def check_rows(
                 "from recommended into xql_column; the query must end with it"
             )
             continue
+        if field and not column and NOT_PROVIDED in row.get("reason", ""):
+            errors.append(
+                f"{where} — approved, but the query provides no suitable column for {field}; "
+                "leave the row unapproved and address the query later"
+            )
+            continue
         if not field or not column:
             errors.append(f"{where} — approved with a blank field or column")
+            continue
+        if row.get("suggested_xql") and not allow_xql:
+            errors.append(
+                f"{where} — carries XQL ({row['suggested_xql'].strip()}); this review does not "
+                "change queries. Clear suggested_xql, or run with --allow-xql to change the query "
+                "on purpose"
+            )
             continue
         if (rule_id, field) in taken:
             errors.append(f"{where} — {field} is approved twice for this rule")
@@ -1358,9 +1376,10 @@ def check_csv(
     profile: str | None,
     catalog: Catalog | None = None,
     families: list[dict] | None = None,
+    allow_xql: bool = False,
 ) -> int:
     approved = approved_rows(path)
-    errors, warnings = check_rows(approved, rules, catalog, families)
+    errors, warnings = check_rows(approved, rules, catalog, families, allow_xql)
     rule_ids = list(dict.fromkeys(row["rule_id"] for row in approved))
     print(f"{path}: {len(approved)} approved row(s) across {len(rule_ids)} rule(s)\n")
     for line in warnings:
@@ -1373,14 +1392,55 @@ def check_csv(
     if not approved:
         print("Nothing is approved. Type yes in the apply column against the rows to add.")
         return 0
-    flag = f" --profile {shlex.quote(profile)}" if profile else ""
-    apply = f"python scripts/update_correlation.py{flag} --csv {shlex.quote(str(path))}"
-    print("\nclean. To see every change it makes, without sending anything:\n")
-    print(f"  {apply}")
-    print("\nand to make them, stopping at the first rule that fails or does not verify:\n")
-    print(f"  {apply} --endpoint /public_api/v1/correlations/insert --commit")
-    print(f"\nAdd --rule ID to either for one rule at a time: {', '.join(rule_ids)}")
+    print("\nclean.\n")
+    print(workflow(path, rules, rule_ids, profile, allow_xql))
     return 0
+
+
+def workflow(
+    path: Path, rules: list[dict], rule_ids: list[str], profile: str | None, allow_xql: bool
+) -> str:
+    """The commands that take a clean CSV through DEV and on to PROD.
+
+    Changes are made in DEV first: the enabled rules the CSV touches are copied
+    there, the CSV is applied there, and the same CSV is applied to PROD once
+    what it does has been seen. Each script finds a rule by the name the CSV
+    carries, so the ids differing between tenants does not matter.
+    """
+    by_id = {str(r.get("rule_id")): r for r in alert_rules(rules)}
+    enabled = [i for i in rule_ids if by_id.get(i, {}).get("is_enabled")]
+    csv = shlex.quote(str(path))
+    xql = " --allow-xql" if allow_xql else ""
+    source = f" --from {shlex.quote(profile)}" if profile and profile != DEV_PROFILE else ""
+    back = f" --profile {shlex.quote(profile)}" if profile else ""
+    sync = f"python scripts/sync_correlation.py{source} --to {DEV_PROFILE} --csv {csv}"
+    dev = f"python scripts/update_correlation.py --profile {DEV_PROFILE} --csv {csv}{xql}"
+    prod = f"python scripts/update_correlation.py{back} --csv {csv}{xql}"
+    lines = [
+        f"The CSV changes {len(rule_ids)} rule(s), {len(enabled)} of them enabled. "
+        "The changes are made in DEV first:",
+        "",
+        "  1. copy the enabled rules to DEV (a dry run until --commit):",
+        f"       {sync}",
+        f"       {sync} --commit",
+        "",
+        "  2. make the changes there, and look at them:",
+        f"       {dev}",
+        f"       {dev} --endpoint /public_api/v1/correlations/insert --commit",
+        "",
+        f"  3. once seen in DEV, the same CSV on {profile or 'the default profile'}, "
+        "which asks for the number of rules to be typed back:",
+        f"       {prod} --endpoint /public_api/v1/correlations/insert --commit",
+        "",
+        f"Add --rule ID to any of them for one rule at a time: {', '.join(rule_ids)}",
+    ]
+    if len(enabled) < len(rule_ids):
+        lines.insert(
+            1,
+            f"  ({len(rule_ids) - len(enabled)} disabled rule(s) are not copied to DEV; "
+            "--include-disabled copies them too)",
+        )
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
@@ -1430,11 +1490,10 @@ def print_rule(result: dict, rule: dict, profile: str | None) -> None:
         shown = ", ".join("$" + n for n in names)
         print(f"    ! {key:30} {shown} — not a column the query ends with")
     for field in result["missing_mandatory"]:
-        column, why, xql = result["recommended"][field]
-        print(f"    ! {field:30} mandatory and not mapped — recommend {column}")
+        column, why = result["recommended"][field]
+        what = f"recommend {column}" if column else "no suitable column in the query"
+        print(f"    ! {field:30} mandatory and not mapped — {what}")
         print(f"      {'':30} {why}")
-        if xql:
-            print(f"      {'':30} {xql}")
     for column, counter in result["needs_decision"].items():
         print(f"    ? {column:30} tenant disagrees: {votes_text(counter)}")
     for column, near in result["candidates"].items():
@@ -1487,13 +1546,11 @@ def print_summary(results: list[dict], undecided: dict[str, collections.Counter]
             proposed = sum(1 for r in rules_ if field in r["proposals"])
             create = any("create it first" in r["recommended"][field][1] for r in rules_)
             direct = sum(1 for r in rules_ if "no query change" in r["recommended"][field][1])
-            via_xdm = sum(1 for r in rules_ if "universal:" in r["recommended"][field][1])
-            known = sum(1 for r in rules_ if "add the XQL" in r["recommended"][field][1])
             state = (
                 f"{proposed} proposed, {have + direct} mappable today "
                 f"({have} column in the query, {direct} field of the source), "
-                f"{via_xdm} universal through XDM, {known} need XQL we can suggest, "
-                f"{n - proposed - have - direct - via_xdm - known} need someone who knows the data"
+                f"{n - proposed - have - direct} with no suitable column in the query "
+                "(left for later; queries are not changed here)"
             )
             if create:
                 state = f"FIELD DOES NOT EXIST, create it first; then {state}"
@@ -1614,6 +1671,12 @@ def main() -> int:
     ap.add_argument(
         "--no-catalog", action="store_true", help="skip the alert-field catalog; tenant votes only"
     )
+    ap.add_argument(
+        "--allow-xql",
+        action="store_true",
+        help="accept an approved row that carries XQL under suggested_xql; a query change, "
+        "made on purpose, that this review does not otherwise make",
+    )
     ap.add_argument("--json", action="store_true", help="print the per-rule results as JSON")
     ap.add_argument(
         "--timeout", type=int, default=120, help="seconds to wait on each tenant request"
@@ -1682,7 +1745,7 @@ def main() -> int:
         return 0
 
     if args.check_csv:
-        return check_csv(args.check_csv, rules, args.profile, catalog, families)
+        return check_csv(args.check_csv, rules, args.profile, catalog, families, args.allow_xql)
 
     if args.html:
         path = safe_csv_path(args.html)

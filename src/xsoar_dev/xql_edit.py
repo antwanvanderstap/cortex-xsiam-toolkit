@@ -132,13 +132,20 @@ def output_columns(query: str) -> tuple[list[str], bool, set[str]]:
                 gone = {norm(p) for p in split_top(rest.strip()[1:], ",")}
                 dropped |= gone
                 columns = [c for c in columns if norm(c) not in gone]
-            elif "*" not in rest:
+            else:
                 kept = []
                 for part in split_top(rest, ","):
                     named = re.match(rf"\s*({IDENT})(?:\s+as\s+({IDENT}))?\s*$", part, flags=re.I)
                     if named:
                         kept.append(named.group(2) or named.group(1))
-                columns, replaced = kept, True
+                if "*" in rest:
+                    # ``fields a, b, *`` puts a and b first and keeps the rest:
+                    # the named columns are ones the query ends with, and the
+                    # source's own columns survive alongside them.
+                    columns += kept
+                    dropped -= {norm(c) for c in kept}
+                else:
+                    columns, replaced = kept, True
 
     return list(dict.fromkeys(columns)), replaced, dropped
 

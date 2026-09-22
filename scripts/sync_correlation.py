@@ -1,0 +1,359 @@
+"""Copy correlation rules from one tenant into another, so a change is made in DEV first.
+
+    # which enabled rules the reviewed CSV changes, and which of them DEV has already
+    python scripts/sync_correlation.py --csv ~/xsiam/output/mappings.csv
+
+    # copy them — a dry run shows each rule as it would be written; --commit writes
+    python scripts/sync_correlation.py --csv ~/xsiam/output/mappings.csv --commit
+
+    # named rules instead of a CSV, and the profiles spelled out
+    python scripts/sync_correlation.py --rule 1766 --rule 227 --from default --to xsiam_dev
+
+    # then make the mapping changes in DEV, and only later on PROD
+    python scripts/update_correlation.py --profile xsiam_dev --csv ~/xsiam/output/mappings.csv
+
+The workflow this is one step of
+--------------------------------
+A mapping change is reviewed against PROD (``audit_correlation_mappings.py``
+reads PROD's rules and writes the CSV), made in DEV, and promoted to PROD once
+it has been seen working. DEV holds almost none of PROD's rules, so the step
+between review and change is this: copy the rules the CSV touches — the
+enabled ones; a disabled rule is not running anywhere and is left out unless
+``--include-disabled`` — from ``--from`` (PROD, the default profile) into
+``--to`` (``xsiam_dev``). ``audit_correlation_mappings.py --check-csv`` prints
+the three commands in order.
+
+A rule is the same rule on both tenants by its **name**, not its ``rule_id``:
+ids are assigned per tenant, and PROD's 1766 is whatever DEV gave it. A rule
+that is not on the target is inserted without a ``rule_id``, so the target
+assigns one; a rule already there under the same name is updated in place,
+under the target's id, after the target's copy is backed up to
+``~/xsiam/output``. ``update_correlation.py --csv`` then finds each rule by
+the name the CSV carries, so the CSV written against PROD applies in DEV
+unchanged. Two rules of one name on the target are refused rather than picked
+between.
+
+What is copied is the rule as PROD holds it: query, mappings, schedule,
+severity, ATT&CK tags, ``is_enabled`` — everything ``correlations/get``
+returns, so the rule in DEV is the rule in PROD and a change made there is
+made to the real thing. ``--disabled`` writes them switched off, for a DEV that
+should not fire on them; ``--drop-field`` strips a key the target's write
+route rejects.
+
+Guards
+------
+* **Dry run by default.** ``--commit`` is the only thing that sends.
+* **The target has to look like a test tenant.** Its profile name must read as
+  dev, test, staging, sandbox, lab, QA or UAT, and it must not be the source.
+  Nothing here copies into PROD: promoting a change is
+  ``update_correlation.py --csv`` on the PROD profile, which shows the diff
+  and asks for the count of rules to be typed back. A whole-rule copy in that
+  direction is a different, bigger thing, and not offered.
+* **Backup, then verify.** A rule updated in place is written to
+  ``~/xsiam/output`` as the target held it first. After each write the target
+  is re-read and the rule found by name and compared against what was sent;
+  the first that fails or does not verify stops the run, and the output says
+  which rules were copied and which were not attempted.
+* **DEV may lack the dataset.** A rule reading a dataset the target does not
+  have is copied all the same — the rule is what is being edited, and the
+  events it needs come from ``clone_dataset.py`` — but the target may refuse
+  the write, and that is reported as the failure it is.
+
+Endpoints used: ``/public_api/v1/correlations/get`` on both tenants, and the
+write route ``update_correlation.py`` uses — ``/public_api/v1/correlations/insert``
+by default, the route that rewrote rule 1766 on PROD on 2026-09-21.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from update_correlation import (  # noqa: E402
+    DEV_PROFILE,
+    TEST_PROFILE,
+    VERIFIED_KEYS,
+    WRITE_CANDIDATES,
+    Refused,
+    approved_rows,
+    backup,
+    fetch_rules,
+    find_rule,
+    show_change,
+    write_body,
+)
+
+from xsoar_dev.client import CortexApiError, CortexClient  # noqa: E402
+from xsoar_dev.config import load_profile  # noqa: E402
+
+
+@dataclass(frozen=True)
+class Copy:
+    """One rule as it will be written to the target."""
+
+    source: dict
+    twin: dict | None
+    body: dict
+
+    @property
+    def action(self) -> str:
+        return f"update rule {self.twin.get('rule_id')} (same name)" if self.twin else "insert"
+
+
+def csv_rule_ids(rows: list[dict]) -> list[int]:
+    """The rules a CSV approves something for, in the CSV's order."""
+    return list(dict.fromkeys(int(row["rule_id"]) for row in rows))
+
+
+def unique_rules(rules: list[dict]) -> list[dict]:
+    """One object per rule_id — get returns some rules twice."""
+    seen: dict = {}
+    for rule in rules:
+        seen.setdefault(rule.get("rule_id"), rule)
+    return list(seen.values())
+
+
+def select_rules(
+    rules: list[dict], ids: list[int], include_disabled: bool = False
+) -> tuple[list[dict], list[dict], list[int]]:
+    """(rules to copy, rules left out as disabled, ids the source does not have)."""
+    chosen, left_out, missing = [], [], []
+    for rule_id in ids:
+        try:
+            rule = find_rule(rules, rule_id)
+        except Refused:
+            missing.append(rule_id)
+            continue
+        if rule.get("is_enabled") or include_disabled:
+            chosen.append(rule)
+        else:
+            left_out.append(rule)
+    return chosen, left_out, missing
+
+
+def twin_of(target_rules: list[dict], rule: dict) -> dict | None:
+    """The target's rule of the same name, if there is exactly one."""
+    name = (rule.get("name") or "").strip()
+    twins = [r for r in unique_rules(target_rules) if (r.get("name") or "").strip() == name]
+    if len(twins) > 1:
+        ids = ", ".join(str(r.get("rule_id")) for r in twins)
+        raise Refused(f"{len(twins)} rules on the target are named {name!r} ({ids}); which?")
+    return twins[0] if twins else None
+
+
+def copy_of(
+    rule: dict, twin: dict | None, disabled: bool = False, drop: tuple[str, ...] = ()
+) -> dict:
+    """The rule as it goes to the target: the source's content under the target's id."""
+    body = dict(rule)
+    if twin:
+        body["rule_id"] = twin.get("rule_id")
+    else:
+        body.pop("rule_id", None)
+    if disabled:
+        body["is_enabled"] = False
+    for key in drop:
+        body.pop(key, None)
+    return body
+
+
+def plan(
+    source_rules: list[dict],
+    target_rules: list[dict],
+    ids: list[int],
+    include_disabled: bool = False,
+    disabled: bool = False,
+    drop: tuple[str, ...] = (),
+) -> tuple[list[Copy], list[dict], list[int]]:
+    """Every copy, built before any is sent."""
+    chosen, left_out, missing = select_rules(source_rules, ids, include_disabled)
+    copies = []
+    for rule in chosen:
+        twin = twin_of(target_rules, rule)
+        copies.append(Copy(rule, twin, copy_of(rule, twin, disabled, drop)))
+    return copies, left_out, missing
+
+
+def check_tenants(source, target) -> None:
+    """Refuse a copy onto the source, or onto anything that does not read as a test tenant."""
+    if source.name == target.name or source.public_api_url == target.public_api_url:
+        raise Refused(f"--from and --to are the same tenant ({target.public_api_url}).")
+    if not TEST_PROFILE.search(target.name):
+        raise Refused(
+            f"--to {target.name!r} does not look like a test tenant. This copies whole rules, "
+            "and only into a tenant you may break; a change goes to PROD through "
+            "update_correlation.py --csv on the PROD profile, which shows the diff."
+        )
+
+
+def same(fresh: dict, sent: dict) -> bool:
+    """Does the target now hold what was sent? The id is the target's business."""
+    return (
+        (fresh.get("xql_query") or "").strip() == (sent.get("xql_query") or "").strip()
+        and (fresh.get("alert_fields") or {}) == (sent.get("alert_fields") or {})
+        and all(fresh.get(key) == sent.get(key) for key in VERIFIED_KEYS)
+    )
+
+
+def verify_copy(client: CortexClient, sent: dict) -> dict | None:
+    """The target's rule of the sent name, if it now carries what was sent."""
+    fresh = twin_of(fetch_rules(client), sent)
+    return fresh if fresh is not None and same(fresh, sent) else None
+
+
+def show(copy: Copy, endpoint: str) -> None:
+    rule = copy.source
+    print(f"---------- rule {rule.get('rule_id')}: {rule.get('name')}")
+    print(f"{copy.action}; enabled: {copy.body.get('is_enabled')}\n")
+    if copy.twin:
+        show_change(copy.twin, copy.body, endpoint, None, payload=False)
+        if all(copy.twin.get(k) == copy.body.get(k) for k in ("xql_query", "alert_fields")):
+            print("query and mappings are the same on both tenants.\n")
+    else:
+        fields = copy.body.get("alert_fields") or {}
+        print(f"query: {len((copy.body.get('xql_query') or '').splitlines())} line(s)")
+        print(f"alert_fields: {json.dumps(fields)}\n")
+
+
+def send(client: CortexClient, profile_name: str, copy: Copy, endpoint: str) -> dict | None:
+    """Back up the target's copy if there is one, write, re-read. The target's rule, or None."""
+    if copy.twin:
+        saved = backup(copy.twin, profile_name)
+        print(f"backed up the target's rule → {saved}")
+    try:
+        client.post(endpoint, write_body(copy.body))
+    except CortexApiError as exc:
+        print(f"\nHTTP {exc.status}")
+        print((exc.body or "")[:2000])
+        return None
+    fresh = verify_copy(client, copy.body)
+    if fresh is None:
+        print(
+            f"\nNOT VERIFIED: the target accepted the request but does not hold "
+            f"{copy.source.get('name')!r} as sent. Check it in the console."
+        )
+        return None
+    print(
+        f"verified: rule {copy.source.get('rule_id')} is rule {fresh.get('rule_id')} on the target"
+    )
+    return fresh
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        prog="sync_correlation",
+        description="Copy correlation rules from one tenant into DEV, to change them there.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    ap.add_argument("--from", dest="source", default=None, help="source profile (default: default)")
+    ap.add_argument(
+        "--to", dest="target", default=DEV_PROFILE, help=f"target profile (default: {DEV_PROFILE})"
+    )
+    which = ap.add_argument_group("which rules")
+    which.add_argument(
+        "--csv",
+        type=Path,
+        metavar="PATH",
+        help="the reviewed CSV: every rule it approves a change for",
+    )
+    which.add_argument(
+        "--rule", type=int, action="append", default=[], help="a rule_id on the source; repeatable"
+    )
+    which.add_argument(
+        "--include-disabled",
+        action="store_true",
+        help="copy rules that are disabled on the source too",
+    )
+    how = ap.add_argument_group("how they are written")
+    how.add_argument(
+        "--disabled", action="store_true", help="write every copy with is_enabled false"
+    )
+    how.add_argument(
+        "--drop-field",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help="strip a key before sending; repeatable",
+    )
+    how.add_argument(
+        "--endpoint",
+        default=WRITE_CANDIDATES[0],
+        help=f"write route (default: {WRITE_CANDIDATES[0]})",
+    )
+    how.add_argument("--commit", action="store_true", help="actually send it")
+    ap.add_argument(
+        "--timeout", type=int, default=90, help="seconds to wait on each tenant request"
+    )
+    args = ap.parse_args()
+
+    if not args.csv and not args.rule:
+        ap.error("name the rules: --csv PATH or --rule ID")
+    ids = list(
+        dict.fromkeys([*(csv_rule_ids(approved_rows(args.csv)) if args.csv else []), *args.rule])
+    )
+    if not ids:
+        print("Nothing is approved in the CSV; nothing to copy.")
+        return 0
+
+    source = load_profile(args.source)
+    target = load_profile(args.target)
+    print(f"from : {source.public_api_url}  ({source.name})")
+    print(f"to   : {target.public_api_url}  ({target.name})\n")
+    check_tenants(source, target)
+
+    src = CortexClient(source, timeout=args.timeout)
+    dst = CortexClient(target, timeout=args.timeout)
+    copies, left_out, missing = plan(
+        fetch_rules(src),
+        fetch_rules(dst),
+        ids,
+        args.include_disabled,
+        args.disabled,
+        tuple(args.drop_field),
+    )
+    for rule in left_out:
+        print(f"skipped rule {rule.get('rule_id')}: {rule.get('name')} — disabled on {source.name}")
+    for rule_id in missing:
+        print(f"skipped rule {rule_id}: not on {source.name}")
+    if left_out or missing:
+        print()
+    for copy in copies:
+        show(copy, args.endpoint)
+    if not copies:
+        print("Nothing to copy.")
+        return 0
+    inserts = sum(1 for c in copies if not c.twin)
+    print(
+        f"{len(copies)} rule(s): {inserts} to insert, {len(copies) - inserts} to update in place."
+    )
+    if not args.commit:
+        print("Dry run. Nothing was sent; --commit copies them.")
+        return 0
+
+    done = []
+    for n, copy in enumerate(copies):
+        fresh = send(dst, target.name, copy, args.endpoint)
+        if fresh is None:
+            left = [c.source.get("rule_id") for c in copies[n + 1 :]]
+            print(f"\nStopped. Copied: {done or 'none'}. Not attempted: {left or 'none'}.")
+            return 1
+        done.append(copy.source.get("rule_id"))
+    print(f"\n{len(done)} rule(s) copied and verified on {target.name}. Now change them there:")
+    csv = args.csv or "<the CSV>"
+    print(f"  python scripts/update_correlation.py --profile {target.name} --csv {csv}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Refused as exc:
+        print(f"\nrefused: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
