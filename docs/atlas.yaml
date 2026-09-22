@@ -228,6 +228,14 @@ tools:
     call: make alert-fields ARGS=--commit
     warn: <b>--commit writes tenant-wide field definitions.</b> Only ever new fields, or a display name; verified by re-reading the catalog. A Core pack field renamed is held as modified content, and a pack update may put the old name back.
 
+  - id: audit_playbook_failures.py
+    script: scripts/audit_playbook_failures.py
+    group: Rules and datasets
+    radius: quota
+    purpose: Why playbooks fail on XSIAM — runs by final status, task errors grouped by playbook, task and message with the alerts behind them, and where the same task completed instead; as text, CSV or PDF.
+    call: make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/pb.pdf"
+    warn: Reads playbook_runs, playbook_tasks and alerts by XQL (a little quota). Outputs hold alert and rule names and are refused inside the repository.
+
   - id: audit_field_consumers.py
     script: scripts/audit_field_consumers.py
     group: Rules and datasets
