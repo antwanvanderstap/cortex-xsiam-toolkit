@@ -38,11 +38,11 @@ def profile(name, url):
 
 
 def test_enabled_rules_are_copied_and_disabled_ones_are_left_out_and_said():
-    copies, left_out, missing = sc.plan(SOURCE, [], [1766, 227, 999])
+    copies, left_out, missing, _ = sc.plan(SOURCE, [], [1766, 227, 999])
     assert [c.source["rule_id"] for c in copies] == [1766]
     assert [r["rule_id"] for r in left_out] == [227]
     assert missing == [999]
-    copies, left_out, _ = sc.plan(SOURCE, [], [1766, 227], include_disabled=True)
+    copies, left_out, _, _ = sc.plan(SOURCE, [], [1766, 227], include_disabled=True)
     assert [c.source["rule_id"] for c in copies] == [1766, 227] and left_out == []
 
 
@@ -71,10 +71,15 @@ def test_the_target_is_matched_by_name_and_never_by_the_sources_id():
     assert copy.twin is None and "rule_id" not in copy.body
 
 
-def test_two_rules_of_one_name_on_the_target_are_refused():
+def test_two_rules_of_one_name_on_the_target_skip_that_rule_and_not_the_run():
     twins = [{**RULE, "rule_id": 1}, {**RULE, "rule_id": 2}]
-    with pytest.raises(uc.Refused, match="2 rules on the target are named"):
-        sc.plan(SOURCE, twins, [1766])
+    other = {**RULE, "rule_id": 3, "name": "KB SIEM - Other"}
+    copies, _, _, ambiguous = sc.plan([RULE, other], twins, [1766, 3])
+    assert [c.source["rule_id"] for c in copies] == [3]
+    ((rule, why),) = ambiguous
+    assert rule["rule_id"] == 1766 and "2 rules on the target are named" in why
+    with pytest.raises(uc.Refused):  # verify still cannot pick between them
+        sc.twin_of(twins, RULE)
 
 
 def test_copies_may_be_written_disabled_and_stripped_of_a_key():
@@ -97,7 +102,7 @@ def test_the_csv_names_the_rules_in_its_own_order(tmp_path):
 def test_all_names_every_rule_once_in_the_sources_order():
     # get returns some rules twice; --all must not copy one twice.
     assert sc.all_rule_ids([RULE, DISABLED, RULE]) == [1766, 227]
-    copies, left_out, missing = sc.plan([RULE, DISABLED, RULE], [], sc.all_rule_ids(SOURCE))
+    copies, left_out, missing, _ = sc.plan([RULE, DISABLED, RULE], [], sc.all_rule_ids(SOURCE))
     assert [c.source["rule_id"] for c in copies] == [1766]
     assert [r["rule_id"] for r in left_out] == [227] and missing == []
 

@@ -33,8 +33,8 @@ assigns one; a rule already there under the same name is updated in place,
 under the target's id, after the target's copy is backed up to
 ``~/xsiam/output``. ``update_correlation.py --csv`` then finds each rule by
 the name the CSV carries, so the CSV written against PROD applies in DEV
-unchanged. Two rules of one name on the target are refused rather than picked
-between.
+unchanged. A name the target holds twice is not picked between: that rule is
+skipped and named, and the rest are copied.
 
 ``--all`` takes every rule the source has instead of the ones a CSV names, so
 that DEV holds PROD's rule set and the review (``audit_correlation_mappings.py
@@ -193,14 +193,24 @@ def plan(
     include_disabled: bool = False,
     disabled: bool = False,
     drop: tuple[str, ...] = (),
-) -> tuple[list[Copy], list[dict], list[int]]:
-    """Every copy, built before any is sent."""
+) -> tuple[list[Copy], list[dict], list[int], list[tuple[dict, str]]]:
+    """Every copy, built before any is sent.
+
+    (copies, rules left out as disabled, ids the source does not have, rules
+    whose name the target holds more than once, with why). An ambiguous name
+    is one rule's problem, not the run's: it is skipped and said, and the
+    rest go.
+    """
     chosen, left_out, missing = select_rules(source_rules, ids, include_disabled)
-    copies = []
+    copies, ambiguous = [], []
     for rule in chosen:
-        twin = twin_of(target_rules, rule)
+        try:
+            twin = twin_of(target_rules, rule)
+        except Refused as exc:
+            ambiguous.append((rule, str(exc)))
+            continue
         copies.append(Copy(rule, twin, copy_of(rule, twin, disabled, drop)))
-    return copies, left_out, missing
+    return copies, left_out, missing, ambiguous
 
 
 def missing_fields(copies: list[Copy], target: Catalog) -> dict[str, list[int]]:
@@ -391,7 +401,7 @@ def main() -> int:
     if args.all:
         ids = all_rule_ids(source_rules)
         print(f"--all: {len(ids)} rule(s) on {source.name}\n")
-    copies, left_out, missing = plan(
+    copies, left_out, missing, ambiguous = plan(
         source_rules,
         fetch_rules(dst),
         ids,
@@ -403,7 +413,14 @@ def main() -> int:
         print(f"skipped rule {rule.get('rule_id')}: {rule.get('name')} — disabled on {source.name}")
     for rule_id in missing:
         print(f"skipped rule {rule_id}: not on {source.name}")
-    if left_out or missing:
+    for rule, why in ambiguous:
+        print(f"skipped rule {rule.get('rule_id')}: {why}")
+    if ambiguous:
+        print(
+            f"  {len(ambiguous)} rule(s) skipped because {target.name} holds their name more "
+            "than once; delete or rename the extra copy there, then --rule them."
+        )
+    if left_out or missing or ambiguous:
         print()
     for copy in copies:
         show(copy, args.endpoint)
@@ -452,6 +469,9 @@ def main() -> int:
             print(f"\nStopped. Copied: {done or 'none'}. Not attempted: {left or 'none'}.")
             return 1
         done.append(copy.source.get("rule_id"))
+    if ambiguous:
+        skipped = ", ".join(str(r.get("rule_id")) for r, _ in ambiguous)
+        print(f"\nSkipped as ambiguous on {target.name}: {skipped}")
     if args.all:
         print(f"\n{len(done)} rule(s) copied and verified on {target.name}. Now review them there:")
         print(f'  make review-page ARGS="--profile {target.name}"')
