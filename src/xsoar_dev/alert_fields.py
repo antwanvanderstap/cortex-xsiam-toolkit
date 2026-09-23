@@ -72,7 +72,10 @@ def definition(label: str, *, type: str = "shortText", description: str = "") ->
 
     The machine name is the display name with case and punctuation removed,
     which is what the console derives and what the audit already looks for:
-    ``Local Host`` is ``localhost``. Associated to every alert type, because a
+    ``Local Host`` is ``localhost``. The label goes in both name keys: the
+    console shows ``pretty_name`` (see ``Catalog.from_reply``), and the server
+    fills it from ``name`` when it is left out, but sending both leaves nothing
+    to derive. Associated to every alert type, because a
     correlation rule's alert has whatever type the rule gives it and a field
     tied to some types is silently empty on the rest.
     """
@@ -86,6 +89,7 @@ def definition(label: str, *, type: str = "shortText", description: str = "") ->
         "version": NEW_VERSION,
         "cliName": cli_name,
         "name": label,
+        "pretty_name": label,
         "type": type,
         "description": description,
         "associatedToAll": True,
@@ -112,6 +116,7 @@ def definition(label: str, *, type: str = "shortText", description: str = "") ->
 COPIED_KEYS = (
     "cliName",
     "name",
+    "pretty_name",
     "type",
     "description",
     "associatedToAll",
@@ -176,6 +181,7 @@ def is_native(name: str) -> bool:
 @dataclass(frozen=True)
 class AlertField:
     cli_name: str
+    # The name the console shows: the definition's pretty_name.
     name: str
     type: str
     read_only: bool
@@ -235,7 +241,13 @@ class Catalog:
             fields.append(
                 AlertField(
                     cli_name=raw["cliName"],
-                    name=raw.get("name") or "",
+                    # The console shows pretty_name. name is the raw internal
+                    # name on the platform's own fields (closeNotes for
+                    # "Resolution Comment", details for "Description") and
+                    # empty on some three hundred more; Hostname's pretty_name
+                    # is Host Name. Only a reply that predates pretty_name
+                    # falls back to name.
+                    name=raw.get("pretty_name") or raw.get("name") or "",
                     type=raw.get("type") or "",
                     read_only=bool(raw.get("isReadOnly")),
                     system=bool(raw.get("system")),

@@ -10,8 +10,8 @@
     python scripts/create_alert_fields.py --field "Vault Name" --description "..." --commit
 
     # change the name the console shows for a field; its machine name stays
-    python scripts/create_alert_fields.py --rename "Hostname=Host Name"
-    python scripts/create_alert_fields.py --rename "Hostname=Host Name" --commit
+    python scripts/create_alert_fields.py --rename "User name=User Name"
+    python scripts/create_alert_fields.py --rename "User name=User Name" --commit
 
 The audit (``audit_correlation_mappings.py``) holds rules to a list of mandatory
 alert fields, and warns when one of them is not a field on the tenant: every
@@ -43,13 +43,19 @@ Renaming
 ``--rename OLD=NEW`` changes the name the console shows for a field — the
 one the review page and the field list carry — and nothing else. The field
 is found by machine name or by its current display name; its definition is
-read from the tenant whole, ``name`` is changed in it, and the whole
-definition goes back under its current version, so nothing else about the
-field is lost. The machine name is what rules map by and cannot change, so
-every mapping and every alert keeps working. A field that came from a
-content pack (``Hostname`` is Core Alert Fields) is held by the tenant as
-modified content afterwards, and a pack update may put the old name back;
-the dry run says so.
+read from the tenant whole, ``pretty_name`` (the name the console shows) and
+``name`` are changed in it, and the whole definition goes back under its
+current version, so nothing else about the field is lost. The machine name
+is what rules map by and cannot change, so every mapping and every alert
+keeps working. A field that came from a content pack (``username`` is Core
+Alert Fields) is held by the tenant as modified content afterwards, and a
+pack update may put the old name back; the dry run says so.
+
+The two name keys differ on many definitions: ``name`` is the raw internal
+name on the platform's own fields and empty on hundreds more, and the Core
+pack's ``hostname`` carries ``Hostname`` in ``name`` and ``Host Name`` in
+``pretty_name``. The catalog reads ``pretty_name``, so what this script, the
+audit and the review page call a field is what the console calls it.
 
 The guards
 ----------
@@ -186,9 +192,8 @@ def renames(pairs: list[str], raw: list[dict], catalog: Catalog) -> list[tuple[d
         before = by_id.get(f"incident_{hit.cli_name}")
         if before is None:
             raise Refused(f"the definition of {hit.cli_name} could not be read whole")
-        after = {**before, "name": new}
-        if "pretty_name" in after:
-            after["pretty_name"] = new
+        # pretty_name is what the console shows; name is kept in step with it.
+        after = {**before, "name": new, "pretty_name": new}
         out.append((before, after))
     return out
 
