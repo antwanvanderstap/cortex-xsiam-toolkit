@@ -242,6 +242,14 @@ tools:
     call: make field-consumers PROFILES="default xsoar-prod"
     warn: Reads only; one request per automation. --csv and --save-dir write outside the repo.
 
+  - id: field_rosetta.py
+    script: scripts/field_rosetta.py
+    group: Rules and datasets
+    radius: read
+    purpose: Every name an alert field goes by, side by side — machine name, the name the console shows, the name key, the key a rule writes, its aliases, the convention's spelling — and what each other tenant calls it.
+    call: make field-rosetta PROFILES="default xsoar-prod"
+    warn: Reads the field catalog only. The CSV holds field names, never a rule's; the default lands outside the repo.
+
   - id: xdm_coverage.py
     script: scripts/xdm_coverage.py
     group: Rules and datasets
