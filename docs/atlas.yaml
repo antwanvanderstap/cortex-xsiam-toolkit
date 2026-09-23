@@ -250,6 +250,14 @@ tools:
     call: make field-rosetta PROFILES="default xsoar-prod"
     warn: Reads the field catalog only. The CSV holds field names, never a rule's; the default lands outside the repo.
 
+  - id: copy_issue.py
+    script: scripts/copy_issue.py
+    group: Rules and datasets
+    radius: write
+    purpose: Recreate an issue from one tenant on another through the create-issue route — normalized fields by name, custom fields translated to the names the target's schema uses, the rest named as left behind — and verify it landed.
+    call: make copy-issue ARGS="--from xsiam_dev --to default --issue 6056 --commit"
+    warn: <b>--commit creates a real issue on the target</b>; its playbooks run. Dry run by default, source and target must differ, a production-looking target asks for the issue id, and the record goes outside the repo.
+
   - id: xdm_coverage.py
     script: scripts/xdm_coverage.py
     group: Rules and datasets

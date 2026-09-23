@@ -25,6 +25,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
+| [`copy_issue.py`](copy_issue.py) | Recreate an issue from one tenant on another through the create-issue route; custom fields translated to the target's names, everything left behind named, the copy verified | Two tenants: read one, **write the other with `--commit`** (dry run by default) |
 | [`field_rosetta.py`](field_rosetta.py) | Every name an alert field goes by, in one row: machine name, the name the console shows, the name key, the key a correlation rule writes, its aliases and the convention's spelling; `--field` for one, `--csv` for all, a column per extra tenant | Tenant (read, no quota); the CSV holds field names only |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
@@ -551,6 +552,50 @@ Datasets read: `playbook_runs`, `playbook_tasks`, `alerts`, by XQL (a week
 costs well under one unit of quota).
 
 ---
+
+## `copy_issue.py`
+
+Recreate an issue from one tenant on another. The platform's create-issue
+route (`POST /public_api/v1/issue`) makes a genuine issue carrying
+`normalized_fields` and `custom_fields`, so neither of the older detours is
+needed: alert ingestion, which keeps ten fields, or an XSOAR incident, which
+makes a case. The two tenants are two credential profiles read and written
+from here, so no integration instance has to know the other tenant and the
+source cannot be mistaken for the target.
+
+```bash
+make copy-issue ARGS="--from xsiam_dev --to default --issue 6056"            # dry run
+make copy-issue ARGS="--from xsiam_dev --to default --issue 6056 --commit"   # create
+```
+
+- **What crosses.** The create route's own issue fields (name, description,
+  observation_time, issue_domain, category, severity, and the optional
+  extended_description, impact, remediation, MITRE tactics and techniques);
+  normalized fields the target's schema knows; and custom fields the target
+  has. The platform's own fields on the source record, its id, assignee,
+  status, assets and detection rule, are left behind and the new issue gets
+  its own.
+- **Custom fields are translated.** The source record keys them by machine
+  name (`parsebenign`); the target's schema lists them by the name the
+  console shows (`Parse Benign`). Each is looked up in the target's field
+  catalog. A field the target lacks is dropped and named: create it first
+  with `create_alert_fields.py` or `sync_correlation.py --create-fields`.
+  `--custom-keys machine` sends machine names instead.
+- **Provenance.** The description gains a first line naming the source
+  tenant and issue; `--prefix` marks the name; `--no-provenance` keeps the
+  description verbatim. `--drop NAME` leaves a field behind by any of its
+  names; `--set KEY=VALUE` overrides an issue field.
+- **Guards.** Dry run by default. Source and target must be different
+  tenants. A production-looking target asks for the source issue id to be
+  typed, because a created issue is a real one: its playbooks run on it. What
+  was sent and what came back are recorded in `~/xsiam/output`, and the
+  target is searched for the new issue by the external id it returned, with
+  the fields that landed compared against the fields sent.
+
+The pack's [PushToDev](../Packs/KeyBank/Scripts/PushToDev/README.md) script
+predates the create-issue route and pushes through a Core REST API instance
+from inside the tenant; this is the same job from outside, with the route
+that keeps the fields.
 
 ## `field_rosetta.py`
 

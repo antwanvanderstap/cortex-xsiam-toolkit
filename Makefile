@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-rosetta xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-rosetta copy-issue xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -168,6 +168,11 @@ field-consumers: ## Which alert fields playbooks/automations read vs. what rules
 ROSETTA ?= $(HOME)/xsiam/output/field_rosetta.csv
 field-rosetta: ## Every name an alert field goes by, side by side: make field-rosetta PROFILES="default xsoar-prod"
 	$(PY) scripts/field_rosetta.py $(foreach p,$(PROFILES),--profile $(p)) --csv $(ROSETTA) $(ARGS)
+
+# An issue recreated on another tenant through the create-issue route. Dry run
+# until ARGS carries --commit; a production-looking target asks for the id.
+copy-issue: ## Recreate an issue on another tenant: make copy-issue ARGS="--from xsiam_dev --to default --issue 6056"
+	$(PY) scripts/copy_issue.py $(ARGS)
 
 xdm-coverage: ## Which datasets are modelled into XDM, and which universal fields fill (spends quota)
 	$(PY) scripts/xdm_coverage.py --convention config/correlation_convention.yaml $(ARGS)
