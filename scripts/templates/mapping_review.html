@@ -444,6 +444,12 @@ function exportRows() {
   }));
   return out;
 }
+// Local time, safe in a filename: 2026-09-23_141502. Every export gets its
+// own name, so a second one sits next to the first instead of over it.
+function stamp(d = new Date()) {
+  const n = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}_${n(d.getHours())}${n(d.getMinutes())}${n(d.getSeconds())}`;
+}
 function download(name, type, text) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
@@ -451,13 +457,14 @@ function download(name, type, text) {
 }
 $("export").addEventListener("click", () => {
   const lines = [REVIEW.columns.join(",")].concat(exportRows().map(r => REVIEW.columns.map(c => cell(r[c])).join(",")));
-  download("rule-review-approvals.csv", "text/csv;charset=utf-8", "﻿" + lines.join("\r\n") + "\r\n");
+  download(`rule-review-approvals_${stamp()}.csv`, "text/csv;charset=utf-8", "﻿" + lines.join("\r\n") + "\r\n");
 });
 
 // ---- a draft on disk: the same edits, for another browser or another day -----
 $("draft").addEventListener("click", () => {
-  const draft = { kind: "rule-review-draft", tenant: REVIEW.meta.tenant, generated: REVIEW.meta.generated, saved: new Date().toISOString(), edits };
-  download("rule-review-draft.json", "application/json", JSON.stringify(draft, null, 1));
+  const now = new Date();
+  const draft = { kind: "rule-review-draft", tenant: REVIEW.meta.tenant, generated: REVIEW.meta.generated, saved: now.toISOString(), edits };
+  download(`rule-review-draft_${stamp(now)}.json`, "application/json", JSON.stringify(draft, null, 1));
   unsaved = false;
 });
 $("load").addEventListener("click", () => $("draft-file").click());
