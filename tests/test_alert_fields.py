@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from xsoar_dev.alert_fields import Catalog, is_native
+from xsoar_dev.alert_fields import Catalog, copy_definition, is_native
 from xsoar_dev.alert_fields import definition as definition_of
 
 
@@ -175,3 +175,31 @@ def test_a_name_is_taken_by_any_field_however_it_is_spelled(catalog):
     assert catalog.named("Type").cli_name == "type"
     assert catalog.named("domainname").cli_name == "domainname"
     assert catalog.named("Vault Name") is None
+
+
+# --- the name the console shows ------------------------------------------
+
+
+def test_the_display_name_is_pretty_name_and_name_is_only_a_fallback():
+    """The platform's own fields carry their raw name in ``name`` (closeNotes)
+    and the label in ``pretty_name`` (Resolution Comment); Hostname's
+    pretty_name is Host Name. The console shows pretty_name."""
+    catalog = Catalog.from_reply(
+        [
+            definition("closenotes", "closeNotes", pretty_name="Resolution Comment"),
+            definition("hostname", "Hostname", pretty_name="Host Name"),
+            definition("accountname", "", pretty_name="accountname"),
+            definition("legacy", "Legacy Field"),
+        ]
+    )
+    assert catalog.fields["closenotes"].name == "Resolution Comment"
+    assert catalog.fields["hostname"].name == "Host Name"
+    assert catalog.named("Host Name").cli_name == "hostname"
+    assert catalog.fields["accountname"].name == "accountname"
+    assert catalog.fields["legacy"].name == "Legacy Field"
+
+
+def test_a_new_or_copied_definition_carries_the_name_the_console_shows():
+    assert definition_of("Local Host")["pretty_name"] == "Local Host"
+    raw = definition("vaultname", "Vault Name", pretty_name="Vault Name", packID="", version=4)
+    assert copy_definition(raw)["pretty_name"] == "Vault Name"

@@ -222,7 +222,7 @@ tools:
     script: scripts/create_alert_fields.py
     group: Rules and datasets
     radius: write
-    purpose: Create the alert fields the convention's mandatory list names and the tenant lacks, and change the name the console shows for a field (--rename "Hostname=Host Name"); the machine name never changes.
+    purpose: Create the alert fields the convention's mandatory list names and the tenant lacks, and change the name the console shows for a field (--rename "User name=User Name"); the machine name never changes.
     call: make alert-fields ARGS=--commit
     warn: <b>--commit writes tenant-wide field definitions.</b> Only ever new fields, or a display name; verified by re-reading the catalog. A Core pack field renamed is held as modified content, and a pack update may put the old name back.
 
