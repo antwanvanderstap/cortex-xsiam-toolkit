@@ -1112,7 +1112,7 @@ def test_what_the_page_exports_is_what_the_csv_check_reads(tmp_path):
     row = next(r for r in data["rules"][0]["rows"] if r["status"] == "missing")
     out = {**row, "rule_id": 1, "rule_name": "rule 1", "enabled": "True", "apply": "yes"}
     out["xql_column"] = row["recommended"]
-    path = tmp_path / "rule-review-approvals.csv"
+    path = tmp_path / "rra-2026-09-23-090507.csv"
     with path.open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csvlib.DictWriter(handle, fieldnames=data["columns"])
         writer.writeheader()
