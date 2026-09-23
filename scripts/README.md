@@ -25,6 +25,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
+| [`field_rosetta.py`](field_rosetta.py) | Every name an alert field goes by, in one row: machine name, the name the console shows, the name key, the key a correlation rule writes, its aliases and the convention's spelling; `--field` for one, `--csv` for all, a column per extra tenant | Tenant (read, no quota); the CSV holds field names only |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
 | [`run_report.py`](run_report.py) | Run a YAML report of XQL panels; render tables and an HTML dashboard | Tenant (read, **spends quota**) |
@@ -550,6 +551,44 @@ Datasets read: `playbook_runs`, `playbook_tasks`, `alerts`, by XQL (a week
 costs well under one unit of quota).
 
 ---
+
+## `field_rosetta.py`
+
+One alert field has up to five names, and every place uses a different one.
+`hostname` is the machine name the API and a playbook use; the console shows
+`Host Name`; the definition's `name` key says `Hostname`, which is what a
+content pack file or an older export calls it; a correlation rule's
+`alert_fields` is keyed `agent_hostname`, the native column the platform
+fills it from; and `sourcehostname` and `destinationhostname` are aliases
+whose value lands on it. The convention spells it `Host Name` with column
+`Host_Name`. This script puts them side by side.
+
+```bash
+make field-rosetta                                    # ~/xsiam/output/field_rosetta.csv
+make field-rosetta PROFILES="default xsiam_dev xsoar-prod"
+python scripts/field_rosetta.py --field "Host Name"   # one field, every name
+python scripts/field_rosetta.py --field agent_hostname
+```
+
+- **By any name.** `--field` takes the machine name, the console name, the
+  name key or the native column, and prints the rest. A name that is none of
+  these gets a "did you mean".
+- **A column per tenant.** With several `--profile`s the rows come from the
+  first and each other tenant gets a column saying what it calls the field,
+  that it is an alias there, or that it lacks it. An alias on XSIAM can be a
+  field of its own on XSOAR; a tenant-made field exists where somebody made
+  it. A field only a later tenant has is listed too, marked absent from the
+  first.
+- **The name key is shown where it differs.** It is the raw internal name on
+  the platform's own fields (`closeNotes` for Resolution Comment) and empty
+  on hundreds more; the console name is `pretty_name`, and it is the one the
+  rest of this toolkit uses.
+- **Offline.** `--fields-file` takes a saved `/xsoar/public/v1/incidentfields`
+  reply in place of reading the first profile.
+
+Reads the catalog only. The CSV holds field names, which the convention and
+the mapping ledger already hold in the repository, so it may land anywhere;
+the default is `~/xsiam/output`, created 0600.
 
 ## `find_references.py`
 
