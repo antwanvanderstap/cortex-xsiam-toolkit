@@ -9,6 +9,9 @@
     # named rules instead of a CSV, and the profiles spelled out
     python scripts/sync_correlation.py --rule 1766 --rule 227 --from default --to xsiam_dev
 
+    # every enabled rule PROD has, so the review itself can be run against DEV
+    python scripts/sync_correlation.py --all --create-fields --commit
+
     # then make the mapping changes in DEV, and only later on PROD
     python scripts/update_correlation.py --profile xsiam_dev --csv ~/xsiam/output/mappings.csv
 
@@ -32,6 +35,11 @@ under the target's id, after the target's copy is backed up to
 the name the CSV carries, so the CSV written against PROD applies in DEV
 unchanged. Two rules of one name on the target are refused rather than picked
 between.
+
+``--all`` takes every rule the source has instead of the ones a CSV names, so
+that DEV holds PROD's rule set and the review (``audit_correlation_mappings.py
+--profile xsiam_dev``) can be run and applied there without PROD in the loop.
+Rules the target has that the source does not are left as they are.
 
 What is copied is the rule as PROD holds it: query, mappings, schedule,
 severity, ATT&CK tags, ``is_enabled`` — everything ``correlations/get``
@@ -119,6 +127,11 @@ class Copy:
 def csv_rule_ids(rows: list[dict]) -> list[int]:
     """The rules a CSV approves something for, in the CSV's order."""
     return list(dict.fromkeys(int(row["rule_id"]) for row in rows))
+
+
+def all_rule_ids(rules: list[dict]) -> list[int]:
+    """Every rule the source has, once each, in the order it lists them."""
+    return [int(r["rule_id"]) for r in unique_rules(rules) if r.get("rule_id") is not None]
 
 
 def unique_rules(rules: list[dict]) -> list[dict]:
@@ -318,6 +331,11 @@ def main() -> int:
         "--rule", type=int, action="append", default=[], help="a rule_id on the source; repeatable"
     )
     which.add_argument(
+        "--all",
+        action="store_true",
+        help="every rule on the source (enabled ones; --include-disabled for the rest)",
+    )
+    which.add_argument(
         "--include-disabled",
         action="store_true",
         help="copy rules that are disabled on the source too",
@@ -350,12 +368,14 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    if not args.csv and not args.rule:
-        ap.error("name the rules: --csv PATH or --rule ID")
+    if args.all and (args.csv or args.rule):
+        ap.error("--all is every rule on the source; it does not combine with --csv or --rule")
+    if not args.all and not args.csv and not args.rule:
+        ap.error("name the rules: --csv PATH, --rule ID, or --all")
     ids = list(
         dict.fromkeys([*(csv_rule_ids(approved_rows(args.csv)) if args.csv else []), *args.rule])
     )
-    if not ids:
+    if not ids and not args.all:
         print("Nothing is approved in the CSV; nothing to copy.")
         return 0
 
@@ -367,8 +387,12 @@ def main() -> int:
 
     src = CortexClient(source, timeout=args.timeout)
     dst = CortexClient(target, timeout=args.timeout)
+    source_rules = fetch_rules(src)
+    if args.all:
+        ids = all_rule_ids(source_rules)
+        print(f"--all: {len(ids)} rule(s) on {source.name}\n")
     copies, left_out, missing = plan(
-        fetch_rules(src),
+        source_rules,
         fetch_rules(dst),
         ids,
         args.include_disabled,
@@ -428,6 +452,10 @@ def main() -> int:
             print(f"\nStopped. Copied: {done or 'none'}. Not attempted: {left or 'none'}.")
             return 1
         done.append(copy.source.get("rule_id"))
+    if args.all:
+        print(f"\n{len(done)} rule(s) copied and verified on {target.name}. Now review them there:")
+        print(f'  make review-page ARGS="--profile {target.name}"')
+        return 0
     print(f"\n{len(done)} rule(s) copied and verified on {target.name}. Now change them there:")
     csv = args.csv or "<the CSV>"
     print(f"  python scripts/update_correlation.py --profile {target.name} --csv {csv}")

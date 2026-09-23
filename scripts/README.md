@@ -20,7 +20,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`pull_lookups.py`](pull_lookups.py) | List, search, read and edit lookup datasets | Tenant — **read, and write with `--commit`** |
 | [`edit_list.py`](edit_list.py) | List, read and edit XSOAR lists — where an exemption usually lives | Tenant — **read, and write with `--commit`** |
 | [`update_correlation.py`](update_correlation.py) | Read a deployed correlation rule and change its XQL or add alert-field mappings, by round-trip; apply a reviewed CSV, each rule found by name | Tenant — **read, and write with `--commit`** |
-| [`sync_correlation.py`](sync_correlation.py) | Copy the enabled rules a reviewed CSV changes from PROD into DEV, by name, so the changes are made there first | Two tenants: read one, **write the other with `--commit`** |
+| [`sync_correlation.py`](sync_correlation.py) | Copy the enabled rules a reviewed CSV changes from PROD into DEV, by name, so the changes are made there first; `--all` copies the whole rule set so the review itself can run against DEV | Two tenants: read one, **write the other with `--commit`** |
 | [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention, never a query change; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
@@ -467,12 +467,18 @@ python scripts/update_correlation.py --profile xsiam_dev --csv ~/xsiam/output/ma
 
 # named rules, profiles spelled out
 python scripts/sync_correlation.py --rule 1766 --rule 227 --from default --to xsiam_dev
+
+# every enabled rule PROD has, so the review itself can be run against DEV
+python scripts/sync_correlation.py --all --create-fields
+python scripts/sync_correlation.py --all --create-fields --commit
+make review-page ARGS="--profile xsiam_dev"
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--csv PATH` | The reviewed CSV: every rule it approves a change for. |
 | `--rule ID` | A rule on the source, by `rule_id`. Repeatable; may be combined with `--csv`. |
+| `--all` | Every rule on the source, so DEV holds PROD's rule set and the review can be run and applied there without PROD in the loop. Enabled rules unless `--include-disabled`; rules DEV has that PROD does not are left alone. Not combined with `--csv` or `--rule`. |
 | `--from NAME` / `--to NAME` | Source and target profiles (default: the default profile, and `xsiam_dev`). |
 | `--include-disabled` | Copy rules that are disabled on the source too. By default only enabled rules go: a disabled rule is not running anywhere. |
 | `--disabled` | Write every copy with `is_enabled` false. |

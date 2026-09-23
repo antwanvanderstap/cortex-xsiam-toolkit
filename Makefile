@@ -227,7 +227,7 @@ correlation-mappings: ## Audit alert-field mappings: make correlation-mappings A
 # reviewed CSV changes from PROD (the default profile) into xsiam_dev, by name,
 # so that correlation-edit ARGS="--profile xsiam_dev --csv …" can change them
 # there. Dry run until ARGS=--commit; the target has to look like a test tenant.
-correlation-sync: ## Copy the rules a CSV changes into DEV: make correlation-sync ARGS="--csv path --commit"
+correlation-sync: ## Copy rules into DEV: make correlation-sync ARGS="--csv path --commit", or ARGS="--all --create-fields --commit" for every rule
 	$(PY) scripts/sync_correlation.py $(ARGS)
 
 # The PROD -> DEV loop: capture real events from one tenant, replay them into

@@ -206,8 +206,8 @@ tools:
     script: scripts/sync_correlation.py
     group: Rules and datasets
     radius: write
-    purpose: Copy the enabled correlation rules a reviewed CSV changes from PROD into DEV, by name, so the mapping changes are made and seen there first.
-    call: make correlation-sync ARGS="--csv ~/xsiam/output/mappings.csv"
+    purpose: Copy the enabled correlation rules a reviewed CSV changes from PROD into DEV, by name, so the mapping changes are made and seen there first; --all copies the whole rule set so the review itself can run against DEV.
+    call: make correlation-sync ARGS="--all --create-fields"
     warn: <b>--commit writes whole rules into the target.</b> The target must read as a test tenant and cannot be the source; a rule already there by name is backed up, then updated in place. Lists the mapped alert fields the target lacks; --create-fields creates them from the source first.
 
   - id: audit_correlation_mappings.py

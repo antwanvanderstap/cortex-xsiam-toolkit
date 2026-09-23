@@ -94,6 +94,23 @@ def test_the_csv_names_the_rules_in_its_own_order(tmp_path):
     assert sc.csv_rule_ids(uc.approved_rows(path)) == [227, 1766]
 
 
+def test_all_names_every_rule_once_in_the_sources_order():
+    # get returns some rules twice; --all must not copy one twice.
+    assert sc.all_rule_ids([RULE, DISABLED, RULE]) == [1766, 227]
+    copies, left_out, missing = sc.plan([RULE, DISABLED, RULE], [], sc.all_rule_ids(SOURCE))
+    assert [c.source["rule_id"] for c in copies] == [1766]
+    assert [r["rule_id"] for r in left_out] == [227] and missing == []
+
+
+def test_all_does_not_combine_with_a_csv_or_a_rule(monkeypatch, capsys):
+    for argv in (["--all", "--rule", "1"], ["--all", "--csv", "x.csv"], []):
+        monkeypatch.setattr("sys.argv", ["sync_correlation", *argv])
+        with pytest.raises(SystemExit) as exc:
+            sc.main()
+        assert exc.value.code == 2
+    assert "--all" in capsys.readouterr().err
+
+
 # --------------------------------------------------------------------------
 # which tenant may be written to
 
