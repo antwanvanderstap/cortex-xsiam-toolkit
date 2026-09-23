@@ -490,9 +490,11 @@ make review-page ARGS="--profile xsiam_dev"
 - **A rule is the same rule by its name.** Ids are assigned per tenant. A rule
   the target lacks is inserted without a `rule_id`, so the target assigns one;
   one already there under the same name is backed up to `~/xsiam/output` and
-  updated in place under the target's id. Two rules of one name on the target
-  are refused. `update_correlation.py --csv` then finds each rule by the name
-  the CSV carries.
+  updated in place under the target's id. A name the target holds twice is
+  not picked between: that rule is skipped and named, and the rest are
+  copied; delete or rename the extra copy there, then `--rule` it.
+  `update_correlation.py --csv` then finds each rule by the name the CSV
+  carries.
 - **The target has to look like a test tenant**, and cannot be the source.
   Nothing here copies into PROD; promoting a change is `update_correlation.py
   --csv` on the PROD profile, which shows the diff and asks for the count.
