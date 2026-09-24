@@ -342,7 +342,7 @@ make correlation-edit ARGS="--probe"                    # is there a write route
 
 | Flag | Meaning |
 |---|---|
-| `--rule ID` | The rule, by `rule_id`. Required unless `--probe`, `--csv` or `--restore` is given. Repeatable for a change given as flags: `--rule 565 --rule 571 --add-mapping f=col` shows, backs up, verifies and records each rule in turn, the way `--csv` does, so the rules a commit says a mapping *also fits* can be done in one command. `--show`, `--print-query` and `--csv` take one. |
+| `--rule ID` | The rule, by `rule_id`. Required unless `--probe`, `--csv` or `--restore` is given. Takes a list for a change given as flags, pasted as the *also fits* line prints it, commas or not: `--rule 565, 571, 602 --add-mapping f=col` shows, backs up, verifies and records each rule in turn, the way `--csv` does. `--show`, `--print-query` and `--csv` take one. |
 | `--show` | Print every field, then the query, and stop. |
 | `--print-query` | Print only the XQL, for pasting into Query Builder. |
 | `-p, --profile NAME` | Profile from `~/.xsoar/credentials.yaml`. The tenant URL is printed on every run. |

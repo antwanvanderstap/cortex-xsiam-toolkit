@@ -165,8 +165,9 @@ def test_a_verified_commit_records_the_mapping_and_names_the_rules_it_also_fits(
     uc.remember(rules, before, after, "xsiam_dev", tmp_path / "l.json", "csv", CATALOG)
     out = capsys.readouterr().out
     assert "agent_hostname <- Host_Name recorded the ledger" in out
-    assert (
-        "also fits 1 other rule(s) that end with Host_Name and do not map agent_hostname: 2" in out
+    assert "also fits 1 other rule(s) that end with Host_Name and do not map agent_hostname." in out
+    assert (  # paste-ready: the ids after one --rule
+        "--rule 2 --add-mapping agent_hostname=Host_Name" in out
     )
     assert ml.load(tmp_path / "l.json")[0].rules == {"xsiam_dev": [1]}
     uc.remember(rules, before, before, "xsiam_dev", tmp_path / "l.json")

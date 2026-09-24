@@ -31,8 +31,9 @@
         --add-mapping destinationenvironment=destinationENV
 
     # the same change on several rules at once — the ones a commit said it
-    # "also fits" — each shown, backed up, verified and recorded in turn
-    python scripts/update_correlation.py --rule 565 --rule 571 --rule 602 \
+    # "also fits" — each shown, backed up, verified and recorded in turn. The
+    # ids go after one --rule, pasted as the output lists them, commas or not
+    python scripts/update_correlation.py --rule 565, 571, 602 \
         --add-mapping destinationtla=destinationTLA --commit
 
     # map a column onto a field named as the console names it, replacing what
@@ -1002,16 +1003,12 @@ def remember(
             print(f"ledger: {field_name} <- {column} {state} the ledger ({ledger.name})")
         fits = mapping_ledger.also_fits(rules, field_name, column, also, skip=rule.get("rule_id"))
         if fits:
-            ids = ", ".join(str(r.get("rule_id")) for r in fits[:20])
-            more = f" and {len(fits) - 20} more" if len(fits) > 20 else ""
+            ids = ", ".join(str(r.get("rule_id")) for r in fits)
             print(
                 f"  also fits {len(fits)} other rule(s) that end with {column} and do not map "
-                f"{field_name}: {ids}{more}"
+                f"{field_name}. The next audit proposes it there; or all at once, as pasted:"
             )
-            print("  the next audit proposes it there; or, several at once:")
-            flags = " ".join(f"--rule {r.get('rule_id')}" for r in fits[:3])
-            more = " ..." if len(fits) > 3 else ""
-            print(f"    {flags}{more} --add-mapping {field_name}={column}")
+            print(f"    --rule {ids} --add-mapping {field_name}={column}")
         else:
             print(f"  no other rule ends with {column} without mapping {field_name}")
 
@@ -1064,6 +1061,17 @@ def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved:
         remember(rules, rule, updated, profile.name, ledger_path(args), "csv", cache.get("catalog"))
     print(f"\n{len(planned)} rule(s) changed and verified.")
     return 0
+
+
+def rule_ids(given: list[str] | None) -> list[int]:
+    """Rule ids as typed or pasted: ``941``, ``941,940``, ``941, 940`` — once each, in order."""
+    found: list[int] = []
+    for token in " ".join(given or []).replace(",", " ").split():
+        if not token.isdigit():
+            raise ValueError(f"--rule takes rule ids, got {token!r}")
+        if int(token) not in found:
+            found.append(int(token))
+    return found
 
 
 def apply_flags(
@@ -1133,10 +1141,11 @@ def main() -> int:
     ap.add_argument("--profile", default=None, help="credentials.yaml profile (default: default)")
     ap.add_argument(
         "--rule",
-        type=int,
-        action="append",
+        nargs="+",
+        action="extend",
         metavar="ID",
-        help="rule_id to act on; repeatable, for one change given as flags on several rules",
+        help="rule_id(s) to act on: one, or a pasted list — '941, 940, 939' or 941 940 939 — "
+        "for one change given as flags on several rules",
     )
     ap.add_argument("--show", action="store_true", help="print the rule and stop")
     ap.add_argument("--print-query", action="store_true", help="print only the XQL and stop")
@@ -1257,6 +1266,10 @@ def main() -> int:
     )
 
     args = ap.parse_args()
+    try:
+        args.rule = rule_ids(args.rule)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     profile = load_profile(args.profile)
     client = CortexClient(profile, timeout=args.timeout)
@@ -1315,7 +1328,7 @@ def main() -> int:
             ap.error("a change given as a flag needs --rule; --csv alone applies only the CSV")
         return apply_csv(client, profile, args, approved)
 
-    asked = list(dict.fromkeys(args.rule))
+    asked = args.rule
     if len(asked) > 1:
         if args.csv or args.show or args.print_query:
             ap.error("--show, --print-query and --csv take one --rule")
