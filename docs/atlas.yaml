@@ -250,6 +250,14 @@ tools:
     call: make field-rosetta PROFILES="default xsoar-prod"
     warn: Reads the field catalog only. The CSV holds field names, never a rule's; the default lands outside the repo.
 
+  - id: audit_field_demand.py
+    script: scripts/audit_field_demand.py
+    group: Rules and datasets
+    radius: quota
+    purpose: Which alert fields the playbooks that ran on each correlation rule's issues read — over a window, from playbook_runs joined to alerts — and whether the rule maps them; a review CSV in the mapping audit's shape, never a query change.
+    call: make field-demand ARGS="--days 30 --csv ~/xsiam/output/field-demand.csv"
+    warn: One XQL query (a little quota), one request per playbook that ran and per automation they call. A playbook the key's role may not read is named as unread. Outputs hold rule and playbook names and are refused inside the repository.
+
   - id: copy_issue.py
     script: scripts/copy_issue.py
     group: Rules and datasets

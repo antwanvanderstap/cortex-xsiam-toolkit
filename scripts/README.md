@@ -26,6 +26,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`copy_issue.py`](copy_issue.py) | Recreate an issue from one tenant on another through the create-issue route; custom fields translated to the target's names, everything left behind named, the copy verified | Two tenants: read one, **write the other with `--commit`** (dry run by default) |
+| [`audit_field_demand.py`](audit_field_demand.py) | Which alert fields the playbooks that ran on each rule's issues read, over a window, and whether the rule maps them; the mandatory list is the floor, this is the demand. A review CSV in the mapping audit's shape | Tenant (read, **a little quota**) |
 | [`field_rosetta.py`](field_rosetta.py) | Every name an alert field goes by, in one row: machine name, the name the console shows, the name key, the key a correlation rule writes, its aliases and the convention's spelling; `--field` for one, `--csv` for all, a column per extra tenant | Tenant (read, no quota); the CSV holds field names only |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
@@ -522,6 +523,50 @@ write route above on the target.
 ---
 
 ## `audit_playbook_failures.py`
+## `sync_content.py`
+
+Copies playbooks and automations from PROD into DEV **by id**, so that DEV
+runs what PROD runs. DEV and PROD were seeded from the same content — the
+playbooks that run on PROD's issues exist on DEV under the same ids, which is
+what keeps a playbook's calls to its sub-playbooks and automations wired — and
+have drifted since, in both directions.
+
+```bash
+make content-sync ARGS="--from-demand ~/xsiam/output/demand-2026-09-23"           # dry run
+make content-sync ARGS="--playbook 77652d51-f21b-4144-89ff-bf8d667facad --commit"
+make content-sync ARGS="--playbook <id> --overwrite-newer --commit"               # DEV edited it since
+make content-sync ARGS="--restore ~/xsiam/output/playbook_<id>_xsiam_dev_<stamp>.json --commit"
+```
+
+| Flag | Meaning |
+|---|---|
+| `--playbook ID` / `--automation ID` | An item, by id. Repeatable. |
+| `--from-demand DIR` | Every playbook and automation an `audit_field_demand.py --save-dir` saw running. |
+| `--from NAME` / `--to NAME` | Source and target profiles (default: the default profile, and `xsiam_dev`). |
+| `--overwrite-newer` | Replace a target copy modified after the source's. Otherwise it is held and said. |
+| `--restore FILE` | Put a backup this script wrote back onto `--to`. |
+| `--commit` | **Actually send it.** |
+
+- **What is compared is what runs.** Versions, dates, owner and sharing,
+  sizes, sequence numbers and each task's inner id are minted per tenant and
+  are removed before two copies are compared. `same` sends nothing; `source
+  newer` is overwritten after a backup; `target newer` — DEV was edited after
+  PROD — is held unless `--overwrite-newer`; `unread` is a playbook PROD would
+  not give (the key's role, 403) and is named.
+- **Dependencies before dependants.** Automations go first, then playbooks
+  with each sub-playbook before its parent; a dependency neither on the
+  target nor in the batch is named. Nothing is fetched for you: name it.
+- **The write is keyed by id.** An automation goes to `POST /automation`
+  inside `{"script": …}`, the console's own save, optimistically locked (the
+  import route matches by name and leaves a duplicate). A playbook is the
+  console's export and import pair: `GET /playbook/<id>/yaml` on PROD, that
+  text to `POST /playbook/save/yaml` on DEV, which replaces the playbook of
+  that id. A playbook's backup is that export, so `--restore` puts it back the
+  same way. Not the import routes: those
+  match by name, and left a second `Key-CDA-SetAlertsJSON` on DEV beside the
+  renamed one under PROD's id. Each save is verified by re-reading the target
+  by id and searching it by name; a namesake is a failed verification.
+
 
 Why are playbooks failing on XSIAM? Reads the tenant's own `playbook_runs`,
 `playbook_tasks` and `alerts` datasets over a window and lays the evidence out:
@@ -569,6 +614,51 @@ costs well under one unit of quota).
 ---
 
 ## `copy_issue.py`
+## `audit_field_demand.py`
+
+Which alert fields do the playbooks that ran on each rule's issues actually
+read, and does the rule map them? `audit_correlation_mappings.py` holds every
+rule to one mandatory list, a floor. This holds each rule to what its own
+playbooks read: `playbook_runs` (one row per issue and playbook, sub-playbooks
+included) joined on the tenant to `alerts` for the correlation `rule_id`,
+counted per rule and playbook over `--days`; each playbook that ran read by
+id; what it and the automations it calls read, folded through the catalog
+(`sourceip` and `action_local_ip` are one value); and each rule audited
+against that by the mapping audit's own machinery, so a gap is `proposed`
+from a column the query already ends with or `missing` with a reason, and
+never a query change.
+
+```bash
+make field-demand                                             # last 30 days, one block per rule
+make field-demand ARGS="--csv ~/xsiam/output/field-demand.csv" # the review CSV
+make field-demand ARGS="--save-dir ~/xsiam/output/demand-2026-09-23"
+make field-demand ARGS="--from-dir ~/xsiam/output/demand-2026-09-23 --rule 290"
+```
+
+| Flag | Meaning |
+|---|---|
+| `--days N` | How far back (default 30). |
+| `--rule ID` | Only this rule; repeatable. |
+| `--min-issues N` | Ignore a playbook that ran on fewer of a rule's issues than this (default 1). |
+| `--bulk-reads N` | An automation reading more than N fields serialises the alert (`Key-CDA-SetAlertsJSON` reads 119) and is named once, held against no rule (default 25). |
+| `--include-packs` | Read the automations content packs ship too, where a playbook calls them. |
+| `--convention PATH` | Column decisions and known sources, for the recommended column (default `config/correlation_convention.yaml`). |
+| `--csv PATH` | The review CSV, in `audit_correlation_mappings.py`'s columns; outside the repository. |
+| `--save-dir DIR` / `--from-dir DIR` | Keep what the tenant answered; rerun from it without the tenant. |
+| `--json`, `-p, --profile`, `--timeout` | As elsewhere. |
+
+- **What is said and is not a gap.** A field the platform fills from the rule
+  itself (name, description, severity, category, type, source) is listed as
+  filled by the platform. A playbook the API key's role may not read — the
+  tenant answers 403, and on PROD that is nine of the fifteen that ran, the
+  enrichment sub-playbooks among them — is counted, named and marked
+  `[unread]`; what it reads is not known until the role can see it. A name
+  read that is no field on the tenant is listed once at the end.
+- **The CSV goes where the mapping audit's goes.** Mark `apply`, then
+  `audit_correlation_mappings.py --check-csv`, `sync_correlation.py --csv
+  --commit`, `update_correlation.py --profile xsiam_dev --csv`: DEV first,
+  the same three steps.
+
 
 Recreate an issue from one tenant on another. The platform's create-issue
 route (`POST /public_api/v1/issue`) makes a genuine issue carrying
