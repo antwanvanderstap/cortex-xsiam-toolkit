@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import re
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 import update_correlation as uc
@@ -769,3 +770,104 @@ def test_a_backup_named_by_hand_is_taken_on_trust(tmp_path):
     path = tmp_path / "before.json"
     path.write_text(uc.json.dumps(RULE), encoding="utf-8")
     assert uc.load_backup(path, "anything")["rule_id"] == 227
+
+
+# --------------------------------------------------------------------------
+# one change, several rules: --rule 565 --rule 571 --add-mapping f=col
+
+
+def _batch_args(**given):
+    base = {
+        "endpoint": "/public_api/v1/correlations/insert",
+        "rules_field": "rules",
+        "validate_xql": False,
+        "no_validate_xql": True,
+        "commit": False,
+        "no_ledger": True,
+        "ledger": None,
+    }
+    return flags(**{**base, **given})
+
+
+def _ends_with_tla(rule_id, mapped=None):
+    return {
+        "rule_id": rule_id,
+        "name": f"Rule {rule_id}",
+        "action": "ALERTS",
+        "xql_query": "dataset = x\n| fields _time, destinationTLA\n",
+        "alert_fields": dict(mapped or {}),
+    }
+
+
+def _wire(monkeypatch, rules, fail_on=()):
+    sent, kept = [], []
+    monkeypatch.setattr(uc, "fetch_rules", lambda client: rules)
+    monkeypatch.setattr(uc, "confirm_destination", lambda *a, **k: None)
+    monkeypatch.setattr(uc, "require_endpoint", lambda args: None)
+
+    def send(client, profile_name, rule, updated, endpoint, rules_field):
+        sent.append(rule["rule_id"])
+        return 1 if rule["rule_id"] in fail_on else 0
+
+    monkeypatch.setattr(uc, "send", send)
+    monkeypatch.setattr(uc, "remember", lambda rules, rule, *a, **k: kept.append(rule["rule_id"]))
+    return sent, kept
+
+
+def test_several_rules_are_shown_first_and_a_dry_run_sends_nothing(monkeypatch, capsys):
+    rules = [
+        _ends_with_tla(565),
+        _ends_with_tla(571),
+        _ends_with_tla(602, {"destinationtla": "destinationTLA"}),
+    ]
+    sent, kept = _wire(monkeypatch, rules)
+    args = _batch_args(add_mapping=["destinationtla=destinationTLA"])
+    assert (
+        uc.apply_flags(
+            None, SimpleNamespace(name="xsiam_dev", public_api_url="u"), args, [565, 571, 602]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "rule 565" in out and "rule 571" in out
+    assert "rule 602" in out and "skipped: destinationtla is already mapped" in out
+    assert "Dry run. 2 rule(s) would change" in out
+    assert sent == [] and kept == []
+
+
+def test_several_rules_are_sent_in_turn_and_each_is_recorded(monkeypatch, capsys):
+    rules = [_ends_with_tla(565), _ends_with_tla(571)]
+    sent, kept = _wire(monkeypatch, rules)
+    args = _batch_args(add_mapping=["destinationtla=destinationTLA"], commit=True)
+    assert (
+        uc.apply_flags(
+            None, SimpleNamespace(name="xsiam_dev", public_api_url="u"), args, [565, 571]
+        )
+        == 0
+    )
+    assert sent == [565, 571] and kept == [565, 571]
+    assert "2 rule(s) changed and verified" in capsys.readouterr().out
+
+
+def test_the_first_rule_that_fails_stops_the_batch_and_says_where(monkeypatch, capsys):
+    rules = [_ends_with_tla(565), _ends_with_tla(571), _ends_with_tla(602)]
+    sent, kept = _wire(monkeypatch, rules, fail_on={571})
+    args = _batch_args(add_mapping=["destinationtla=destinationTLA"], commit=True)
+    assert (
+        uc.apply_flags(
+            None, SimpleNamespace(name="xsiam_dev", public_api_url="u"), args, [565, 571, 602]
+        )
+        == 1
+    )
+    assert sent == [565, 571] and kept == [565]
+    assert "Stopped. Changed: [565]. Not attempted: [602]." in capsys.readouterr().out
+
+
+def test_a_rule_the_tenant_lacks_refuses_the_batch_before_anything_is_sent(monkeypatch):
+    sent, _ = _wire(monkeypatch, [_ends_with_tla(565)])
+    args = _batch_args(add_mapping=["destinationtla=destinationTLA"], commit=True)
+    with pytest.raises(uc.Refused):
+        uc.apply_flags(
+            None, SimpleNamespace(name="xsiam_dev", public_api_url="u"), args, [565, 999]
+        )
+    assert sent == []

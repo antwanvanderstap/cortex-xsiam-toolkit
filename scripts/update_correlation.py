@@ -30,6 +30,11 @@
         --add-mapping destinationtla=destinationTLA \
         --add-mapping destinationenvironment=destinationENV
 
+    # the same change on several rules at once — the ones a commit said it
+    # "also fits" — each shown, backed up, verified and recorded in turn
+    python scripts/update_correlation.py --rule 565 --rule 571 --rule 602 \
+        --add-mapping destinationtla=destinationTLA --commit
+
     # map a column onto a field named as the console names it, replacing what
     # the rule maps there today
     python scripts/update_correlation.py --rule 1766 --set-mapping 'Host Name=email'
@@ -1003,8 +1008,10 @@ def remember(
                 f"  also fits {len(fits)} other rule(s) that end with {column} and do not map "
                 f"{field_name}: {ids}{more}"
             )
-            print("  the next audit proposes it there; or:")
-            print(f"    --rule ID --add-mapping {field_name}={column}")
+            print("  the next audit proposes it there; or, several at once:")
+            flags = " ".join(f"--rule {r.get('rule_id')}" for r in fits[:3])
+            more = " ..." if len(fits) > 3 else ""
+            print(f"    {flags}{more} --add-mapping {field_name}={column}")
         else:
             print(f"  no other rule ends with {column} without mapping {field_name}")
 
@@ -1059,6 +1066,59 @@ def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved:
     return 0
 
 
+def apply_flags(
+    client: CortexClient, profile, args: argparse.Namespace, rule_ids: list[int]
+) -> int:
+    """One change, given as flags, on several rules — the ones a commit said it also fits.
+
+    Built and shown for every rule before anything is sent — a rule the change
+    does not fit is skipped and said, the rest go — then sent one by one as
+    ``--csv`` does: each rule backed up, verified and recorded in the ledger,
+    and the first that fails stops the run and says where it stopped.
+    """
+    rules = fetch_rules(client)
+    endpoint = args.endpoint or WRITE_CANDIDATES[0]
+    cache: dict = {}
+    planned = []
+    for rule_id in rule_ids:
+        rule = find_rule(rules, rule_id)
+        print(f"---------- rule {rule_id}: {rule.get('name')}")
+        try:
+            updated = build_update(client, rule, args, {}, cache)
+        except Refused as exc:
+            # One rule the change does not fit — mapped already, no such
+            # column — is that rule's line, not the batch's end.
+            print(f"skipped: {exc}\n")
+            continue
+        if updated == rule:
+            print("nothing to change — the rule already looks like this.\n")
+            continue
+        show_change(rule, updated, endpoint, args.rules_field, payload=False)
+        if args.validate_xql or (args.commit and not args.no_validate_xql):
+            validate_query(client, rule, updated)
+        planned.append((rule, updated))
+
+    if not planned:
+        return 0
+    if not args.commit:
+        print(f"Dry run. {len(planned)} rule(s) would change; nothing was sent.")
+        return 0
+
+    require_endpoint(args)
+    ids = [rule.get("rule_id") for rule, _ in planned]
+    confirm_destination(profile.name, profile.public_api_url, ids)
+    for done, (rule, updated) in enumerate(planned):
+        if send(client, profile.name, rule, updated, endpoint, args.rules_field):
+            left = ids[done + 1 :]
+            print(f"\nStopped. Changed: {ids[:done] or 'none'}. Not attempted: {left or 'none'}.")
+            return 1
+        remember(
+            rules, rule, updated, profile.name, ledger_path(args), "flag", cache.get("catalog")
+        )
+    print(f"\n{len(planned)} rule(s) changed and verified.")
+    return 0
+
+
 def ledger_path(args: argparse.Namespace) -> Path | None:
     return None if args.no_ledger else args.ledger
 
@@ -1071,7 +1131,13 @@ def main() -> int:
         epilog=__doc__,
     )
     ap.add_argument("--profile", default=None, help="credentials.yaml profile (default: default)")
-    ap.add_argument("--rule", type=int, help="rule_id to act on")
+    ap.add_argument(
+        "--rule",
+        type=int,
+        action="append",
+        metavar="ID",
+        help="rule_id to act on; repeatable, for one change given as flags on several rules",
+    )
     ap.add_argument("--show", action="store_true", help="print the rule and stop")
     ap.add_argument("--print-query", action="store_true", help="print only the XQL and stop")
     ap.add_argument("--probe", action="store_true", help="classify write-endpoint candidates")
@@ -1214,7 +1280,7 @@ def main() -> int:
     approved = approved_rows(args.csv) if args.csv else []
 
     if args.restore:
-        if args.csv or args.rule is not None:
+        if args.csv or args.rule:
             ap.error("--restore takes the rule from the backup; drop --rule and --csv")
         restored = load_backup(args.restore, profile.name)
         rule = find_rule(fetch_rules(client), restored["rule_id"])
@@ -1231,7 +1297,7 @@ def main() -> int:
         confirm_destination(profile.name, profile.public_api_url, [rule.get("rule_id")])
         return send(client, profile.name, rule, restored, endpoint, args.rules_field)
 
-    if args.rule is None:
+    if not args.rule:
         if not args.csv:
             ap.error("--rule is required unless --probe, --csv or --restore is given")
         per_rule = (
@@ -1249,13 +1315,22 @@ def main() -> int:
             ap.error("a change given as a flag needs --rule; --csv alone applies only the CSV")
         return apply_csv(client, profile, args, approved)
 
-    if args.csv and not csv_changes(approved, args.rule):
-        raise Refused(f"{args.csv} approves nothing for rule {args.rule}.")
+    asked = list(dict.fromkeys(args.rule))
+    if len(asked) > 1:
+        if args.csv or args.show or args.print_query:
+            ap.error("--show, --print-query and --csv take one --rule")
+        if args.enable and args.disable:
+            ap.error("--enable and --disable are mutually exclusive")
+        return apply_flags(client, profile, args, asked)
+    (rule_id,) = asked
+
+    if args.csv and not csv_changes(approved, rule_id):
+        raise Refused(f"{args.csv} approves nothing for rule {rule_id}.")
 
     rules = fetch_rules(client)
-    rule = find_csv_rule(rules, args.rule, approved) if args.csv else find_rule(rules, args.rule)
-    if str(rule.get("rule_id")) != str(args.rule):
-        print(f"rule {args.rule} in the CSV is rule {rule.get('rule_id')} on this tenant\n")
+    rule = find_csv_rule(rules, rule_id, approved) if args.csv else find_rule(rules, rule_id)
+    if str(rule.get("rule_id")) != str(rule_id):
+        print(f"rule {rule_id} in the CSV is rule {rule.get('rule_id')} on this tenant\n")
     original_query = rule.get("xql_query") or ""
 
     if args.print_query:
@@ -1275,7 +1350,7 @@ def main() -> int:
         ap.error("--enable and --disable are mutually exclusive")
 
     cache: dict = {}
-    updated = build_update(client, rule, args, csv_changes(approved, args.rule), cache)
+    updated = build_update(client, rule, args, csv_changes(approved, rule_id), cache)
     if updated == rule:
         print("Nothing to change — the rule already looks like this.")
         return 0
@@ -1293,7 +1368,7 @@ def main() -> int:
         return 0
 
     require_endpoint(args)
-    confirm_destination(profile.name, profile.public_api_url, [args.rule])
+    confirm_destination(profile.name, profile.public_api_url, [rule_id])
     failed = send(client, profile.name, rule, updated, endpoint, args.rules_field)
     if not failed:
         remember(
