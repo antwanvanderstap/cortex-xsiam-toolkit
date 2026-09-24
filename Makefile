@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-rosetta copy-issue xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync capture replay rule-diff analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -162,6 +162,12 @@ alert-fields: ## Create the mandatory alert fields the tenant lacks: make alert-
 PROFILES ?= default
 field-consumers: ## Which alert fields playbooks/automations read vs. what rules fill
 	$(PY) scripts/audit_field_consumers.py $(foreach p,$(PROFILES),--profile $(p)) --convention config/correlation_convention.yaml $(ARGS)
+
+# What the playbooks that ran on each rule's issues read, against what the
+# rule maps: the mandatory list is the floor, this is the demand. One XQL
+# query (a little quota), then each playbook that ran is read by id.
+field-demand: ## Fields the playbooks on each rule's issues read vs. what it maps: make field-demand ARGS="--days 30 --csv ~/xsiam/output/field-demand.csv"
+	$(PY) scripts/audit_field_demand.py $(ARGS)
 
 # One alert field, five names: machine name, console name, name key, rule
 # key, aliases. A column per extra profile says what that tenant calls it.
