@@ -863,6 +863,16 @@ def test_the_first_rule_that_fails_stops_the_batch_and_says_where(monkeypatch, c
     assert "Stopped. Changed: [565]. Not attempted: [602]." in capsys.readouterr().out
 
 
+def test_rule_ids_are_taken_as_typed_or_pasted_once_each_in_order():
+    assert uc.rule_ids(["941"]) == [941]
+    assert uc.rule_ids(["941,", "940,", "939"]) == [941, 940, 939]  # pasted "941, 940, 939"
+    assert uc.rule_ids(["941,940,939"]) == [941, 940, 939]
+    assert uc.rule_ids(["941", "940", "941"]) == [941, 940]
+    assert uc.rule_ids(None) == []
+    with pytest.raises(ValueError, match="'abc'"):
+        uc.rule_ids(["941", "abc"])
+
+
 def test_a_rule_the_tenant_lacks_refuses_the_batch_before_anything_is_sent(monkeypatch):
     sent, _ = _wire(monkeypatch, [_ends_with_tla(565)])
     args = _batch_args(add_mapping=["destinationtla=destinationTLA"], commit=True)
