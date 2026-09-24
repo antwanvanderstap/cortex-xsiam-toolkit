@@ -803,7 +803,6 @@ def _wire(monkeypatch, rules, fail_on=()):
     sent, kept = [], []
     monkeypatch.setattr(uc, "fetch_rules", lambda client: rules)
     monkeypatch.setattr(uc, "confirm_destination", lambda *a, **k: None)
-    monkeypatch.setattr(uc, "require_endpoint", lambda args: None)
 
     def send(client, profile_name, rule, updated, endpoint, rules_field):
         sent.append(rule["rule_id"])
@@ -861,6 +860,20 @@ def test_the_first_rule_that_fails_stops_the_batch_and_says_where(monkeypatch, c
     )
     assert sent == [565, 571] and kept == [565]
     assert "Stopped. Changed: [565]. Not attempted: [602]." in capsys.readouterr().out
+
+
+def test_a_commit_without_an_endpoint_uses_the_confirmed_route(monkeypatch):
+    seen = []
+    monkeypatch.setattr(uc, "fetch_rules", lambda client: [_ends_with_tla(565)])
+    monkeypatch.setattr(uc, "confirm_destination", lambda *a, **k: None)
+    monkeypatch.setattr(uc, "remember", lambda *a, **k: None)
+    monkeypatch.setattr(uc, "send", lambda c, p, r, u, endpoint, f: seen.append(endpoint) or 0)
+    args = _batch_args(add_mapping=["destinationtla=destinationTLA"], commit=True, endpoint=None)
+    assert (
+        uc.apply_flags(None, SimpleNamespace(name="xsiam_dev", public_api_url="u"), args, [565])
+        == 0
+    )
+    assert seen == ["/public_api/v1/correlations/insert"] == [uc.WRITE_ENDPOINT]
 
 
 def test_rule_ids_are_taken_as_typed_or_pasted_once_each_in_order():
