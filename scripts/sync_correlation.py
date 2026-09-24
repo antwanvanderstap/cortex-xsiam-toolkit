@@ -33,8 +33,17 @@ assigns one; a rule already there under the same name is updated in place,
 under the target's id, after the target's copy is backed up to
 ``~/xsiam/output``. ``update_correlation.py --csv`` then finds each rule by
 the name the CSV carries, so the CSV written against PROD applies in DEV
-unchanged. A name the target holds twice is not picked between: that rule is
-skipped and named, and the rest are copied.
+unchanged.
+
+A name is not always held once. PROD has 38 enabled names on two rules each
+(``RQ-SM-003954-11 - IP-KVM Device Detected`` is 1379 and 1592, one over
+processes and one over files), and ``--all`` copies both, so DEV holds them
+twice as well. Where a name is held more than once on either tenant the
+copies are told apart by content — query, mappings and the verified keys:
+the target's copy that holds what a source rule holds is that rule's, and is
+updated in place; a copy no source rule of the name holds is not picked for
+any of them. A rule whose copy cannot be told that way is skipped and named,
+and the rest are copied.
 
 ``--all`` takes every rule the source has instead of the ones a CSV names, so
 that DEV holds PROD's rule set and the review (``audit_correlation_mappings.py
@@ -59,9 +68,11 @@ Guards
   direction is a different, bigger thing, and not offered.
 * **Backup, then verify.** A rule updated in place is written to
   ``~/xsiam/output`` as the target held it first. After each write the target
-  is re-read and the rule found by name and compared against what was sent;
-  the first that fails or does not verify stops the run, and the output says
-  which rules were copied and which were not attempted.
+  is re-read and the rule found by id — the target's id for an update, and
+  for an insert the one id the target did not have before — and compared
+  against what was sent; the first that fails or does not verify stops the
+  run, and the output says which rules were copied and which were not
+  attempted.
 * **DEV may lack the fields.** A rule's mappings name alert fields by key,
   and a key the target has no definition for shows in its rule editor as the
   bare machine name — ``sourceaccount`` where PROD shows Source Account.
@@ -160,14 +171,54 @@ def select_rules(
     return chosen, left_out, missing
 
 
-def twin_of(target_rules: list[dict], rule: dict) -> dict | None:
-    """The target's rule of the same name, if there is exactly one."""
+def same(fresh: dict, sent: dict) -> bool:
+    """Does one hold what the other holds? The id is each tenant's business."""
+    return (
+        (fresh.get("xql_query") or "").strip() == (sent.get("xql_query") or "").strip()
+        and (fresh.get("alert_fields") or {}) == (sent.get("alert_fields") or {})
+        and all(fresh.get(key) == sent.get(key) for key in VERIFIED_KEYS)
+    )
+
+
+def _ids(rules: list[dict]) -> str:
+    return ", ".join(str(r.get("rule_id")) for r in rules)
+
+
+def twin_of(target_rules: list[dict], rule: dict, siblings: list[dict] = ()) -> dict | None:
+    """The target's rule that is this rule, or None where the target has none.
+
+    By name, where both tenants hold the name once. Where either holds it
+    more than once — ``siblings`` are the source's other rules of the name,
+    shaped as they would be sent — by name and content: the target's copy
+    that holds what the rule holds is the rule's; one a sibling holds is the
+    sibling's; and with no copy left the rule is inserted. A copy that no
+    rule of the name holds is not picked for any of them.
+    """
     name = (rule.get("name") or "").strip()
     twins = [r for r in unique_rules(target_rules) if (r.get("name") or "").strip() == name]
-    if len(twins) > 1:
-        ids = ", ".join(str(r.get("rule_id")) for r in twins)
-        raise Refused(f"{len(twins)} rules on the target are named {name!r} ({ids}); which?")
-    return twins[0] if twins else None
+    if len(twins) <= 1 and not siblings:
+        return twins[0] if twins else None
+    mine = [t for t in twins if same(t, rule)]
+    if len(mine) == 1:
+        return mine[0]
+    if len(mine) > 1:
+        raise Refused(
+            f"{len(mine)} rules on the target are named {name!r} and hold the same "
+            f"content ({_ids(mine)}); which?"
+        )
+    if not siblings:
+        raise Refused(
+            f"{len(twins)} rules on the target are named {name!r} ({_ids(twins)}) and "
+            "neither holds what the source's rule holds; which?"
+        )
+    free = [t for t in twins if not any(same(t, s) for s in siblings)]
+    if not free:
+        return None
+    raise Refused(
+        f"the source holds {name!r} {len(siblings) + 1} times ({rule.get('rule_id')}, "
+        f"{_ids(siblings)}) and the target holds a copy ({_ids(free)}) that matches none "
+        "of them by content; which is it?"
+    )
 
 
 def copy_of(
@@ -202,10 +253,20 @@ def plan(
     rest go.
     """
     chosen, left_out, missing = select_rules(source_rules, ids, include_disabled)
+    # Matched by content where a name is not unique: as they would be sent,
+    # so --disabled and --drop-field do not make every copy a stranger.
+    shapes = [
+        {**copy_of(rule, None, disabled, drop), "rule_id": rule.get("rule_id")} for rule in chosen
+    ]
     copies, ambiguous = [], []
-    for rule in chosen:
+    for rule, shape in zip(chosen, shapes, strict=True):
+        siblings = [
+            s
+            for s in shapes
+            if s is not shape and (s.get("name") or "").strip() == (shape.get("name") or "").strip()
+        ]
         try:
-            twin = twin_of(target_rules, rule)
+            twin = twin_of(target_rules, shape, siblings)
         except Refused as exc:
             ambiguous.append((rule, str(exc)))
             continue
@@ -263,19 +324,24 @@ def check_tenants(source, target) -> None:
         )
 
 
-def same(fresh: dict, sent: dict) -> bool:
-    """Does the target now hold what was sent? The id is the target's business."""
-    return (
-        (fresh.get("xql_query") or "").strip() == (sent.get("xql_query") or "").strip()
-        and (fresh.get("alert_fields") or {}) == (sent.get("alert_fields") or {})
-        and all(fresh.get(key) == sent.get(key) for key in VERIFIED_KEYS)
-    )
+def verify_copy(client: CortexClient, sent: dict, before: set) -> dict | None:
+    """The target's rule that was just written, if it now carries what was sent.
 
-
-def verify_copy(client: CortexClient, sent: dict) -> dict | None:
-    """The target's rule of the sent name, if it now carries what was sent."""
-    fresh = twin_of(fetch_rules(client), sent)
-    return fresh if fresh is not None and same(fresh, sent) else None
+    Found by id, never by name: the id it was sent under for an update, and
+    for an insert the one id the target did not hold ``before`` — a name the
+    target holds twice would find both.
+    """
+    rules = unique_rules(fetch_rules(client))
+    if sent.get("rule_id") is not None:
+        hits = [r for r in rules if str(r.get("rule_id")) == str(sent["rule_id"])]
+    else:
+        hits = [r for r in rules if r.get("rule_id") not in before]
+        if len(hits) > 1:  # someone else inserted meanwhile; the name tells ours
+            name = (sent.get("name") or "").strip()
+            hits = [r for r in hits if (r.get("name") or "").strip() == name]
+    if len(hits) != 1:
+        return None
+    return hits[0] if same(hits[0], sent) else None
 
 
 def show(copy: Copy, endpoint: str) -> None:
@@ -292,8 +358,16 @@ def show(copy: Copy, endpoint: str) -> None:
         print(f"alert_fields: {json.dumps(fields)}\n")
 
 
-def send(client: CortexClient, profile_name: str, copy: Copy, endpoint: str) -> dict | None:
-    """Back up the target's copy if there is one, write, re-read. The target's rule, or None."""
+def send(
+    client: CortexClient, profile_name: str, copy: Copy, endpoint: str, before: set | None = None
+) -> dict | None:
+    """Back up the target's copy if there is one, write, re-read. The target's rule, or None.
+
+    ``before`` is the set of rule ids the target held before this write, by
+    which an inserted rule is found; read from the target when not given.
+    """
+    if before is None and not copy.twin:
+        before = {r.get("rule_id") for r in fetch_rules(client)}
     if copy.twin:
         saved = backup(copy.twin, profile_name)
         print(f"backed up the target's rule → {saved}")
@@ -306,7 +380,7 @@ def send(client: CortexClient, profile_name: str, copy: Copy, endpoint: str) -> 
         print(f"\nHTTP {exc.status}")
         print((exc.body or "")[:2000])
         return None
-    fresh = verify_copy(client, copy.body)
+    fresh = verify_copy(client, copy.body, before or set())
     if fresh is None:
         print(
             f"\nNOT VERIFIED: the target accepted the request but does not hold "
@@ -401,9 +475,10 @@ def main() -> int:
     if args.all:
         ids = all_rule_ids(source_rules)
         print(f"--all: {len(ids)} rule(s) on {source.name}\n")
+    target_rules = fetch_rules(dst)
     copies, left_out, missing, ambiguous = plan(
         source_rules,
-        fetch_rules(dst),
+        target_rules,
         ids,
         args.include_disabled,
         args.disabled,
@@ -417,8 +492,9 @@ def main() -> int:
         print(f"skipped rule {rule.get('rule_id')}: {why}")
     if ambiguous:
         print(
-            f"  {len(ambiguous)} rule(s) skipped because {target.name} holds their name more "
-            "than once; delete or rename the extra copy there, then --rule them."
+            f"  {len(ambiguous)} rule(s) skipped: a name held more than once is told apart by "
+            f"content, and these could not be. Delete the copy on {target.name} that is no "
+            "rule's, or bring it back into line with the source, then --rule them."
         )
     if left_out or missing or ambiguous:
         print()
@@ -462,12 +538,14 @@ def main() -> int:
         print(f"{len(made)} field(s) created and verified on {target.name}\n")
 
     done = []
+    held = {r.get("rule_id") for r in target_rules}
     for n, copy in enumerate(copies):
-        fresh = send(dst, target.name, copy, args.endpoint)
+        fresh = send(dst, target.name, copy, args.endpoint, held)
         if fresh is None:
             left = [c.source.get("rule_id") for c in copies[n + 1 :]]
             print(f"\nStopped. Copied: {done or 'none'}. Not attempted: {left or 'none'}.")
             return 1
+        held.add(fresh.get("rule_id"))
         done.append(copy.source.get("rule_id"))
     if ambiguous:
         skipped = ", ".join(str(r.get("rule_id")) for r, _ in ambiguous)
