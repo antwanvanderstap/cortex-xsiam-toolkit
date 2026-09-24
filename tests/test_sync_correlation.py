@@ -71,15 +71,67 @@ def test_the_target_is_matched_by_name_and_never_by_the_sources_id():
     assert copy.twin is None and "rule_id" not in copy.body
 
 
+# --------------------------------------------------------------------------
+# a name held more than once: PROD has 38 such, on two rules each, e.g.
+# 'RQ-SM-003954-11 - IP-KVM Device Detected' as 1379 (processes) and 1592 (files)
+
+KVM = {**RULE, "rule_id": 1379, "name": "RQ-SM-003954-11 - IP-KVM Device Detected"}
+KVM2 = {**KVM, "rule_id": 1592, "xql_query": "preset = xdr_file\n| fields _time, *\n"}
+PAIR = [KVM, KVM2]
+
+
+def _ids(copies):
+    return [(c.source["rule_id"], c.twin["rule_id"] if c.twin else None) for c in copies]
+
+
+def test_a_name_the_source_holds_twice_is_inserted_twice_when_the_target_has_neither():
+    copies, _, _, ambiguous = sc.plan(PAIR, [], [1379, 1592])
+    assert _ids(copies) == [(1379, None), (1592, None)] and ambiguous == []
+
+
+def test_copies_of_one_name_are_matched_to_the_targets_by_content():
+    """The rerun after --all: each source rule updates its own copy, not the first."""
+    on_target = [{**KVM2, "rule_id": 88}, {**KVM, "rule_id": 87}]
+    copies, _, _, ambiguous = sc.plan(PAIR, on_target, [1379, 1592])
+    assert _ids(copies) == [(1379, 87), (1592, 88)] and ambiguous == []
+    assert [c.body["rule_id"] for c in copies] == [87, 88]
+
+
+def test_a_copy_a_sibling_holds_is_the_siblings_and_the_other_rule_is_inserted():
+    """The run died between the two inserts; the second still goes."""
+    copies, _, _, ambiguous = sc.plan(PAIR, [{**KVM, "rule_id": 87}], [1379, 1592])
+    assert _ids(copies) == [(1379, 87), (1592, None)] and ambiguous == []
+
+
+def test_a_copy_no_rule_of_the_name_holds_is_not_picked_for_either_and_the_run_goes_on():
+    stranger = {**KVM, "rule_id": 87, "xql_query": "dataset = edited_in_dev"}
+    other = {**RULE, "rule_id": 3, "name": "KB SIEM - Other"}
+    copies, _, _, ambiguous = sc.plan([*PAIR, other], [stranger], [1379, 1592, 3])
+    assert _ids(copies) == [(3, None)]
+    assert [r["rule_id"] for r, _ in ambiguous] == [1379, 1592]
+    for _, why in ambiguous:
+        assert "the source holds" in why and "(87)" in why and "which is it?" in why
+
+
 def test_two_rules_of_one_name_on_the_target_skip_that_rule_and_not_the_run():
-    twins = [{**RULE, "rule_id": 1}, {**RULE, "rule_id": 2}]
+    twins = [{**RULE, "rule_id": 1, "xql_query": "a"}, {**RULE, "rule_id": 2, "xql_query": "b"}]
     other = {**RULE, "rule_id": 3, "name": "KB SIEM - Other"}
     copies, _, _, ambiguous = sc.plan([RULE, other], twins, [1766, 3])
     assert [c.source["rule_id"] for c in copies] == [3]
     ((rule, why),) = ambiguous
     assert rule["rule_id"] == 1766 and "2 rules on the target are named" in why
-    with pytest.raises(uc.Refused):  # verify still cannot pick between them
-        sc.twin_of(twins, RULE)
+    # but the one that holds the source's content is the source's
+    assert sc.plan([RULE], [{**RULE, "rule_id": 1}, twins[1]], [1766])[0][0].twin["rule_id"] == 1
+    with pytest.raises(uc.Refused, match="hold the same content"):
+        sc.twin_of([{**RULE, "rule_id": 1}, {**RULE, "rule_id": 2}], RULE)
+
+
+def test_content_is_matched_as_it_would_be_sent():
+    """--disabled writes is_enabled false; the copy on the target is still ours."""
+    on_target = [{**KVM, "rule_id": 87, "is_enabled": False}]
+    copies, _, _, ambiguous = sc.plan(PAIR, on_target, [1379, 1592], disabled=True)
+    assert _ids(copies) == [(1379, 87), (1592, None)] and ambiguous == []
+    assert sc.plan(PAIR, on_target, [1379, 1592])[3] != []  # sent enabled, 87 is nobody's
 
 
 def test_copies_may_be_written_disabled_and_stripped_of_a_key():
@@ -153,13 +205,36 @@ class _Tenant:
         return {"reply": True}
 
 
-def test_an_inserted_rule_is_verified_by_name_and_its_new_id_reported(monkeypatch, capsys):
+def test_an_inserted_rule_is_verified_by_its_new_id_and_the_id_reported(monkeypatch, capsys):
     monkeypatch.setattr(sc, "backup", lambda rule, name: "/nowhere")
     target = _Tenant([])
     (copy,) = sc.plan(SOURCE, [], [1766])[0]
     fresh = sc.send(target, "xsiam_dev", copy, "/insert")
     assert fresh["rule_id"] == 900 and "rule_id" not in target.sent[0]
     assert "rule 1766 is rule 900 on the target" in capsys.readouterr().out
+
+
+def test_the_second_insert_of_one_name_is_verified_too(monkeypatch, capsys):
+    """What stopped the --all run on 2026-09-23: 1379 became 87, 1592 became 88, and
+    a by-name verification of 88 found both and refused."""
+    monkeypatch.setattr(sc, "backup", lambda rule, name: "/nowhere")
+    target = _Tenant([])
+    copies = sc.plan(PAIR, [], [1379, 1592])[0]
+    held = set()
+    for copy, want in zip(copies, (900, 901), strict=True):
+        fresh = sc.send(target, "xsiam_dev", copy, "/insert", held)
+        assert fresh["rule_id"] == want and sc.same(fresh, copy.body)
+        held.add(fresh["rule_id"])
+    assert "rule 1592 is rule 901 on the target" in capsys.readouterr().out
+
+
+def test_an_insert_that_left_two_new_rules_or_none_is_not_verified(monkeypatch, capsys):
+    monkeypatch.setattr(sc, "backup", lambda rule, name: "/nowhere")
+    target = _Tenant([{**KVM2, "rule_id": 5}])
+    (copy,) = sc.plan([KVM], [], [1379])[0]
+    assert sc.send(target, "xsiam_dev", copy, "/insert", set()) is None  # 5 and 901 are new
+    assert sc.send(target, "xsiam_dev", copy, "/insert", {5, 901})["rule_id"] == 902
+    assert sc.send(target, "xsiam_dev", copy, "/insert", {5, 901, 902, 903}) is None
 
 
 def test_an_updated_rule_is_backed_up_first_and_sent_under_the_targets_id(monkeypatch):

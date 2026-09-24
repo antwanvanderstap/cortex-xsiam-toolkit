@@ -490,11 +490,18 @@ make review-page ARGS="--profile xsiam_dev"
 - **A rule is the same rule by its name.** Ids are assigned per tenant. A rule
   the target lacks is inserted without a `rule_id`, so the target assigns one;
   one already there under the same name is backed up to `~/xsiam/output` and
-  updated in place under the target's id. A name the target holds twice is
-  not picked between: that rule is skipped and named, and the rest are
-  copied; delete or rename the extra copy there, then `--rule` it.
-  `update_correlation.py --csv` then finds each rule by the name the CSV
-  carries.
+  updated in place under the target's id. `update_correlation.py --csv` then
+  finds each rule by the name the CSV carries.
+- **A name held more than once is told apart by content.** PROD has 38 enabled
+  names on two rules each (`RQ-SM-003954-11 - IP-KVM Device Detected` is 1379
+  over processes and 1592 over files), and `--all` copies both. Where either
+  tenant holds a name more than once, the target's copy that holds what a
+  source rule holds — query, mappings, name, description, `is_enabled` — is
+  that rule's and is updated in place; with no copy left the rule is inserted.
+  A copy no rule of the name holds is not picked for any of them: those rules
+  are skipped and named, and the rest are copied. Delete that copy on the
+  target, or bring it back into line, then `--rule` them. Each write is
+  verified by id, never by name.
 - **The target has to look like a test tenant**, and cannot be the source.
   Nothing here copies into PROD; promoting a change is `update_correlation.py
   --csv` on the PROD profile, which shows the diff and asks for the count.
