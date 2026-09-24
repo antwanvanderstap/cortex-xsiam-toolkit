@@ -26,8 +26,8 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
-| [`copy_issue.py`](copy_issue.py) | Recreate an issue from one tenant on another through the create-issue route; custom fields translated to the target's names, everything left behind named, the copy verified | Two tenants: read one, **write the other with `--commit`** (dry run by default) |
 | [`audit_field_demand.py`](audit_field_demand.py) | Which alert fields the playbooks that ran on each rule's issues read, over a window, and whether the rule maps them; the mandatory list is the floor, this is the demand. A review CSV in the mapping audit's shape | Tenant (read, **a little quota**) |
+| [`copy_issue.py`](copy_issue.py) | Recreate an issue from one tenant on another through the create-issue route; custom fields translated to the target's names, everything left behind named, the copy verified | Two tenants: read one, **write the other with `--commit`** (dry run by default) |
 | [`field_rosetta.py`](field_rosetta.py) | Every name an alert field goes by, in one row: machine name, the name the console shows, the name key, the key a correlation rule writes, its aliases and the convention's spelling; `--field` for one, `--csv` for all, a column per extra tenant | Tenant (read, no quota); the CSV holds field names only |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
 | [`find_references.py`](find_references.py) | Find a string across tenant *content*: rules, playbooks, lists, lookups | Tenant (read, no quota) |
@@ -523,7 +523,6 @@ write route above on the target.
 
 ---
 
-## `audit_playbook_failures.py`
 ## `sync_content.py`
 
 Copies playbooks and automations from PROD into DEV **by id**, so that DEV
@@ -568,6 +567,7 @@ make content-sync ARGS="--restore ~/xsiam/output/playbook_<id>_xsiam_dev_<stamp>
   renamed one under PROD's id. Each save is verified by re-reading the target
   by id and searching it by name; a namesake is a failed verification.
 
+## `audit_playbook_failures.py`
 
 Why are playbooks failing on XSIAM? Reads the tenant's own `playbook_runs`,
 `playbook_tasks` and `alerts` datasets over a window and lays the evidence out:
@@ -614,7 +614,6 @@ costs well under one unit of quota).
 
 ---
 
-## `copy_issue.py`
 ## `audit_field_demand.py`
 
 Which alert fields do the playbooks that ran on each rule's issues actually
@@ -660,6 +659,7 @@ make field-demand ARGS="--from-dir ~/xsiam/output/demand-2026-09-23 --rule 290"
   --commit`, `update_correlation.py --profile xsiam_dev --csv`: DEV first,
   the same three steps.
 
+## `copy_issue.py`
 
 Recreate an issue from one tenant on another. The platform's create-issue
 route (`POST /public_api/v1/issue`) makes a genuine issue carrying
