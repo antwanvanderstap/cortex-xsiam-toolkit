@@ -210,6 +210,14 @@ tools:
     call: make correlation-sync ARGS="--all --create-fields"
     warn: <b>--commit writes whole rules into the target.</b> The target must read as a test tenant and cannot be the source; a rule already there by name is backed up, then updated in place. Lists the mapped alert fields the target lacks; --create-fields creates them from the source first.
 
+  - id: sync_content.py
+    script: scripts/sync_content.py
+    group: Rules and datasets
+    radius: write
+    purpose: Copy playbooks and automations from PROD into DEV by id, so DEV runs what PROD runs; compares what runs (server stamps removed), refuses to replace a copy DEV changed since, backs up and verifies each import.
+    call: make content-sync ARGS="--from-demand ~/xsiam/output/demand-2026-09-23"
+    warn: Writes to the target with --commit only, and only to a profile that reads as a test tenant. A playbook the key's role may not read on PROD (403) is skipped and named.
+
   - id: audit_correlation_mappings.py
     script: scripts/audit_correlation_mappings.py
     group: Rules and datasets

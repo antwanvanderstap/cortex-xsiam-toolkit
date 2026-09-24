@@ -236,6 +236,11 @@ correlation-mappings: ## Audit alert-field mappings: make correlation-mappings A
 correlation-sync: ## Copy rules into DEV: make correlation-sync ARGS="--csv path --commit", or ARGS="--all --create-fields --commit" for every rule
 	$(PY) scripts/sync_correlation.py $(ARGS)
 
+# Playbooks and automations PROD -> DEV, by id: a dry run compares what runs
+# and refuses to replace a copy DEV changed since; --commit backs up and imports.
+content-sync: ## Copy playbooks/automations into DEV: make content-sync ARGS="--from-demand ~/xsiam/output/demand-2026-09-23 --commit"
+	$(PY) scripts/sync_content.py $(ARGS)
+
 # The PROD -> DEV loop: capture real events from one tenant, replay them into
 # another, and diff a rule change over them. Each step is a separate target
 # because each reaches a DIFFERENT tenant, and a single target taking both
