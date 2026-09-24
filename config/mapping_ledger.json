@@ -1,4 +1,27 @@
 {
   "version": 1,
-  "mappings": []
+  "mappings": [
+    {
+      "field": "actor_effective_username",
+      "column": "sourceAccount",
+      "decided": "2026-09-24",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          928
+        ]
+      }
+    },
+    {
+      "field": "action_local_ip",
+      "column": "sourceIP",
+      "decided": "2026-09-24",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          924
+        ]
+      }
+    }
+  ]
 }
