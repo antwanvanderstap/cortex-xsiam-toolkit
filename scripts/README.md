@@ -366,11 +366,11 @@ make correlation-edit ARGS="--probe"                    # is there a write route
 | `--allow-xql` | Apply the XQL a CSV row carries under `suggested_xql`. Off by default: a mapping change leaves the query alone, and the audit never writes that column. |
 | `--ledger PATH` / `--no-ledger` | Where a verified commit records each mapping it made (default [`config/mapping_ledger.json`](../config/mapping_ledger.json)). After the write, the other rules on the tenant whose query ends with the same column and do not map the field are listed: the same decision, waiting to be made there. |
 | `--enable` / `--disable` | Flip `is_enabled`. |
-| `--commit` | **Actually send it.** Also requires an explicit `--endpoint`. |
-| `--endpoint PATH` | The write route. No default is used for a commit — pass what `--probe` found. |
+| `--commit` | **Actually send it.** |
+| `--endpoint PATH` | The write route (default `/public_api/v1/correlations/insert`, confirmed on PROD on 2026-09-21 and on DEV on 2026-09-24). On a tenant this toolkit has not written to, run `--probe` first and pass what it finds. |
 | `--rules-field NAME` | Payload field carrying the rules (default `rules`). Escape hatch if the tenant names it differently. |
 | `--drop-field KEY` | Strip a key before sending. Repeatable, for read-only fields a write route rejects. |
-| `--probe` | Classify write-endpoint candidates without writing. |
+| `--probe` | Classify write-endpoint candidates without writing; for a tenant this has not written to. |
 
 ### Why a round-trip, and why the write endpoint is not assumed
 

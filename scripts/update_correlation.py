@@ -69,11 +69,13 @@ So the whole object is read, exactly one key is changed in it, and the whole
 object goes back. The diff you are shown is the diff of the query, but the
 payload printed underneath is everything that will be written.
 
-**The write endpoint is unverified.** Nothing in this repository has ever
-written a correlation rule, and the path below is inferred from the naming of
-``correlations/get`` rather than read from documentation — the published API
-pages are JavaScript-rendered and currently redirect to the portal root.
-``--probe`` settles it against a tenant before you rely on it, using the
+**The write endpoint is ``/public_api/v1/correlations/insert``**, and it is
+the default for a commit. It was inferred from the naming of
+``correlations/get`` — the published API pages are JavaScript-rendered and
+redirect to the portal root — and then confirmed by use: it rewrote rule 1766
+on PROD on 2026-09-21 and carried every CSV and flag commit on DEV since,
+each verified by re-reading the rule. On a tenant this toolkit has not
+written to, ``--probe`` classifies the candidates first, using the
 distinction pull_lookups.py already documents:
 
 * ``403`` / "Insufficient permissions for api key" — the route is real, and
@@ -216,7 +218,9 @@ GET_ENDPOINT = "/public_api/v1/correlations/get"
 
 # Inferred from the get endpoint's naming, not read from documentation. --probe
 # classifies these against a tenant; the first that answers like a real route
-# wins. Ordered most to least plausible.
+# wins. Ordered most to least plausible. The first is the one that writes:
+# confirmed on PROD 2026-09-21 (rule 1766) and on DEV 2026-09-24, and the
+# probe on both tenants finds the other four are no route at all.
 WRITE_CANDIDATES = (
     "/public_api/v1/correlations/insert",
     "/public_api/v1/correlations/update",
@@ -224,6 +228,7 @@ WRITE_CANDIDATES = (
     "/public_api/v1/correlations/set",
     "/public_api/v1/correlations/create",
 )
+WRITE_ENDPOINT = WRITE_CANDIDATES[0]
 
 # The field carrying the rule objects in a write body. None means there isn't
 # one: correlations/insert answers a wrapped body with "The request should
@@ -921,14 +926,6 @@ def show_change(
         print(f"\n… {len(body) - 4000} more characters.")
 
 
-def require_endpoint(args: argparse.Namespace) -> None:
-    if not args.endpoint:
-        raise Refused(
-            "--commit needs an explicit --endpoint. The default is inferred from "
-            "naming and has never been confirmed; run --probe and pass what it finds."
-        )
-
-
 def send(
     client: CortexClient,
     profile_name: str,
@@ -1027,7 +1024,7 @@ def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved:
         return 0
 
     rules = fetch_rules(client)
-    endpoint = args.endpoint or WRITE_CANDIDATES[0]
+    endpoint = args.endpoint or WRITE_ENDPOINT
     cache: dict = {}
     planned = []
     for rule_id in rule_ids:
@@ -1050,7 +1047,6 @@ def apply_csv(client: CortexClient, profile, args: argparse.Namespace, approved:
         print(f"Dry run. {len(planned)} rule(s) would change; nothing was sent.")
         return 0
 
-    require_endpoint(args)
     ids = [rule.get("rule_id") for rule, _ in planned]
     confirm_destination(profile.name, profile.public_api_url, ids)
     for done, (rule, updated) in enumerate(planned):
@@ -1085,7 +1081,7 @@ def apply_flags(
     and the first that fails stops the run and says where it stopped.
     """
     rules = fetch_rules(client)
-    endpoint = args.endpoint or WRITE_CANDIDATES[0]
+    endpoint = args.endpoint or WRITE_ENDPOINT
     cache: dict = {}
     planned = []
     for rule_id in rule_ids:
@@ -1112,7 +1108,6 @@ def apply_flags(
         print(f"Dry run. {len(planned)} rule(s) would change; nothing was sent.")
         return 0
 
-    require_endpoint(args)
     ids = [rule.get("rule_id") for rule, _ in planned]
     confirm_destination(profile.name, profile.public_api_url, ids)
     for done, (rule, updated) in enumerate(planned):
@@ -1230,7 +1225,11 @@ def main() -> int:
 
     wire = ap.add_argument_group("the wire")
     wire.add_argument("--commit", action="store_true", help="actually send it")
-    wire.add_argument("--endpoint", help="write endpoint (default: the first --probe finds)")
+    wire.add_argument(
+        "--endpoint",
+        help=f"write route (default {WRITE_ENDPOINT}, confirmed on PROD and DEV; "
+        "--probe first on a tenant this has not written to)",
+    )
     wire.add_argument(
         "--rules-field",
         default=RULES_FIELD,
@@ -1301,13 +1300,12 @@ def main() -> int:
         if restored == rule:
             print("Nothing to change — the rule already looks like the backup.")
             return 0
-        endpoint = args.endpoint or WRITE_CANDIDATES[0]
+        endpoint = args.endpoint or WRITE_ENDPOINT
         show_change(rule, restored, endpoint, args.rules_field)
         if not args.commit:
             print("\nDry run. Nothing was sent. Re-run with --commit to put the rule back.")
             return 0
-        require_endpoint(args)
-        confirm_destination(profile.name, profile.public_api_url, [rule.get("rule_id")])
+            confirm_destination(profile.name, profile.public_api_url, [rule.get("rule_id")])
         return send(client, profile.name, rule, restored, endpoint, args.rules_field)
 
     if not args.rule:
@@ -1367,20 +1365,15 @@ def main() -> int:
     if updated == rule:
         print("Nothing to change — the rule already looks like this.")
         return 0
-    endpoint = args.endpoint or WRITE_CANDIDATES[0]
+    endpoint = args.endpoint or WRITE_ENDPOINT
     show_change(rule, updated, endpoint, args.rules_field)
     if args.validate_xql or (args.commit and not args.no_validate_xql):
         validate_query(client, rule, updated)
 
     if not args.commit:
-        print(
-            "\nDry run. Nothing was sent.\n"
-            "Re-run with --commit to apply, and --probe first if the write "
-            "endpoint has not been confirmed on this tenant."
-        )
+        print("\nDry run. Nothing was sent. Re-run with --commit to apply.")
         return 0
 
-    require_endpoint(args)
     confirm_destination(profile.name, profile.public_api_url, [rule_id])
     failed = send(client, profile.name, rule, updated, endpoint, args.rules_field)
     if not failed:
