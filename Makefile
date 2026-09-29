@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -194,6 +194,13 @@ xdm-coverage: ## Which datasets are modelled into XDM, and which universal field
 # three datasets by XQL (a little quota); --pdf/--csv write outside the repo.
 playbook-failures: ## Why playbooks fail on XSIAM: make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/pb.pdf"
 	$(PY) scripts/audit_playbook_failures.py $(ARGS)
+
+# A case that never became a XSOAR incident: its issues, the playbooks on them,
+# the star, each XDR fetch instance's window and the pre-process rules that
+# drop. One case, or --sweep for every undelivered case over --days. Reads
+# XSIAM (a little quota) and XSOAR; writes nothing to either.
+trace-case: ## Why a case never reached XSOAR: make trace-case ARGS="--case 475718" or ARGS="--sweep --days 7"
+	$(PY) scripts/trace_case.py $(ARGS)
 
 logs: ## Search tenant logs over a time frame: make logs ARGS="management --since 24h"
 	$(PY) scripts/search_logs.py $(ARGS)
