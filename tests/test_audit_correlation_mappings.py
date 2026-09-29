@@ -1039,6 +1039,77 @@ def test_a_column_the_query_already_ends_with_still_wins_over_the_universal_path
     assert acm.recommend(has, HOST, {}, XDM, measured("modelled", 0.9))[0] == "Host_Name"
 
 
+# --- what it would take, printed on the page ------------------------------
+
+
+def test_the_needed_change_spells_out_the_alter_the_siblings_use():
+    lacking = rule(1, {}, query=GCP + '| filter severity = "ERROR"\n')
+    learned = acm.learn_expressions([*gcp_rules(3), lacking])
+    need = acm.needed_change(lacking, USER, learned, [])
+    assert need["xql"] == f"| alter User_Name = {ACCOUNT}"
+    assert "3 rule(s) on google_cloud_logging_raw compute sourceAccount" in need["text"]
+    assert "then map username <- User_Name" in need["text"]
+
+
+def test_a_source_field_behind_a_comp_is_carried_through_not_altered():
+    counted = rule(1, {}, query="preset = xdr_process | comp count() as n by action_file_name")
+    need = acm.needed_change(counted, HOST, {}, XDR)
+    assert need["xql"] == ""
+    assert "carry agent_hostname through" in need["text"]
+    assert "map hostname <- agent_hostname" in need["text"]
+
+
+def test_the_conventions_expression_is_spelled_out_where_no_sibling_shows_one():
+    endpoint = rule(1, {}, query="preset = xdr_process | limit 5")
+    need = acm.needed_change(endpoint, USER, {}, XDR)
+    assert need["xql"] == "| alter User_Name = lowercase(actor_username)"
+    assert "XDR endpoint data" in need["text"]
+
+
+def test_the_needed_change_phrases_what_xdm_coverage_measured_as_the_work():
+    unmodelled = acm.needed_change(rule(1, {}, query=OKTA), HOST, {}, XDM, measured("not modelled"))
+    assert unmodelled["xql"] == "" and "has no modeling rule" in unmodelled["text"]
+    filled = acm.needed_change(rule(1, {}, query=OKTA), HOST, {}, XDM, measured("modelled", 0.9))
+    assert filled["xql"] == "datamodel dataset = okta_sso_raw"
+    assert "read the dataset through the datamodel" in filled["text"]
+    assert "then map hostname <- xdm.source.host.hostname" in filled["text"]
+    empty = acm.needed_change(rule(1, {}, query=OKTA), HOST, {}, XDM, measured("modelled", 0.0))
+    assert empty["xql"] == "" and "extend its modeling rule" in empty["text"]
+
+
+def test_with_no_evidence_the_needed_change_says_the_owner_has_to_find_the_value():
+    need = acm.needed_change(rule(1, {}, query=OKTA), USER)
+    assert need["xql"] == "" and "no sibling rule or convention entry" in need["text"]
+    assert "then map username <- User_Name" in need["text"]
+
+
+def test_the_page_carries_the_needed_change_and_the_export_does_not():
+    """The change is printed beside the rows, never in them: the rows are the
+    CSV's rows exactly, and management's rule keeps query changes out of what
+    a reviewer can approve or export."""
+    lacking = rule(1, {}, query=GCP + "| limit 5\n")
+    rules = [*gcp_rules(3), lacking]
+    data = page_data(rules, mandatory=(USER,))
+    card = next(c for c in data["rules"] if c["id"] == 1)
+    assert card["needed"]["username"]["xql"] == f"| alter User_Name = {ACCOUNT}"
+    for row in card["rows"]:
+        assert "needed" not in row and row.get("suggested_xql", "") == ""
+    assert all(c["needed"] == {} for c in data["rules"] if c["id"] != 1)
+    rows = exported(rules, mandatory=(USER,))
+    assert {r["suggested_xql"] for r in rows} == {""}
+    assert all(ACCOUNT not in r["reason"] for r in rows)
+
+
+def test_a_recommended_or_mapped_field_needs_no_change_and_gets_none():
+    assert audited([rule(1, {})], 1, mandatory=(HOST,))["needed"] == {}
+
+
+def test_the_template_prints_the_needed_change_and_never_exports_it():
+    template = acm.REVIEW_TEMPLATE.read_text(encoding="utf-8")
+    assert "rule.needed" in template and "data-copy" in template
+    assert 'suggested_xql: ""' in template
+
+
 # --- the review page ------------------------------------------------------
 
 

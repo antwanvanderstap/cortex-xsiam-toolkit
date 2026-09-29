@@ -1,0 +1,333 @@
+# Attack Surface Management (ASM) posture report / dashboard.
+#
+#   python scripts/run_report.py reports/asm_attack_surface.yaml --html --max-panels 25
+#   python scripts/build_xsiam_dashboard.py reports/asm_attack_surface.yaml --force
+#
+# Two kinds of panel. XQL panels read the `alerts` dataset (alert_source =
+# ENUM.ASM — an enum, never a string, or the panel returns nothing and says
+# nothing), the `external_services` dataset (what ASM sees on the internet) and
+# `asset_inventory` (the Domain / Certificate / Web / Service asset classes ASM
+# attributes to us). `api:` panels read the attack surface *rule* configuration
+# from the REST endpoint, because no dataset carries it; they render in the HTML
+# report and are skipped by the native dashboard, which is XQL-only.
+#
+# `minutes` is the query window and the query cost. Inventory datasets are a
+# current snapshot, so their window is nominal (1 day).
+name: ASM attack surface posture
+description: >-
+  What Attack Surface Management is configured to look for, what it has found,
+  how fast findings are being closed, and what the internet-facing estate looks
+  like right now. Alert panels count ASM alerts (alert_source = ASM); service and
+  asset panels read the ASM inventory datasets.
+minutes: 129600          # 90 days unless a panel says otherwise
+limit: 200
+
+panels:
+  # ---------------------------------------------------------------- rules
+  - id: rules_posture
+    title: Attack surface rules — enabled by priority
+    api: attack_surface_rules
+    note: >-
+      Rule configuration from the REST API (no dataset carries it). "customised"
+      is the number of rules with modified_by set; zero means every on/off state
+      is the vendor default.
+
+  - id: rules_high_off
+    title: High-priority rules currently Off
+    api: attack_surface_rules_high_off
+    note: Each of these is a High-priority check ASM is not running. Worth a decision per rule.
+
+  # ---------------------------------------------------------------- attack surface tests
+  - id: tests_posture
+    title: Attack surface tests — enabled by severity band
+    api: attack_surface_tests
+    note: >-
+      The Vulnerability Testing catalogue (Rules → Vulnerability Testing). A test
+      is a benign exploit that confirms a CVE on a service. found_vulnerable is
+      the number of tests that have confirmed at least one service.
+
+  - id: tests_disabled
+    title: Attack surface tests switched off
+    api: attack_surface_tests_disabled
+    note: Tests are enabled by default; each of these was turned off by someone.
+
+  - id: tests_vulnerable
+    title: Tests that confirmed a vulnerable service
+    api: attack_surface_tests_vulnerable
+    note: Empty means no test has confirmed anything — check the coverage panel before reading that as "nothing is vulnerable".
+
+  - id: tests_coverage
+    title: Attack surface testing coverage of the service estate
+    api: attack_surface_test_coverage
+    note: >-
+      Only active, directly-discovered services can be targets, and only after
+      targets are selected under Rules → Vulnerability Testing. "not tested" on
+      every service means testing has not been set up. This panel pulls every
+      service from the REST API (a few dozen calls, 2–4 minutes).
+
+  - id: tests_confirmed
+    title: Services with a confirmed vulnerability
+    api: attack_surface_test_confirmed
+    epoch_ms: [last_observed]
+
+  - id: services_inferred_cves
+    title: Inferred CVEs on active services (banner-based, not confirmed)
+    note: What a test would go after. Inferred from software versions ASM saw, so a match is a candidate, not a finding.
+    minutes: 1440
+    view: table
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | arrayexpand asm_cves
+      | comp count() as services by asm_cves
+      | sort desc services
+      | limit 25
+
+  - id: services_va_band
+    title: Active services by inferred vulnerability score band
+    minutes: 1440
+    view: pie
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | alter va = to_number(asm_va_score)
+      | alter band = if(va >= 9, "critical (9+)", va >= 7, "high (7-8.9)", va >= 4, "medium (4-6.9)", va > 0, "low", "none")
+      | comp count() as services by band
+      | sort desc services
+
+  - id: services_cves_by_type
+    title: Services carrying inferred CVEs, by service type
+    minutes: 1440
+    view: table
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | filter array_length(asm_cves) > 0
+      | comp count() as services_with_cves, sum(array_length(asm_cves)) as cve_instances by service_type
+      | sort desc services_with_cves
+
+  # ---------------------------------------------------------------- issues (alerts)
+  - id: issues_summary
+    title: ASM issues by severity — alerts, incidents, rules firing (90 d)
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | comp count() as alerts, count_distinct(incident_id) as incidents,
+             count_distinct(rule_id) as rules_firing by severity
+      | sort desc alerts
+
+  - id: issues_status
+    title: ASM issues by resolution status and severity (90 d)
+    note: RESOLVED_AUTO_RESOLVE is ASM closing an issue a rescan no longer sees; NEW is untouched.
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | comp count() as alerts by resolution_status, severity
+      | sort desc alerts
+
+  - id: issues_weekly
+    title: New ASM issues per week (180 d)
+    note: Rescans batch findings, so weeks are the fair comparison; days are lumpy.
+    minutes: 259200
+    view: line
+    epoch_ms: [_time]
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | bin _time span = 7d
+      | comp count() as alerts by _time
+      | sort asc _time
+
+  - id: issues_daily
+    title: New ASM issues per day (30 d)
+    minutes: 43200
+    view: column
+    epoch_ms: [_time]
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | bin _time span = 1d
+      | comp count() as alerts, count_distinct(rule_id) as rules by _time
+      | sort asc _time
+
+  - id: open_aging
+    title: Open ASM issues by age and severity (365 d)
+    note: Open = resolution_status without RESOLVED. Anything in 90+ d has outlived a full rescan cycle.
+    minutes: 525600
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter resolution_status not contains "RESOLVED"
+      | alter age_days = timestamp_diff(current_time(), _time, "DAY")
+      | alter age_bucket = if(age_days <= 7, "0-7 d", age_days <= 30, "8-30 d", age_days <= 90, "31-90 d", "90+ d")
+      | comp count() as open_alerts by age_bucket, severity
+      | sort asc age_bucket, desc severity
+
+  - id: open_by_rule
+    title: Open ASM issues by rule (365 d)
+    note: rule_id is the attack surface rule id; join it to the rule catalogue for priority and on/off.
+    minutes: 525600
+    view: table
+    limit: 100
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter resolution_status not contains "RESOLVED"
+      | comp count() as open_alerts, min(_time) as oldest, max(_time) as newest by rule_id, severity
+      | sort desc open_alerts
+    epoch_ms: [oldest, newest]
+
+  - id: issues_by_rule
+    title: ASM issues by rule — all statuses (90 d)
+    view: table
+    limit: 100
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | comp count() as alerts, count_distinct(incident_id) as incidents by rule_id, severity
+      | sort desc alerts
+
+  - id: rules_first_seen
+    title: Rules that fired for the first time in the last 30 days (365 d baseline)
+    note: A rule appearing here was either just enabled or just met a new exposure.
+    minutes: 525600
+    view: table
+    epoch_ms: [first_seen]
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | comp min(_time) as first_seen, count() as alerts by rule_id
+      | filter timestamp_diff(current_time(), first_seen, "DAY") <= 30
+      | sort desc alerts
+
+  - id: open_by_host
+    title: Hosts with the most open ASM issues (365 d)
+    note: Host is parsed from the alert name ("<issue> at <host:port>"); certificate and domain findings carry none and are grouped as such.
+    minutes: 525600
+    view: table
+    limit: 50
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter resolution_status not contains "RESOLVED"
+      | alter host = coalesce(arrayindex(split(alert_name, " at "), 1), "(certificate / domain finding)")
+      | comp count() as open_alerts, count_distinct(rule_id) as distinct_rules by host
+      | sort desc open_alerts
+
+  - id: issues_by_category
+    title: ASM issues by category and domain (90 d)
+    view: pie
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | comp count() as alerts by category, alert_domain
+      | sort desc alerts
+
+  - id: high_critical
+    title: High and Critical ASM issues (365 d)
+    minutes: 525600
+    view: table
+    limit: 100
+    epoch_ms: [_time]
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter severity = ENUM.HIGH or severity = ENUM.CRITICAL
+      | fields _time, alert_id, severity, rule_id, alert_name, resolution_status, incident_id
+      | sort desc _time
+
+  # ---------------------------------------------------------------- services (external_services)
+  - id: services_by_type
+    title: External services by type and activity
+    minutes: 1440
+    view: table
+    query: |
+      dataset = external_services
+      | comp count() as services by service_type, activity_status
+      | sort desc services
+
+  - id: services_by_discovery
+    title: Active external services by discovery type
+    note: ColocatedOnIp services share an IP we own; DirectlyDiscovered were attributed on their own.
+    minutes: 1440
+    view: pie
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | comp count() as services by discovery_type
+      | sort desc services
+
+  - id: services_by_provider
+    title: Active external services by hosting provider
+    minutes: 1440
+    view: column
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | alter provider = arrayindex(provider_names, 0)
+      | comp count() as services by provider
+      | sort desc services
+      | limit 15
+
+  - id: services_by_port
+    title: Active external services by port and protocol
+    minutes: 1440
+    view: table
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | comp count() as services by port, protocol
+      | sort desc services
+      | limit 20
+
+  - id: services_new
+    title: External services first observed in the last 30 days
+    minutes: 1440
+    view: table
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | alter age_days = timestamp_diff(current_time(), first_observed, "DAY")
+      | filter age_days <= 30
+      | comp count() as new_services by service_type, discovery_type
+      | sort desc new_services
+
+  - id: services_classifications
+    title: Most common findings on active services
+    note: Classifications ASM attaches to a live service; the header findings here are what most open ASM issues are.
+    minutes: 1440
+    view: column
+    query: |
+      dataset = external_services
+      | filter activity_status = "Active"
+      | arrayexpand active_classifications
+      | comp count() as services by active_classifications
+      | sort desc services
+      | limit 20
+
+  # ---------------------------------------------------------------- assets (asset_inventory)
+  - id: assets_external
+    title: Internet-facing asset inventory by class
+    note: The asset classes ASM attributes to the organisation. Compare with Assets → External Attack Surface.
+    minutes: 1440
+    view: table
+    query: |
+      dataset = asset_inventory
+      | filter xdm.asset.type.category in ("Domain", "Certificate", "Web", "Service")
+      | comp count() as assets by xdm.asset.type.category, xdm.asset.type.name
+      | sort desc assets
+
+  - id: assets_new
+    title: Internet-facing assets first observed in the last 30 days
+    minutes: 1440
+    view: table
+    query: |
+      dataset = asset_inventory
+      | filter xdm.asset.type.category in ("Domain", "Certificate", "Web", "Service")
+      | alter age_days = timestamp_diff(current_time(), xdm.asset.first_observed, "DAY")
+      | filter age_days <= 30
+      | comp count() as new_assets by xdm.asset.type.category
+      | sort desc new_assets

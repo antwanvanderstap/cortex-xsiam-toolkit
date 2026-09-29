@@ -24,6 +24,30 @@ A definition looks like::
           dataset = msft_azure_ad_raw
           | comp max(_time) as last_signin by servicePrincipalName
 
+On parameters
+-------------
+A report may carry ``params``, a mapping whose keys are substituted into every
+query as ``$key``. A list becomes a quoted, comma-separated list, so a watchlist
+of rule ids is written once::
+
+    params:
+      rule_ids: [VpnDevice, F5BigIpDeviceLeakingInformation]
+    panels:
+      - query: dataset = alerts | filter rule_id in ($rule_ids)
+
+``build_xsiam_dashboard`` applies the same substitution, so the native widgets
+carry the expanded list. A ``$name`` with no matching param is an error rather
+than a query that quietly matches nothing.
+
+On panels that are not XQL
+---------------------------
+A panel may carry ``api: <name>`` instead of ``query``. It is answered from a
+REST endpoint rather than a dataset, costs no quota, and has no window. The
+names live in ``API_PANELS`` below; today they read the Attack Surface
+Management rule configuration and the Attack Surface Testing catalogue and
+results, none of which a dataset carries. ``build_xsiam_dashboard``
+skips them, since a native widget can only run XQL.
+
 On cost
 -------
 Every panel is a query and every query spends quota. The run prints what each
@@ -36,6 +60,8 @@ On the output
 Results are tenant data. They print to the terminal; ``--html`` writes a
 self-contained page to ``~/xsiam/output`` — outside every working tree, and
 refused inside this repository — which you can open, mail, or publish.
+``--pdf`` prints that page to PDF next to it, through headless Chrome, so the
+PDF is the page as a browser lays it out rather than a second rendering.
 """
 
 from __future__ import annotations
@@ -58,6 +84,187 @@ from xsoar_dev.xql import XqlError, run_query  # noqa: E402
 
 DEFAULT_OUT = "~/xsiam/output"
 MAX_CELL = 60
+
+# Repository root, so `asm` (a top-level package, not part of xsoar_dev) imports.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+# --------------------------------------------------------------------------
+# Parameters
+# --------------------------------------------------------------------------
+
+_PARAM = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def render_param(value: object) -> str:
+    """A param as XQL text: lists become a quoted list, everything else is verbatim."""
+    if isinstance(value, (list, tuple)):
+        return ", ".join('"' + str(v).replace('"', '\\"') + '"' for v in value)
+    return str(value)
+
+
+def expand_query(query: str, params: dict | None) -> str:
+    """Substitute ``$name`` from ``params``; an unknown name is an error."""
+    params = params or {}
+
+    def sub(match: re.Match) -> str:
+        name = match.group(1)
+        if name not in params:
+            known = ", ".join(sorted(params)) or "(none)"
+            raise SystemExit(
+                f"✗ query uses ${name} but the report defines no such param. Known: {known}"
+            )
+        return render_param(params[name])
+
+    return _PARAM.sub(sub, query)
+
+
+# --------------------------------------------------------------------------
+# API panels — answered from REST, not XQL
+# --------------------------------------------------------------------------
+
+
+def _attack_surface_rules(client: CortexClient, params: dict | None = None) -> list[dict]:
+    """Enabled / disabled counts per priority, plus a total and the customised count."""
+    from asm.rules import fetch_rules, summarise_rules  # noqa: PLC0415
+
+    rules = fetch_rules(client)
+    summary = summarise_rules(rules)
+    rows = []
+    for priority in ("High", "Medium", "Low"):
+        of_priority = [r for r in rules if r.get("priority") == priority]
+        on = sum(1 for r in of_priority if r.get("enabled_status") == "On")
+        rows.append(
+            {
+                "priority": priority,
+                "on": on,
+                "off": len(of_priority) - on,
+                "total": len(of_priority),
+            }
+        )
+    rows.append(
+        {
+            "priority": "all",
+            "on": summary["enabled_status"].get("On", 0),
+            "off": summary["enabled_status"].get("Off", 0),
+            "total": summary["total"],
+        }
+    )
+    rows.append(
+        {
+            "priority": "customised (modified_by set)",
+            "on": "",
+            "off": "",
+            "total": summary["customised"],
+        }
+    )
+    return rows
+
+
+def _attack_surface_rules_high_off(client: CortexClient, params: dict | None = None) -> list[dict]:
+    """Every High-priority rule that is switched off, with its category."""
+    from asm.rules import fetch_rules  # noqa: PLC0415
+
+    return sorted(
+        (
+            {
+                "rule": r.get("attack_surface_rule_name"),
+                "category": r.get("category"),
+                "rule_id": r.get("attack_surface_rule_id"),
+            }
+            for r in fetch_rules(client)
+            if r.get("priority") == "High" and r.get("enabled_status") == "Off"
+        ),
+        key=lambda row: str(row["rule"]),
+    )
+
+
+# One pull per run: several panels read the same catalogue or service list,
+# and the service pull is a few dozen calls.
+_API_CACHE: dict[str, list[dict]] = {}
+
+
+def _tests(client: CortexClient) -> list[dict]:
+    from asm.tests import fetch_vulnerability_tests  # noqa: PLC0415
+
+    if "tests" not in _API_CACHE:
+        _API_CACHE["tests"] = fetch_vulnerability_tests(client)
+    return _API_CACHE["tests"]
+
+
+def _services(client: CortexClient) -> list[dict]:
+    from asm.tests import fetch_services  # noqa: PLC0415
+
+    if "services" not in _API_CACHE:
+        _API_CACHE["services"] = fetch_services(client)
+    return _API_CACHE["services"]
+
+
+def _attack_surface_tests(client: CortexClient, params: dict | None = None) -> list[dict]:
+    from asm.tests import summarise_tests  # noqa: PLC0415
+
+    return summarise_tests(_tests(client))
+
+
+def _attack_surface_tests_disabled(client: CortexClient, params: dict | None = None) -> list[dict]:
+    from asm.tests import disabled_tests  # noqa: PLC0415
+
+    return disabled_tests(_tests(client))
+
+
+def _attack_surface_tests_vulnerable(
+    client: CortexClient, params: dict | None = None
+) -> list[dict]:
+    from asm.tests import vulnerable_tests  # noqa: PLC0415
+
+    return vulnerable_tests(_tests(client))
+
+
+def _attack_surface_test_coverage(client: CortexClient, params: dict | None = None) -> list[dict]:
+    from asm.tests import summarise_coverage  # noqa: PLC0415
+
+    return summarise_coverage(_services(client))
+
+
+def _attack_surface_test_confirmed(client: CortexClient, params: dict | None = None) -> list[dict]:
+    from asm.tests import confirmed_vulnerable_services  # noqa: PLC0415
+
+    return confirmed_vulnerable_services(_services(client))
+
+
+def _attack_surface_rules_watched(client: CortexClient, params: dict | None = None) -> list[dict]:
+    """Each watched id against the catalogue: name, priority, on/off, or not in the catalogue."""
+    from asm.rules import fetch_rules  # noqa: PLC0415
+
+    wanted = [str(r) for r in (params or {}).get("rule_ids", [])]
+    if not wanted:
+        raise SystemExit("✗ attack_surface_rules_watched needs params.rule_ids in the report")
+    by_id = {r.get("attack_surface_rule_id"): r for r in fetch_rules(client)}
+    rows = []
+    for rule_id in wanted:
+        rule = by_id.get(rule_id)
+        rows.append(
+            {
+                "rule_id": rule_id,
+                "rule": rule.get("attack_surface_rule_name") if rule else "(not in the catalogue)",
+                "priority": rule.get("priority") if rule else "",
+                "enabled": rule.get("enabled_status") if rule else "",
+                "category": rule.get("category") if rule else "",
+            }
+        )
+    return rows
+
+
+API_PANELS = {
+    "attack_surface_rules_watched": _attack_surface_rules_watched,
+    "attack_surface_rules": _attack_surface_rules,
+    "attack_surface_rules_high_off": _attack_surface_rules_high_off,
+    "attack_surface_tests": _attack_surface_tests,
+    "attack_surface_tests_disabled": _attack_surface_tests_disabled,
+    "attack_surface_tests_vulnerable": _attack_surface_tests_vulnerable,
+    "attack_surface_test_coverage": _attack_surface_test_coverage,
+    "attack_surface_test_confirmed": _attack_surface_test_confirmed,
+}
 
 
 # --------------------------------------------------------------------------
@@ -87,12 +294,29 @@ def load_report(path: Path) -> dict:
         where = f"panel {index + 1}"
         if not isinstance(panel, dict):
             raise SystemExit(f"✗ {where} is not a mapping")
-        for required in ("id", "title", "query"):
+        for required in ("id", "title"):
             if not panel.get(required):
                 raise SystemExit(f"✗ {where} ({panel.get('id', '?')}) has no {required}")
+        if panel.get("api"):
+            if panel.get("query"):
+                raise SystemExit(f"✗ {where} ({panel['id']}) has both api and query; pick one")
+            if panel["api"] not in API_PANELS:
+                known = ", ".join(sorted(API_PANELS))
+                raise SystemExit(
+                    f"✗ {where} ({panel['id']}): unknown api {panel['api']!r}. Known: {known}"
+                )
+        elif not panel.get("query"):
+            raise SystemExit(f"✗ {where} ({panel['id']}) has no query (and no api)")
         if panel["id"] in seen:
             raise SystemExit(f"✗ two panels share the id {panel['id']!r}; --panel could not pick")
         seen.add(panel["id"])
+        if panel.get("query"):
+            expand_query(
+                panel["query"], report.get("params")
+            )  # unknown $name fails here, not later
+    params = report.get("params")
+    if params is not None and not isinstance(params, dict):
+        raise SystemExit(f"✗ {path}: params should be a mapping, got {type(params).__name__}")
     return report
 
 
@@ -181,17 +405,27 @@ def render_html(report: dict, panels: list[dict], total_cost: float) -> str:
     blocks = []
     for rendered in panels:
         panel = rendered["panel"]
-        meta = [f"window {rendered['minutes']} min", f"{rendered['matched']:,} matched"]
-        if rendered["truncated"]:
-            meta.append(f"showing {len(rendered['table']):,}")
-        meta.append(f"cost {rendered['cost']:.4f}")
+        if panel.get("api"):
+            meta = [f"REST API ({panel['api']})", f"{rendered['matched']:,} rows", "no quota"]
+        else:
+            meta = [f"window {rendered['minutes']} min", f"{rendered['matched']:,} matched"]
+            if rendered["truncated"]:
+                meta.append(f"showing {len(rendered['table']):,}")
+            meta.append(f"cost {rendered['cost']:.4f}")
+        query_block = (
+            "<details><summary>Query</summary><pre>"
+            + html.escape(expand_query(panel["query"], report.get("params")).strip())
+            + "</pre></details>"
+            if panel.get("query")
+            else ""
+        )
         blocks.append(
             f"""<section>
   <h2>{html.escape(panel["title"])}</h2>
   <p class="meta">{" · ".join(html.escape(m) for m in meta)}</p>
   {f'<p class="note">{html.escape(panel["note"])}</p>' if panel.get("note") else ""}
   {html_table(rendered["columns"], rendered["table"])}
-  <details><summary>Query</summary><pre>{html.escape(panel["query"].strip())}</pre></details>
+  {query_block}
 </section>"""
         )
     description = report.get("description", "")
@@ -241,6 +475,18 @@ def render_html(report: dict, panels: list[dict], total_cost: float) -> str:
   }}
   .empty {{ color: var(--muted); font-style: italic; margin: 0; }}
   footer {{ border-top: 1px solid var(--line); padding-top: .8rem; margin-top: 1.5rem; }}
+  @media print {{
+    :root {{ --bg: #ffffff; --fg: #16181d; --muted: #5b6270; --line: #d5d9e0; --panel: #f7f8fa; }}
+    body {{ max-width: none; padding: 0; }}
+    section {{ break-inside: auto; }}
+    h2, .meta, .note, tr {{ break-inside: avoid; }}
+    h2 {{ break-after: avoid; }}
+    thead {{ display: table-header-group; }}
+    .scroll {{ overflow: visible; }}
+    table {{ font-size: .72rem; }}
+    th, td {{ white-space: normal; overflow-wrap: anywhere; }}
+    details {{ display: none; }}
+  }}
 </style>
 <h1>{html.escape(report.get("name", "Report"))}</h1>
 <p class="lede">{html.escape(description)}</p>
@@ -249,6 +495,63 @@ def render_html(report: dict, panels: list[dict], total_cost: float) -> str:
   Generated {generated} · {len(panels)} panels · total query cost {total_cost:.4f} units.
   A snapshot of tenant data at that moment, not a live view.
 </footer>"""
+
+
+CHROME_CANDIDATES = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+)
+
+
+def find_chrome() -> str | None:
+    """A Chrome/Chromium binary, if one is installed; the PDF is its print engine."""
+    import shutil  # noqa: PLC0415
+
+    for candidate in CHROME_CANDIDATES:
+        if Path(candidate).is_file():
+            return candidate
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def html_to_pdf(html_path: Path, pdf_path: Path, *, chrome: str | None = None) -> Path:
+    """Print the HTML page to PDF with headless Chrome.
+
+    Chrome is used rather than a Python PDF library because the page's own CSS
+    (including the print rules above) is the layout, and reproducing it in
+    reportlab would be a second, drifting rendering. Nothing is sent anywhere:
+    Chrome opens the local file and writes the local PDF.
+    """
+    import subprocess  # noqa: PLC0415
+
+    chrome = chrome or find_chrome()
+    if not chrome:
+        raise SystemExit(
+            "✗ --pdf needs Google Chrome or Chromium, which was not found.\n"
+            "  Install Chrome, or open the HTML and print it to PDF from any browser."
+        )
+    subprocess.run(
+        [
+            chrome,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-pdf-header-footer",
+            f"--print-to-pdf={pdf_path}",
+            html_path.resolve().as_uri(),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=180,
+    )
+    if not pdf_path.exists() or pdf_path.stat().st_size == 0:
+        raise SystemExit(f"✗ Chrome ran but wrote no PDF at {pdf_path}")
+    pdf_path.chmod(0o600)
+    return pdf_path
 
 
 def safe_output_dir(raw: str) -> Path:
@@ -278,6 +581,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--minutes", type=int, default=None, help="override every panel's window")
     parser.add_argument("--limit", type=int, default=None, help="override every panel's row limit")
     parser.add_argument("--html", action="store_true", help="also write a self-contained page")
+    parser.add_argument(
+        "--pdf", action="store_true", help="also print that page to PDF (needs Chrome)"
+    )
     parser.add_argument("--out", metavar="DIR", default=DEFAULT_OUT, help="where --html writes")
     parser.add_argument("--max-panels", type=int, default=20, help="refuse a report larger than")
     parser.add_argument(
@@ -312,12 +618,39 @@ def main(argv: list[str] | None = None) -> int:
     failures = 0
 
     for panel in panels:
+        print(f"  {panel['id']}: {panel['title']}")
+        if panel.get("api"):
+            try:
+                rows = API_PANELS[panel["api"]](client, report.get("params"))
+            except Exception as exc:  # the endpoint, the key's role, or the network
+                print(f"    ✗ {panel['api']}: {exc}\n")
+                failures += 1
+                continue
+            columns, table = prepare(rows, panel.get("epoch_ms") or [])
+            print(f"    {len(rows):,} rows from the REST API, no quota")
+            print_panel(columns, table, args.max_rows)
+            print()
+            rendered.append(
+                {
+                    "panel": panel,
+                    "columns": columns,
+                    "table": table,
+                    "matched": len(rows),
+                    "cost": 0.0,
+                    "minutes": 0,
+                    "truncated": False,
+                }
+            )
+            continue
         minutes = window_for(panel, report, args.minutes)
         limit = int(args.limit or panel.get("limit", report.get("limit", 100)))
-        print(f"  {panel['id']}: {panel['title']}")
         try:
             result = run_query(
-                client, panel["query"], minutes=minutes, limit=limit, wait=panel.get("wait", 180)
+                client,
+                expand_query(panel["query"], report.get("params")),
+                minutes=minutes,
+                limit=limit,
+                wait=panel.get("wait", 180),
             )
         except XqlError as exc:
             print(f"    ✗ {exc}\n")
@@ -348,13 +681,16 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         print(f"{failures} panel(s) failed")
 
-    if args.html and rendered:
+    if (args.html or args.pdf) and rendered:
         out_dir = safe_output_dir(args.out)
         stem = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(args.report).stem)
         path = out_dir / f"{stem}.html"
         path.write_text(render_html(report, rendered, total_cost))
         path.chmod(0o600)
         print(f"\nwritten to {path}")
+        if args.pdf:
+            pdf = html_to_pdf(path, out_dir / f"{stem}.pdf")
+            print(f"written to {pdf}")
 
     return 1 if failures else 0
 

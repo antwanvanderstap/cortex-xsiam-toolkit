@@ -1,0 +1,733 @@
+{
+    "dashboards_data": [
+        {
+            "id": "asmattacksurface",
+            "global_id": "asmattacksurface",
+            "name": "ASM attack surface posture",
+            "description": "What Attack Surface Management is configured to look for, what it has found, how fast findings are being closed, and what the internet-facing estate looks like right now. Alert panels count ASM alerts (alert_source = ASM); service and asset panels read the ASM inventory datasets.",
+            "status": "ENABLED",
+            "default_dashboard_id": 1,
+            "layout": [
+                {
+                    "id": "row-1",
+                    "data": [
+                        {
+                            "key": "services_inferred_cves",
+                            "data": {
+                                "key": "services_inferred_cves",
+                                "position": {
+                                    "x": 0,
+                                    "y": 0,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "services_va_band",
+                            "data": {
+                                "key": "services_va_band",
+                                "position": {
+                                    "x": 6,
+                                    "y": 0,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-2",
+                    "data": [
+                        {
+                            "key": "services_cves_by_type",
+                            "data": {
+                                "key": "services_cves_by_type",
+                                "position": {
+                                    "x": 0,
+                                    "y": 4,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "issues_summary",
+                            "data": {
+                                "key": "issues_summary",
+                                "position": {
+                                    "x": 6,
+                                    "y": 4,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-3",
+                    "data": [
+                        {
+                            "key": "issues_status",
+                            "data": {
+                                "key": "issues_status",
+                                "position": {
+                                    "x": 0,
+                                    "y": 8,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "issues_weekly",
+                            "data": {
+                                "key": "issues_weekly",
+                                "position": {
+                                    "x": 6,
+                                    "y": 8,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-4",
+                    "data": [
+                        {
+                            "key": "issues_daily",
+                            "data": {
+                                "key": "issues_daily",
+                                "position": {
+                                    "x": 0,
+                                    "y": 12,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "open_aging",
+                            "data": {
+                                "key": "open_aging",
+                                "position": {
+                                    "x": 6,
+                                    "y": 12,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-5",
+                    "data": [
+                        {
+                            "key": "open_by_rule",
+                            "data": {
+                                "key": "open_by_rule",
+                                "position": {
+                                    "x": 0,
+                                    "y": 16,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "issues_by_rule",
+                            "data": {
+                                "key": "issues_by_rule",
+                                "position": {
+                                    "x": 6,
+                                    "y": 16,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-6",
+                    "data": [
+                        {
+                            "key": "rules_first_seen",
+                            "data": {
+                                "key": "rules_first_seen",
+                                "position": {
+                                    "x": 0,
+                                    "y": 20,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "open_by_host",
+                            "data": {
+                                "key": "open_by_host",
+                                "position": {
+                                    "x": 6,
+                                    "y": 20,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-7",
+                    "data": [
+                        {
+                            "key": "issues_by_category",
+                            "data": {
+                                "key": "issues_by_category",
+                                "position": {
+                                    "x": 0,
+                                    "y": 24,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "high_critical",
+                            "data": {
+                                "key": "high_critical",
+                                "position": {
+                                    "x": 6,
+                                    "y": 24,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-8",
+                    "data": [
+                        {
+                            "key": "services_by_type",
+                            "data": {
+                                "key": "services_by_type",
+                                "position": {
+                                    "x": 0,
+                                    "y": 28,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "services_by_discovery",
+                            "data": {
+                                "key": "services_by_discovery",
+                                "position": {
+                                    "x": 6,
+                                    "y": 28,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-9",
+                    "data": [
+                        {
+                            "key": "services_by_provider",
+                            "data": {
+                                "key": "services_by_provider",
+                                "position": {
+                                    "x": 0,
+                                    "y": 32,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "services_by_port",
+                            "data": {
+                                "key": "services_by_port",
+                                "position": {
+                                    "x": 6,
+                                    "y": 32,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-10",
+                    "data": [
+                        {
+                            "key": "services_new",
+                            "data": {
+                                "key": "services_new",
+                                "position": {
+                                    "x": 0,
+                                    "y": 36,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "services_classifications",
+                            "data": {
+                                "key": "services_classifications",
+                                "position": {
+                                    "x": 6,
+                                    "y": 36,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-11",
+                    "data": [
+                        {
+                            "key": "assets_external",
+                            "data": {
+                                "key": "assets_external",
+                                "position": {
+                                    "x": 0,
+                                    "y": 40,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "assets_new",
+                            "data": {
+                                "key": "assets_new",
+                                "position": {
+                                    "x": 6,
+                                    "y": 40,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                }
+            ],
+            "metadata": {}
+        }
+    ],
+    "widgets_data": [
+        {
+            "widget_key": "services_inferred_cves",
+            "title": "Inferred CVEs on active services (banner-based, not confirmed)",
+            "creation_time": 1767225600000,
+            "description": "What a test would go after. Inferred from software versions ASM saw, so a match is a candidate, not a finding.",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| arrayexpand asm_cves\n| comp count() as services by asm_cves\n| sort desc services\n| limit 25",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_va_band",
+            "title": "Active services by inferred vulnerability score band",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| alter va = to_number(asm_va_score)\n| alter band = if(va >= 9, \"critical (9+)\", va >= 7, \"high (7-8.9)\", va >= 4, \"medium (4-6.9)\", va > 0, \"low\", \"none\")\n| comp count() as services by band\n| sort desc services",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "pie"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_cves_by_type",
+            "title": "Services carrying inferred CVEs, by service type",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| filter array_length(asm_cves) > 0\n| comp count() as services_with_cves, sum(array_length(asm_cves)) as cve_instances by service_type\n| sort desc services_with_cves",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "issues_summary",
+            "title": "ASM issues by severity \u2014 alerts, incidents, rules firing (90 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| comp count() as alerts, count_distinct(incident_id) as incidents,\n       count_distinct(rule_id) as rules_firing by severity\n| sort desc alerts",
+                "time_frame": {
+                    "relativeTime": 7776000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "issues_status",
+            "title": "ASM issues by resolution status and severity (90 d)",
+            "creation_time": 1767225600000,
+            "description": "RESOLVED_AUTO_RESOLVE is ASM closing an issue a rescan no longer sees; NEW is untouched.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| comp count() as alerts by resolution_status, severity\n| sort desc alerts",
+                "time_frame": {
+                    "relativeTime": 7776000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "issues_weekly",
+            "title": "New ASM issues per week (180 d)",
+            "creation_time": 1767225600000,
+            "description": "Rescans batch findings, so weeks are the fair comparison; days are lumpy.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| bin _time span = 7d\n| comp count() as alerts by _time\n| sort asc _time",
+                "time_frame": {
+                    "relativeTime": 15552000000
+                },
+                "viewType": "line"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "issues_daily",
+            "title": "New ASM issues per day (30 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| bin _time span = 1d\n| comp count() as alerts, count_distinct(rule_id) as rules by _time\n| sort asc _time",
+                "time_frame": {
+                    "relativeTime": 2592000000
+                },
+                "viewType": "column"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "open_aging",
+            "title": "Open ASM issues by age and severity (365 d)",
+            "creation_time": 1767225600000,
+            "description": "Open = resolution_status without RESOLVED. Anything in 90+ d has outlived a full rescan cycle.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter resolution_status not contains \"RESOLVED\"\n| alter age_days = timestamp_diff(current_time(), _time, \"DAY\")\n| alter age_bucket = if(age_days <= 7, \"0-7 d\", age_days <= 30, \"8-30 d\", age_days <= 90, \"31-90 d\", \"90+ d\")\n| comp count() as open_alerts by age_bucket, severity\n| sort asc age_bucket, desc severity",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "open_by_rule",
+            "title": "Open ASM issues by rule (365 d)",
+            "creation_time": 1767225600000,
+            "description": "rule_id is the attack surface rule id; join it to the rule catalogue for priority and on/off.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter resolution_status not contains \"RESOLVED\"\n| comp count() as open_alerts, min(_time) as oldest, max(_time) as newest by rule_id, severity\n| sort desc open_alerts",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "issues_by_rule",
+            "title": "ASM issues by rule \u2014 all statuses (90 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| comp count() as alerts, count_distinct(incident_id) as incidents by rule_id, severity\n| sort desc alerts",
+                "time_frame": {
+                    "relativeTime": 7776000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "rules_first_seen",
+            "title": "Rules that fired for the first time in the last 30 days (365 d baseline)",
+            "creation_time": 1767225600000,
+            "description": "A rule appearing here was either just enabled or just met a new exposure.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| comp min(_time) as first_seen, count() as alerts by rule_id\n| filter timestamp_diff(current_time(), first_seen, \"DAY\") <= 30\n| sort desc alerts",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "open_by_host",
+            "title": "Hosts with the most open ASM issues (365 d)",
+            "creation_time": 1767225600000,
+            "description": "Host is parsed from the alert name (\"<issue> at <host:port>\"); certificate and domain findings carry none and are grouped as such.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter resolution_status not contains \"RESOLVED\"\n| alter host = coalesce(arrayindex(split(alert_name, \" at \"), 1), \"(certificate / domain finding)\")\n| comp count() as open_alerts, count_distinct(rule_id) as distinct_rules by host\n| sort desc open_alerts",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "issues_by_category",
+            "title": "ASM issues by category and domain (90 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| comp count() as alerts by category, alert_domain\n| sort desc alerts",
+                "time_frame": {
+                    "relativeTime": 7776000000
+                },
+                "viewType": "pie"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "high_critical",
+            "title": "High and Critical ASM issues (365 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter severity = ENUM.HIGH or severity = ENUM.CRITICAL\n| fields _time, alert_id, severity, rule_id, alert_name, resolution_status, incident_id\n| sort desc _time",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_by_type",
+            "title": "External services by type and activity",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = external_services\n| comp count() as services by service_type, activity_status\n| sort desc services",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_by_discovery",
+            "title": "Active external services by discovery type",
+            "creation_time": 1767225600000,
+            "description": "ColocatedOnIp services share an IP we own; DirectlyDiscovered were attributed on their own.",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| comp count() as services by discovery_type\n| sort desc services",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "pie"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_by_provider",
+            "title": "Active external services by hosting provider",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| alter provider = arrayindex(provider_names, 0)\n| comp count() as services by provider\n| sort desc services\n| limit 15",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "column"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_by_port",
+            "title": "Active external services by port and protocol",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| comp count() as services by port, protocol\n| sort desc services\n| limit 20",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_new",
+            "title": "External services first observed in the last 30 days",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| alter age_days = timestamp_diff(current_time(), first_observed, \"DAY\")\n| filter age_days <= 30\n| comp count() as new_services by service_type, discovery_type\n| sort desc new_services",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "services_classifications",
+            "title": "Most common findings on active services",
+            "creation_time": 1767225600000,
+            "description": "Classifications ASM attaches to a live service; the header findings here are what most open ASM issues are.",
+            "data": {
+                "phrase": "dataset = external_services\n| filter activity_status = \"Active\"\n| arrayexpand active_classifications\n| comp count() as services by active_classifications\n| sort desc services\n| limit 20",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "column"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "assets_external",
+            "title": "Internet-facing asset inventory by class",
+            "creation_time": 1767225600000,
+            "description": "The asset classes ASM attributes to the organisation. Compare with Assets \u2192 External Attack Surface.",
+            "data": {
+                "phrase": "dataset = asset_inventory\n| filter xdm.asset.type.category in (\"Domain\", \"Certificate\", \"Web\", \"Service\")\n| comp count() as assets by xdm.asset.type.category, xdm.asset.type.name\n| sort desc assets",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "assets_new",
+            "title": "Internet-facing assets first observed in the last 30 days",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = asset_inventory\n| filter xdm.asset.type.category in (\"Domain\", \"Certificate\", \"Web\", \"Service\")\n| alter age_days = timestamp_diff(current_time(), xdm.asset.first_observed, \"DAY\")\n| filter age_days <= 30\n| comp count() as new_assets by xdm.asset.type.category\n| sort desc new_assets",
+                "time_frame": {
+                    "relativeTime": 86400000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        }
+    ],
+    "fromVersion": "6.10.0"
+}

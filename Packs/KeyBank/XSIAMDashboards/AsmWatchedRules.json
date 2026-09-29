@@ -1,0 +1,248 @@
+{
+    "dashboards_data": [
+        {
+            "id": "asmwatchedrules",
+            "global_id": "asmwatchedrules",
+            "name": "ASM watched rules",
+            "description": "Issues raised by a chosen set of attack surface rules \u2014 what is open, how old it is, where it is, and how the volume moves \u2014 with the rule ids checked against the catalogue so a typo shows up as \"(not in the catalogue)\".",
+            "status": "ENABLED",
+            "default_dashboard_id": 1,
+            "layout": [
+                {
+                    "id": "row-1",
+                    "data": [
+                        {
+                            "key": "watched_open",
+                            "data": {
+                                "key": "watched_open",
+                                "position": {
+                                    "x": 0,
+                                    "y": 0,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "watched_by_status",
+                            "data": {
+                                "key": "watched_by_status",
+                                "position": {
+                                    "x": 6,
+                                    "y": 0,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-2",
+                    "data": [
+                        {
+                            "key": "watched_weekly",
+                            "data": {
+                                "key": "watched_weekly",
+                                "position": {
+                                    "x": 0,
+                                    "y": 4,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "watched_hosts",
+                            "data": {
+                                "key": "watched_hosts",
+                                "position": {
+                                    "x": 6,
+                                    "y": 4,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-3",
+                    "data": [
+                        {
+                            "key": "watched_issues",
+                            "data": {
+                                "key": "watched_issues",
+                                "position": {
+                                    "x": 0,
+                                    "y": 8,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        },
+                        {
+                            "key": "watched_aging",
+                            "data": {
+                                "key": "watched_aging",
+                                "position": {
+                                    "x": 6,
+                                    "y": 8,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "row-4",
+                    "data": [
+                        {
+                            "key": "watched_no_rule_id",
+                            "data": {
+                                "key": "watched_no_rule_id",
+                                "position": {
+                                    "x": 0,
+                                    "y": 12,
+                                    "w": 6,
+                                    "h": 4
+                                }
+                            }
+                        }
+                    ]
+                }
+            ],
+            "metadata": {}
+        }
+    ],
+    "widgets_data": [
+        {
+            "widget_key": "watched_open",
+            "title": "Open issues by watched rule (365 d)",
+            "creation_time": 1767225600000,
+            "description": "Open = resolution_status without RESOLVED.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter rule_id in (\"VpnDevice\", \"VpnServicesOnCiscoASAFTD\", \"F5BigIpDeviceLeakingInformation\", \"InsecureApacheWebServer\", \"InsecureNginxWebServer\", \"MaliciousDomainTakeoverGamblingSites\", \"WordPressAdminPage\", \"NetworkingAndSecurityInfrastructure\", \"SnmpServer\")\n| filter resolution_status not contains \"RESOLVED\"\n| comp count() as open_issues, min(_time) as oldest, max(_time) as newest by rule_id, severity\n| sort desc open_issues",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "watched_by_status",
+            "title": "All issues by watched rule and status (365 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter rule_id in (\"VpnDevice\", \"VpnServicesOnCiscoASAFTD\", \"F5BigIpDeviceLeakingInformation\", \"InsecureApacheWebServer\", \"InsecureNginxWebServer\", \"MaliciousDomainTakeoverGamblingSites\", \"WordPressAdminPage\", \"NetworkingAndSecurityInfrastructure\", \"SnmpServer\")\n| comp count() as issues, count_distinct(incident_id) as incidents by rule_id, severity, resolution_status\n| sort desc issues",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "watched_weekly",
+            "title": "New issues per week for the watched rules (180 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter rule_id in (\"VpnDevice\", \"VpnServicesOnCiscoASAFTD\", \"F5BigIpDeviceLeakingInformation\", \"InsecureApacheWebServer\", \"InsecureNginxWebServer\", \"MaliciousDomainTakeoverGamblingSites\", \"WordPressAdminPage\", \"NetworkingAndSecurityInfrastructure\", \"SnmpServer\")\n| bin _time span = 7d\n| comp count() as issues by _time, rule_id\n| sort asc _time",
+                "time_frame": {
+                    "relativeTime": 15552000000
+                },
+                "viewType": "line"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "watched_hosts",
+            "title": "Hosts with open issues from the watched rules (365 d)",
+            "creation_time": 1767225600000,
+            "description": "Host parsed from the alert name (\"<issue> at <host:port>\").",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter rule_id in (\"VpnDevice\", \"VpnServicesOnCiscoASAFTD\", \"F5BigIpDeviceLeakingInformation\", \"InsecureApacheWebServer\", \"InsecureNginxWebServer\", \"MaliciousDomainTakeoverGamblingSites\", \"WordPressAdminPage\", \"NetworkingAndSecurityInfrastructure\", \"SnmpServer\")\n| filter resolution_status not contains \"RESOLVED\"\n| alter host = coalesce(arrayindex(split(alert_name, \" at \"), 1), \"(no host in name)\")\n| comp count() as open_issues, count_distinct(rule_id) as rules by host\n| sort desc open_issues\n| limit 100",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "watched_issues",
+            "title": "The issues themselves \u2014 watched rules, newest first (365 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter rule_id in (\"VpnDevice\", \"VpnServicesOnCiscoASAFTD\", \"F5BigIpDeviceLeakingInformation\", \"InsecureApacheWebServer\", \"InsecureNginxWebServer\", \"MaliciousDomainTakeoverGamblingSites\", \"WordPressAdminPage\", \"NetworkingAndSecurityInfrastructure\", \"SnmpServer\")\n| fields _time, alert_id, rule_id, severity, resolution_status, alert_name, incident_id\n| sort desc _time",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "watched_aging",
+            "title": "Open issues from the watched rules by age (365 d)",
+            "creation_time": 1767225600000,
+            "description": "",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter rule_id in (\"VpnDevice\", \"VpnServicesOnCiscoASAFTD\", \"F5BigIpDeviceLeakingInformation\", \"InsecureApacheWebServer\", \"InsecureNginxWebServer\", \"MaliciousDomainTakeoverGamblingSites\", \"WordPressAdminPage\", \"NetworkingAndSecurityInfrastructure\", \"SnmpServer\")\n| filter resolution_status not contains \"RESOLVED\"\n| alter age_days = timestamp_diff(current_time(), _time, \"DAY\")\n| alter age_bucket = if(age_days <= 7, \"0-7 d\", age_days <= 30, \"8-30 d\", age_days <= 90, \"31-90 d\", \"90+ d\")\n| comp count() as open_issues by age_bucket, rule_id\n| sort asc age_bucket, desc open_issues",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        },
+        {
+            "widget_key": "watched_no_rule_id",
+            "title": "Older issues without a rule_id whose name starts like a watched rule (365 d)",
+            "creation_time": 1767225600000,
+            "description": "rule_id only exists from January 2026. This catches the same issue types in the older history by the issue type at the front of the alert name, for the rule names spelled in params.name_prefixes.",
+            "data": {
+                "phrase": "dataset = alerts\n| filter alert_source = ENUM.ASM\n| filter rule_id = null or rule_id = \"\"\n| alter issue_type = arrayindex(split(alert_name, \" at \"), 0)\n| filter issue_type in (\"VPN Device\", \"VPN Services on Cisco ASA/FTD\", \"F5 BigIP Device Leaking Information\", \"Insecure Apache Web Server\", \"Insecure NGINX Web Server\", \"WordPress Admin Page\", \"SNMP Server\")\n| comp count() as issues, min(_time) as first_seen, max(_time) as last_seen by issue_type, severity, resolution_status\n| sort desc issues",
+                "time_frame": {
+                    "relativeTime": 31536000000
+                },
+                "viewType": "table"
+            },
+            "support_time_range": true,
+            "additional_info": {
+                "query_tables": [],
+                "query_uses_library": false
+            }
+        }
+    ],
+    "fromVersion": "6.10.0"
+}

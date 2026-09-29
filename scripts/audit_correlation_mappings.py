@@ -114,9 +114,11 @@ Failing both, ``recommended`` is blank and ``reason`` says that the query does
 not provide a suitable column for the field, and lists what it does end with.
 Approving such a row without typing a column is refused by ``--check-csv``; a
 column typed in has to be one the query ends with. The XQL that would compute
-the value is not suggested, in the CSV, on the page or under ``--rule``: a
-mapping review changes mappings, and a query is changed by its owner, on
-purpose, somewhere else.
+the value is not suggested in the CSV or under ``--rule``: a mapping review
+changes mappings, and a query is changed by its owner, on purpose, somewhere
+else. The review page is the one place that says what that owner would have
+to change — printed against the row as information, never approvable there
+and never in the export (see "The review as a page").
 
 Where a source field comes from, in order: a bare field at least two sibling
 rules on the same source already map or copy into a column (``| alter Host_Name
@@ -184,7 +186,10 @@ What it will not do
   against a live alert from an AUTO rule that maps two fields and carries
   eleven. Proposing them would be noise.
 * **Suggest a change to a query.** Every recommendation is a column the query
-  already provides. A test holds the CSV, the page and ``--rule`` to that.
+  already provides. A test holds the CSV and ``--rule`` to that. The page
+  additionally *describes* the change a query's owner would have to make on a
+  row nothing can be recommended for; a test holds that description out of
+  the export.
 * **Write anything.** ``--rule`` prints the ``update_correlation.py`` command
   that applies the additions, by round-trip, dry-run first, with that script's
   guards. Dataset-action rules are skipped entirely: they raise no alert.
@@ -259,6 +264,14 @@ in, and nothing more. The page holds no credentials and never reaches a
 tenant; what a reviewer decides is kept in that browser until **Export
 approvals** downloads it — as this CSV, approved rows only — and that file goes
 through ``--check-csv`` and ``update_correlation.py --csv`` like any other.
+
+A mandatory field the query cannot serve is printed with what it would take
+to make the mapping work: the ``| alter`` sibling rules on the same source
+use, the expression the convention's ``sources:`` table knows, or — with
+``--xdm-coverage`` — the modeling-rule work, each ending with the mapping to
+add once the column exists. It is addressed to whoever owns the query, with a
+Copy button and no checkbox: it cannot be approved, it never reaches the
+export, and applying any query change still goes through ``--allow-xql``.
 
 A closed tab loses nothing: every change is saved in the browser as it is made,
 and the page says so (or says that it cannot, in a private window, and then
@@ -791,6 +804,94 @@ def recommend(
     )
 
 
+def needed_change(
+    rule: dict,
+    need: Requirement,
+    learned: dict | None = None,
+    families: list[dict] | None = None,
+    coverage: dict | None = None,
+) -> dict:
+    """What it would take to make ``need`` mappable: ``{"text": ..., "xql": ...}``.
+
+    Printed on the review page against a row the query cannot serve, for
+    whoever owns the query. It is information, not a recommendation: nothing
+    on the page approves it, the export never carries it, and applying any
+    query change still goes through ``--allow-xql``. Best evidence first —
+    how sibling rules on the same source compute the value, the convention's
+    ``sources:`` table, then what ``xdm_coverage.py`` measured. ``xql`` is the
+    one ``| alter`` the evidence spells out, or empty where the change is not
+    an alter (a stage to carry a field through, a modeling rule to write).
+    """
+    query = rule.get("xql_query") or ""
+    _, name = source_of(query)
+    column = need.column or default_column(need.label or need.field)
+    then = f"then map {need.field} <- {column}"
+
+    def carry(field: str, evidence: str) -> dict:
+        return {
+            "text": f"{field} is a field of the source ({evidence}), but this query does "
+            f"not keep it to the end: carry {field} through the last comp or fields "
+            f"stage, then map {need.field} <- {field}",
+            "xql": "",
+        }
+
+    # The tenant's own rules on this source show the expression.
+    for wanted in (need.column, need.field, *need.also, *need.look_for):
+        seen = (learned or {}).get(name, {}).get(norm(wanted))
+        if not seen:
+            continue
+        expression, count = max(seen.items(), key=lambda pair: pair[1])
+        evidence = f"{count} rule(s) on {name} compute {wanted} as {expression}"
+        if BARE_FIELD.match(expression):
+            return carry(expression, evidence)
+        return {
+            "text": f"add the column to the query ({evidence}), {then}",
+            "xql": f"| alter {column} = {expression}",
+        }
+
+    # The convention's table of known source fields.
+    expression, family = family_expression(families or [], rule, need)
+    if expression and BARE_FIELD.match(expression):
+        return carry(expression, f"{family} carries it")
+    if expression:
+        return {
+            "text": f"add the column to the query ({family} spells the {need.label} "
+            f"{expression}), {then}",
+            "xql": f"| alter {column} = {expression}",
+        }
+
+    # What xdm_coverage.py measured, phrased as the change it implies.
+    path = universal_path(families or [], need)
+    state, share = xdm_state(coverage, name, path)
+    if state == "modelled" and share > 0:
+        return {
+            "text": f"{name} is modelled and {path} holds a value in {share:.0%} of "
+            f"sampled rows: read the dataset through the datamodel — {path} is then a "
+            f"field of the source — then map {need.field} <- {path}",
+            "xql": f"datamodel dataset = {name}",
+        }
+    if state == "modelled":
+        return {
+            "text": f"{name} is modelled but leaves {path} empty: extend its modeling "
+            f"rule to fill {path}, read the dataset through the datamodel, {then}",
+            "xql": "",
+        }
+    if state == "not modelled":
+        return {
+            "text": f"{name} has no modeling rule: one filling {path} would serve every "
+            f"rule on the dataset; read it through the datamodel, {then}",
+            "xql": "",
+        }
+
+    where = f" on {name}" if name else ""
+    return {
+        "text": f"no sibling rule or convention entry shows where the {need.label} comes "
+        f"from{where}; the query owner has to find the value and add a column holding "
+        f"it, {then}",
+        "xql": "",
+    }
+
+
 def known_source_fields(rule: dict, learned: dict, families: list[dict]) -> set[str]:
     """Bare fields known to exist on this rule's source, normalised."""
     _, name = source_of(rule.get("xql_query") or "")
@@ -888,6 +989,13 @@ def audit_rule(
         )
         for need in needs
     }
+    # For the fields nothing can be recommended for: what the query's owner
+    # would have to change. Page-only — never a proposal, never in the CSV.
+    needed = {
+        need.field: needed_change(rule, need, learned, families, coverage)
+        for need in needs
+        if not recommended[need.field][0]
+    }
 
     return {
         "rule_id": rule.get("rule_id"),
@@ -899,6 +1007,7 @@ def audit_rule(
         "unknown_fields": sorted(f for f in existing if catalog and catalog.problems(f)[0]),
         "missing_mandatory": missing,
         "recommended": recommended,
+        "needed": needed,
         "attack": dict(zip(("tactics", "techniques"), attack_of(rule), strict=True)),
         "unassessed": sorted(
             need.field
@@ -1236,6 +1345,9 @@ def review_data(
                     for t in listed
                 ],
                 "may_use": list(dict.fromkeys([*columns, *([] if replaced else ["_time"])])),
+                # Beside the rows, not in them: the rows are the CSV's rows
+                # exactly, and the export must stay free of query changes.
+                "needed": result["needed"],
                 "rows": grouped[result["rule_id"]],
             }
         )

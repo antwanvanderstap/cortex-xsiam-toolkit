@@ -57,6 +57,25 @@ WIDGET_WIDTH = 6
 WIDGET_HEIGHT = 4
 
 
+_PARAM = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def expand_query(query: str, params: dict | None) -> str:
+    """The same ``$name`` substitution ``run_report`` applies, so both outputs agree."""
+    params = params or {}
+
+    def sub(match: re.Match) -> str:
+        name = match.group(1)
+        if name not in params:
+            raise SystemExit(f"✗ query uses ${name} but the report defines no such param")
+        value = params[name]
+        if isinstance(value, (list, tuple)):
+            return ", ".join('"' + str(v).replace('"', '\\"') + '"' for v in value)
+        return str(value)
+
+    return _PARAM.sub(sub, query)
+
+
 def slug(text: str) -> str:
     """A stable, file-safe key. Stable because the layout references it."""
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
@@ -71,7 +90,7 @@ def widget_of(panel: dict, report: dict, creation_time: int) -> dict:
         "creation_time": creation_time,
         "description": " ".join(str(panel.get("note", "")).split()),
         "data": {
-            "phrase": panel["query"].strip(),
+            "phrase": expand_query(panel["query"], report.get("params")).strip(),
             "time_frame": {"relativeTime": minutes * 60_000},
             "viewType": panel.get("view", "table"),
         },
@@ -114,8 +133,13 @@ def layout_of(panels: list[dict]) -> list[dict]:
     return rows
 
 
+def xql_panels(report: dict) -> list[dict]:
+    """The panels a native widget can run. ``api:`` panels are REST-only."""
+    return [p for p in report["panels"] if not p.get("api")]
+
+
 def build(report: dict, name: str, creation_time: int) -> dict:
-    panels = report["panels"]
+    panels = xql_panels(report)
     dashboard_id = slug(name)
     return {
         "dashboards_data": [
@@ -158,9 +182,13 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(report, dict) or not report.get("panels"):
         raise SystemExit(f"✗ {report_path} defines no panels")
     for index, panel in enumerate(report["panels"]):
-        for required in ("id", "title", "query"):
-            if not panel.get(required):
-                raise SystemExit(f"✗ panel {index + 1} has no {required}")
+        required = ("id", "title") if panel.get("api") else ("id", "title", "query")
+        for field in required:
+            if not panel.get(field):
+                raise SystemExit(f"✗ panel {index + 1} has no {field}")
+    skipped = [p["id"] for p in report["panels"] if p.get("api")]
+    if not xql_panels(report):
+        raise SystemExit(f"✗ {report_path} has only api panels; a dashboard needs XQL")
 
     name = args.name or "".join(
         word.capitalize() for word in re.split(r"[^A-Za-z0-9]+", report_path.stem) if word
@@ -177,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     rows = len(dashboard["dashboards_data"][0]["layout"])
     print(f"✓ {out}")
     print(f"  {widgets} widgets, {rows} rows")
+    if skipped:
+        print(f"  skipped {len(skipped)} api panel(s) — REST, not XQL: {', '.join(skipped)}")
     print("\nNext:")
     print("  make validate")
     print(f"  demisto-sdk upload -i {Path(args.root) / 'Packs' / args.pack}")

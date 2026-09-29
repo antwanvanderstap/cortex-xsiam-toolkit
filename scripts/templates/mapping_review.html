@@ -324,9 +324,14 @@ function mappingRow(rule, row, i) {
   const use = row.recommended && row.recommended !== column
     ? `<button class="small" type="button" data-use="${rule.id}|${i}">use ${esc(row.recommended)}</button>` : "";
   // A missing field the query cannot serve: nothing to approve here. The query
-  // is not changed by this review; the reason says so, for whoever owns it.
+  // is not changed by this review; what it would take is printed for whoever
+  // owns it — information only, never part of the export.
+  const need = row.status === "missing" && !row.recommended ? (rule.needed || {})[row.alert_field] : null;
   const later = row.status === "missing" && !row.recommended
-    ? `<div class="vars"><span class="bad">No suitable column in the query.</span> Left for later; approving needs a column the query ends with.</div>` : "";
+    ? `<div class="vars"><span class="bad">No suitable column in the query.</span> Approving needs a column the query ends with.${
+        need ? ` To make this mapping work — the query owner's change, not made from here: ${esc(need.text)}.` : " Left for later."}</div>`
+      + (need && need.xql ? `<div class="xql"><code>${esc(need.xql)}</code><button class="small" type="button" data-copy="${esc(need.xql)}">Copy</button></div>` : "")
+    : "";
   const shown = row.alert_field ? label(row.alert_field) : "—";
   const key = row.alert_field && shown !== row.alert_field ? ` · ${esc(row.alert_field)}` : "";
   return `<div class="row">${checkbox(rule, i, shown)}

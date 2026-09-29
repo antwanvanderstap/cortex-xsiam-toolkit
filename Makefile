@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -124,6 +124,12 @@ asm-rules: ## ASM rule configuration: make asm-rules ARGS="--disabled --out"
 
 asm-alerts: ## ASM alerts over a window: make asm-alerts ARGS="--days 30 --trend"
 	$(PY) -m asm alerts $(ARGS)
+
+asm-report: ## ASM posture report (rules, tests, issues, services, assets) to HTML + PDF, ~2.7 quota units, ~10 min
+	$(PY) scripts/run_report.py reports/asm_attack_surface.yaml --html --pdf --max-panels 40 $(ARGS)
+
+asm-watch: ## ASM issues for the rule ids in reports/asm_watched_rules.yaml (params.rule_ids), HTML + PDF
+	$(PY) scripts/run_report.py reports/asm_watched_rules.yaml --html --pdf $(ARGS)
 
 pytest: ## Run the local unit tests
 	$(VENV)/bin/pytest -q

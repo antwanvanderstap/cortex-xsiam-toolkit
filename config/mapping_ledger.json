@@ -19,7 +19,363 @@
       "reason": "csv",
       "rules": {
         "xsiam_dev": [
+          17,
+          18,
+          52,
+          55,
+          92,
+          102,
+          109,
+          114,
+          122,
+          124,
+          128,
+          129,
+          130,
+          131,
+          132,
+          133,
+          136,
+          137,
+          138,
+          140,
+          141,
+          142,
+          145,
+          146,
+          151,
+          155,
+          157,
+          161,
+          162,
+          202,
+          204,
+          220,
+          222,
+          223,
+          224,
+          225,
+          226,
+          227,
+          234,
+          235,
+          236,
+          237,
+          238,
+          239,
+          240,
+          241,
+          596,
+          605,
+          618,
+          621,
+          622,
+          627,
+          628,
+          629,
+          630,
+          631,
+          637,
+          648,
+          652,
+          653,
+          657,
+          706,
+          762,
+          764,
+          797,
+          798,
+          828,
+          924,
+          925,
+          929,
+          930,
+          931,
+          933,
+          934,
+          935,
+          938,
+          939,
+          940,
+          941
+        ]
+      }
+    },
+    {
+      "field": "databaseinstance",
+      "column": "DbInstance",
+      "decided": "2026-09-24",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
           924
+        ]
+      }
+    },
+    {
+      "field": "message",
+      "column": "message",
+      "decided": "2026-09-24",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          924
+        ]
+      }
+    },
+    {
+      "field": "oktadomain",
+      "column": "okta_domain",
+      "decided": "2026-09-24",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          815
+        ]
+      }
+    },
+    {
+      "field": "severity",
+      "column": "severity",
+      "decided": "2026-09-24",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          815
+        ]
+      }
+    },
+    {
+      "field": "actor_effective_username",
+      "column": "actor_username",
+      "decided": "2026-09-24",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          52,
+          110,
+          112,
+          167,
+          177,
+          178,
+          180,
+          614,
+          617,
+          625,
+          633,
+          639,
+          640,
+          642,
+          646,
+          651,
+          654,
+          655,
+          673,
+          683,
+          684,
+          685,
+          686,
+          687,
+          688,
+          689,
+          691,
+          692,
+          693,
+          694,
+          696,
+          697,
+          698,
+          699,
+          700,
+          701,
+          702,
+          703,
+          710,
+          711,
+          712,
+          713,
+          714,
+          715,
+          716,
+          717,
+          718,
+          731,
+          732,
+          734,
+          735,
+          742,
+          748,
+          749,
+          750
+        ]
+      }
+    },
+    {
+      "field": "agent_hostname",
+      "column": "agent_hostname",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          110,
+          640,
+          654,
+          655,
+          673,
+          692,
+          694,
+          701,
+          712,
+          713
+        ]
+      }
+    },
+    {
+      "field": "action_local_ip",
+      "column": "action_local_ip",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          110,
+          640,
+          654,
+          655
+        ]
+      }
+    },
+    {
+      "field": "action_remote_ip",
+      "column": "action_remote_ip",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          110,
+          640,
+          654,
+          655
+        ]
+      }
+    },
+    {
+      "field": "agent_ip_addresses",
+      "column": "agent_ip_addresses",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          640,
+          654
+        ]
+      }
+    },
+    {
+      "field": "actor_process_image_name",
+      "column": "actor_process_image_name",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          640
+        ]
+      }
+    },
+    {
+      "field": "action_external_hostname",
+      "column": "action_external_hostname",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          640,
+          654,
+          655
+        ]
+      }
+    },
+    {
+      "field": "action_process_image_command_line",
+      "column": "action_process_image_command_line",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          654
+        ]
+      }
+    },
+    {
+      "field": "action_local_ip",
+      "column": "agent_ip_addresses",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          673,
+          692,
+          694,
+          701,
+          712,
+          713
+        ]
+      }
+    },
+    {
+      "field": "action_remote_ip",
+      "column": "dst_ip",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          220
+        ]
+      }
+    },
+    {
+      "field": "action_remote_ip",
+      "column": "destinationIP",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          124,
+          151
+        ]
+      }
+    },
+    {
+      "field": "action_external_hostname",
+      "column": "destinationHost",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          151
+        ]
+      }
+    },
+    {
+      "field": "action_remote_ip",
+      "column": "ip_address",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          126,
+          129
+        ]
+      }
+    },
+    {
+      "field": "action_external_hostname",
+      "column": "destinationHostname",
+      "decided": "2026-09-25",
+      "reason": "csv",
+      "rules": {
+        "xsiam_dev": [
+          124,
+          129
         ]
       }
     }
