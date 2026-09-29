@@ -1,0 +1,143 @@
+# ASM issues for a watchlist of attack surface rule ids.
+#
+#   python scripts/run_report.py reports/asm_watched_rules.yaml --html --pdf
+#   python scripts/build_xsiam_dashboard.py reports/asm_watched_rules.yaml --force
+#
+# Edit ONE thing: params.rule_ids. Every panel reads it as $rule_ids, and so
+# does the native dashboard built from this file. A rule id is the CamelCase
+# form of the rule name (Rules → Attack Surface Rules shows it; `python -m asm
+# rules --out` exports the catalogue with ids): "VPN Device" is VpnDevice.
+#
+# The seed list is VpnDevice plus every High-priority rule that raised an
+# issue on this tenant in the last year (2026-09-25). Replace it with yours.
+#
+# alert_source is an enum: `= ENUM.ASM`, never `= "ASM"` (that returns nothing,
+# silently). Alerts before 2026-01 carry no rule_id at all, so the name-prefix
+# panel at the end catches the same issue types in that older history.
+name: ASM watched rules
+description: >-
+  Issues raised by a chosen set of attack surface rules — what is open, how old
+  it is, where it is, and how the volume moves — with the rule ids checked
+  against the catalogue so a typo shows up as "(not in the catalogue)".
+minutes: 525600          # 365 days unless a panel says otherwise
+limit: 500
+
+params:
+  rule_ids:
+    - VpnDevice
+    - VpnServicesOnCiscoASAFTD
+    - F5BigIpDeviceLeakingInformation
+    - InsecureApacheWebServer
+    - InsecureNginxWebServer
+    - MaliciousDomainTakeoverGamblingSites
+    - WordPressAdminPage
+    - NetworkingAndSecurityInfrastructure
+    - SnmpServer
+  # Issue-type names as they appear at the front of an alert name, for alerts
+  # that predate rule_id (see the last panel). Keep in step with rule_ids.
+  name_prefixes:
+    - VPN Device
+    - VPN Services on Cisco ASA/FTD
+    - F5 BigIP Device Leaking Information
+    - Insecure Apache Web Server
+    - Insecure NGINX Web Server
+    - WordPress Admin Page
+    - SNMP Server
+
+panels:
+  - id: watched_rules
+    title: The watchlist against the rule catalogue
+    api: attack_surface_rules_watched
+    note: Name, priority and on/off state for each id in params.rule_ids. An id that is not in the catalogue can never fire.
+
+  - id: watched_open
+    title: Open issues by watched rule (365 d)
+    note: Open = resolution_status without RESOLVED.
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter rule_id in ($rule_ids)
+      | filter resolution_status not contains "RESOLVED"
+      | comp count() as open_issues, min(_time) as oldest, max(_time) as newest by rule_id, severity
+      | sort desc open_issues
+    epoch_ms: [oldest, newest]
+
+  - id: watched_by_status
+    title: All issues by watched rule and status (365 d)
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter rule_id in ($rule_ids)
+      | comp count() as issues, count_distinct(incident_id) as incidents by rule_id, severity, resolution_status
+      | sort desc issues
+
+  - id: watched_weekly
+    title: New issues per week for the watched rules (180 d)
+    minutes: 259200
+    view: line
+    epoch_ms: [_time]
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter rule_id in ($rule_ids)
+      | bin _time span = 7d
+      | comp count() as issues by _time, rule_id
+      | sort asc _time
+
+  - id: watched_hosts
+    title: Hosts with open issues from the watched rules (365 d)
+    note: Host parsed from the alert name ("<issue> at <host:port>").
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter rule_id in ($rule_ids)
+      | filter resolution_status not contains "RESOLVED"
+      | alter host = coalesce(arrayindex(split(alert_name, " at "), 1), "(no host in name)")
+      | comp count() as open_issues, count_distinct(rule_id) as rules by host
+      | sort desc open_issues
+      | limit 100
+
+  - id: watched_issues
+    title: The issues themselves — watched rules, newest first (365 d)
+    view: table
+    limit: 500
+    epoch_ms: [_time]
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter rule_id in ($rule_ids)
+      | fields _time, alert_id, rule_id, severity, resolution_status, alert_name, incident_id
+      | sort desc _time
+
+  - id: watched_aging
+    title: Open issues from the watched rules by age (365 d)
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter rule_id in ($rule_ids)
+      | filter resolution_status not contains "RESOLVED"
+      | alter age_days = timestamp_diff(current_time(), _time, "DAY")
+      | alter age_bucket = if(age_days <= 7, "0-7 d", age_days <= 30, "8-30 d", age_days <= 90, "31-90 d", "90+ d")
+      | comp count() as open_issues by age_bucket, rule_id
+      | sort asc age_bucket, desc open_issues
+
+  - id: watched_no_rule_id
+    title: Older issues without a rule_id whose name starts like a watched rule (365 d)
+    note: >-
+      rule_id only exists from January 2026. This catches the same issue types in
+      the older history by the issue type at the front of the alert name, for the
+      rule names spelled in params.name_prefixes.
+    view: table
+    query: |
+      dataset = alerts
+      | filter alert_source = ENUM.ASM
+      | filter rule_id = null or rule_id = ""
+      | alter issue_type = arrayindex(split(alert_name, " at "), 0)
+      | filter issue_type in ($name_prefixes)
+      | comp count() as issues, min(_time) as first_seen, max(_time) as last_seen by issue_type, severity, resolution_status
+      | sort desc issues
+    epoch_ms: [first_seen, last_seen]

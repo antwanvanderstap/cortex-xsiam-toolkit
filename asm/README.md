@@ -56,6 +56,61 @@ exactly on its own limit now says so rather than reading as a complete total.
 
 ---
 
+## The report and the dashboard
+
+[`../reports/asm_attack_surface.yaml`](../reports/asm_attack_surface.yaml) puts
+both halves on one page — rule posture from the API, findings from XQL, plus the
+`external_services` and `asset_inventory` datasets ASM feeds:
+
+```bash
+make asm-report                 # HTML to ~/xsiam/output, ~2.7 quota units
+make dashboard REPORT=reports/asm_attack_surface.yaml ARGS=--force   # native XSIAM content
+```
+
+The seven `api:` panels (rule posture, High-priority rules Off, the attack
+surface test catalogue by severity, tests switched off, tests that confirmed a
+service, testing coverage of the estate, services with a confirmed CVE) only
+exist in the HTML; the native dashboard carries the 22 XQL panels.
+
+### A watchlist of rules
+
+[`../reports/asm_watched_rules.yaml`](../reports/asm_watched_rules.yaml) shows
+the issues for a chosen set of rule ids — open, by status, by host, by age, per
+week, plus the issues themselves — and checks each id against the catalogue so
+a typo reads "(not in the catalogue)" instead of matching nothing. The list is
+`params.rule_ids`, written once; the rule id is the CamelCase of the rule name
+(`VPN Device` → `VpnDevice`), which `python -m asm rules --out` exports.
+
+```bash
+make asm-watch                                      # HTML + PDF
+make dashboard REPORT=reports/asm_watched_rules.yaml ARGS=--force
+```
+
+## `tests` — Attack Surface Testing
+
+Attack Surface Testing (Rules → Vulnerability Testing in the console) runs benign
+exploits against directly-discovered services to *confirm* a CVE rather than
+infer it from a banner. It is REST only — no dataset carries it:
+
+| | Endpoint | Fields |
+|---|---|---|
+| The catalogue | `/public_api/v1/assets/get_vulnerability_tests/` | name, `vulnerability_ids`, `severity_score`, `epss_score`, `status` ENABLED/DISABLED, `count_vulnerable_services`, `intrusive_level` |
+| Per-service results | `/public_api/v1/assets/get_external_services/` | `vulnerability_test_status`, `vulnerability_test_results`, `confirmed_vulnerable_cve_ids`, `confirmed_not_vulnerable_cve_ids` |
+
+The `external_services` XQL dataset has the *inferred* CVEs (`asm_cves`,
+`asm_va_score`), which is a different claim, and the report shows both side by
+side for that reason.
+
+Both endpoints cap a page at 500 and have no unique sort field, so consecutive
+pages overlap on ties (measured: 459 test records for 432 tests; 5,754 service
+records for 5,060 services). [`tests.py`](tests.py) fetches the catalogue in one
+page and asserts distinct ids, and pulls services by bisecting `first_observed`
+windows until each fits in one page — no page boundary, no overlap.
+
+Testing only runs after someone accepts the EULA and selects targets under
+Rules → Vulnerability Testing. Until then every service reads `not tested`,
+which the coverage panel shows rather than hides.
+
 ## `rules` — the configuration
 
 ```bash
@@ -192,6 +247,7 @@ and the cost accounting.
 |---|---|
 | [`rules.py`](rules.py) | the rule catalogue: paged fetch, summary, snapshot diff |
 | [`alerts.py`](alerts.py) | XQL query builders, the ASM filter, the rule join |
+| [`tests.py`](tests.py) | Attack Surface Testing: the test catalogue and per-service results, REST only |
 | [`output.py`](output.py) | where output may land, and the permissions it lands with |
 | [`cli.py`](cli.py) | argument parsing, text rendering, exit codes |
 | [`test_asm.py`](test_asm.py) | offline tests — no tenant, no key, nothing skipped |

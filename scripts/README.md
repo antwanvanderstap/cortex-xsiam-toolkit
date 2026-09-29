@@ -902,6 +902,29 @@ A panel is `id`, `title`, `query`, plus optional `note`, `minutes`, `limit`,
 `epoch_ms` (columns to render as timestamps) and `view`. **Adding a report is a
 new YAML file — no Python.**
 
+A report may carry `params`, a mapping substituted into every query as
+`$name`; a list becomes a quoted, comma-separated list, so a watchlist of rule
+ids is written once and read by every panel — and by the native dashboard,
+which applies the same substitution. An unknown `$name` fails at load time.
+[`../reports/asm_watched_rules.yaml`](../reports/asm_watched_rules.yaml) is
+the worked example: edit `params.rule_ids`, run, done (`make asm-watch`).
+
+A panel may instead carry `api: <name>` and no `query`: it is answered from a
+REST endpoint, costs no quota and has no window. The names are the keys of
+`API_PANELS` in `run_report.py`; today they read the Attack Surface Management
+rule configuration (`attack_surface_rules`, `attack_surface_rules_high_off`,
+`attack_surface_rules_watched`, which checks `params.rule_ids` against the catalogue) and
+the Attack Surface Testing catalogue and results (`attack_surface_tests`,
+`attack_surface_tests_disabled`, `attack_surface_tests_vulnerable`,
+`attack_surface_test_coverage`, `attack_surface_test_confirmed`), none of which
+a dataset carries. The coverage and confirmed panels pull every external service
+(a few dozen REST calls, 2–4 minutes); the pull is cached for the run. `build_xsiam_dashboard.py` skips them, since a native
+widget can only run XQL.
+
+The shipped example is [`../reports/asm_attack_surface.yaml`](../reports/asm_attack_surface.yaml):
+29 panels over ASM rules, attack surface tests, ASM alerts, `external_services`
+and `asset_inventory`, about 2.7 quota units per run (`make asm-report`).
+
 | `run_report.py` | Description |
 |---|---|
 | `--panel ID` | Run one panel, for iterating without paying for the rest. |
@@ -909,6 +932,7 @@ new YAML file — no Python.**
 | `--max-rows N` | Rows printed per panel (default 25). `--html` always keeps every row. |
 | `--max-panels N` | Refuse a report bigger than this; every panel spends quota. |
 | `--html` / `--out DIR` | Write a self-contained page; default `~/xsiam/output`. |
+| `--pdf` | Also print that page to PDF, through headless Chrome (macOS app or `google-chrome`/`chromium` on PATH). Wide tables wrap on paper; the query blocks are omitted. |
 
 `minutes` has no default on purpose. The window is what a query costs, so a
 panel that has not set one is an error rather than a surprise bill. Each run
