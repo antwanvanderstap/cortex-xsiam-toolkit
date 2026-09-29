@@ -242,6 +242,14 @@ tools:
     call: make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/pb.pdf"
     warn: Reads playbook_runs, playbook_tasks and alerts by XQL (a little quota). Outputs hold alert and rule names and are refused inside the repository.
 
+  - id: trace_case.py
+    script: scripts/trace_case.py
+    group: Rules and datasets
+    radius: quota
+    purpose: Why a XSIAM case never became a XSOAR incident — its issues, the playbooks that ran on them, the star claim, each XDR fetch instance's window, the pre-process rules that drop it, and a verdict; one case, or a sweep of every undelivered case.
+    call: make trace-case ARGS="--case 475718"
+    warn: Reads XSIAM (a little quota by XQL) and XSOAR (fetch instances, pre-process rules, incidents); writes to neither. --csv holds case names and is refused inside the repository.
+
   - id: audit_field_consumers.py
     script: scripts/audit_field_consumers.py
     group: Rules and datasets

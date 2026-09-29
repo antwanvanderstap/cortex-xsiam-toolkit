@@ -25,6 +25,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`audit_correlation_mappings.py`](audit_correlation_mappings.py) | Find alert-field mappings correlation rules are missing; propose them from the tenant's own convention, never a query change; export a CSV for review and check it on the way back | Tenant (read, no quota); offline with `--from-file`; `--csv` writes outside the repo |
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
+| [`trace_case.py`](trace_case.py) | Why a XSIAM case never became a XSOAR incident: the playbooks on its issues, the star, each XDR fetch instance's window, the pre-process rules that drop it, and a verdict; one case or `--sweep` | Tenants (read XSIAM with **a little quota**, and XSOAR); `--csv` writes outside the repo |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`audit_field_demand.py`](audit_field_demand.py) | Which alert fields the playbooks that ran on each rule's issues read, over a window, and whether the rule maps them; the mandatory list is the floor, this is the demand. A review CSV in the mapping audit's shape | Tenant (read, **a little quota**) |
 | [`copy_issue.py`](copy_issue.py) | Recreate an issue from one tenant on another through the create-issue route; custom fields translated to the target's names, everything left behind named, the copy verified | Two tenants: read one, **write the other with `--commit`** (dry run by default) |
@@ -613,6 +614,42 @@ Datasets read: `playbook_runs`, `playbook_tasks`, `alerts`, by XQL (a week
 costs well under one unit of quota).
 
 ---
+
+
+## `trace_case.py`
+
+Why did a XSIAM case not become a XSOAR incident? A case reaches XSOAR when a
+playbook stars it, an XDR fetch instance is looking, its status is one the
+instance fetches, and no pre-process rule drops it. This checks each of those
+for one case, or for every undelivered case over a window, and gives a verdict.
+
+```bash
+make trace-case ARGS="--case 475718"                          # one case, end to end
+make trace-case ARGS="--sweep --days 7"                       # every undelivered case
+make trace-case ARGS="--sweep --csv ~/xsiam/output/undelivered.csv"
+```
+
+| Verdict | Meaning |
+|---|---|
+| `outside_window` | Starred later after creation than any instance looks back (`starred_incidents_fetch_window` counts from the case's **creation**), or dropped by the instances that do. Happens when a case-worthy issue joins an older case. |
+| `status` | An instance could have fetched it, but the case was resolved before the next fetch. |
+| `dropped` | Every instance that could fetch it drops it by a pre-process rule (test alerts, sources kept out of an instance). Usually deliberate. |
+| `should_have` | In window, open, nothing drops it, and it was not fetched: look at that instance's fetch errors and backlog (`max_fetch`). |
+| `playbook_failed` | Not starred; a playbook on its issues ended failed or waiting before the star step. |
+| `closed_by_playbook` | Not starred; a task closed the investigation (`closeInvestigation`), leaving the star path waiting. |
+| `not_starred` | Not starred; every playbook completed and none stars (by design for issue types handled on XSIAM alone). |
+| `pending` / `unclear` / `delivered` | Starred minutes ago; a rule or star time the trace cannot evaluate; XSOAR has it. |
+
+- **The star time is the ledger's.** The star path records a `Star` claim for
+  `INCIDENT-<id>` in `actionledger` with the time; a case starred by hand has
+  none, and its window check reads "unknown".
+- **The claiming issue may have moved.** An issue can be regrouped into another
+  case after it starred this one; the trace says where it went.
+- **Rules are evaluated for the fields the fetch sets** (name, alertname,
+  alertsource, sourceInstance, sourceBrand, type); any other field reads empty,
+  as on XSOAR. A condition on a list or another field is "cannot tell".
+- **`--xsoar-profile`** (default `xsoar-prod`) is the XSOAR side; `--profile`
+  the XSIAM side.
 
 ## `audit_field_demand.py`
 
