@@ -436,6 +436,14 @@ tools:
     purpose: "Attack Surface Management from the API: the rule configuration, and the alerts those rules raised."
     call: make asm-alerts ARGS="--days 30 --trend"
 
+  - id: asm_pages.py
+    script: scripts/asm_pages.py
+    group: Querying the tenant
+    radius: quota
+    purpose: Two standalone HTML pages — ASM rule categories against ATT&CK techniques, XSIAM content and a proposed workflow per category; and which assets on ASM alerts have an owning team in the CMDB, with a fallback team for those that don't.
+    call: make asm-pages ARGS="--out-dir ~/Downloads"
+    warn: About 12–15 quota units for both pages over 90 days, most of it the CMDB relationship join. Writes to neither tenant. The pages and CSV name tenant hosts and are refused inside the repository. Workflows and techniques are authored in config/asm_categories.yaml and config/asm_techniques.yaml.
+
   - id: xql_creator
     module: xql_creator.agent
     group: Offline analysis

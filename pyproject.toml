@@ -56,6 +56,10 @@ ignore = []
 # what the operator sees when one fires. `RefusedError` reads as a failure to
 # refuse.
 "scripts/update_correlation.py" = ["N818"]
+# The two ASM pages are HTML written inline: one line of markup per element.
+# Wrapping the markup to 100 columns splits tags mid-attribute, which is harder
+# to review than a long line.
+"scripts/asm_pages.py" = ["E501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

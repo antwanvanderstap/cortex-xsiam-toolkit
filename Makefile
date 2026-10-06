@@ -131,6 +131,9 @@ asm-report: ## ASM posture report (rules, tests, issues, services, assets) to HT
 asm-watch: ## ASM issues for the rule ids in reports/asm_watched_rules.yaml (params.rule_ids), HTML + PDF
 	$(PY) scripts/run_report.py reports/asm_watched_rules.yaml --html --pdf $(ARGS)
 
+asm-pages: ## ASM ATT&CK coverage + ownership-gaps pages as standalone HTML (~15 quota units): make asm-pages ARGS="--out-dir ~/Downloads"
+	$(PY) scripts/asm_pages.py $(ARGS)
+
 pytest: ## Run the local unit tests
 	$(VENV)/bin/pytest -q
 

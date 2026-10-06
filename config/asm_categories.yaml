@@ -1,0 +1,675 @@
+# ASM rule categories: the authored half of `make asm-pages`.
+#
+# scripts/asm_pages.py reads this file for everything a tenant cannot tell it —
+# which rules make up a category (by the rule *name* in the IR table; resolved to
+# an ASM rule id through the attack-surface rule catalogue at run time, `id:`
+# pins the three names the catalogue does not carry), the ATT&CK techniques
+# (ids in config/asm_techniques.yaml), the proposed owner and
+# workflow, and the fallback team for an asset the CMDB has no owner for.
+# Alert counts, closures, ownership and providers are read live; nothing here is
+# a number.
+#
+# step state: auto = runs on PROD today, approve = runs after an analyst
+# approves, manual = a person does it, add = needs an integration PROD lacks.
+# fallback: network: true routes by hosting provider (network_fallback below);
+# otherwise `default` names the team.
+as_of: '2026-10-06'
+network_fallback:
+  On Prem: NOC
+  cloud: CNS
+  other: CAEM (triage)
+  cloud_providers:
+  - Amazon Web Services
+  - Google
+  - Microsoft Azure
+  - Oracle
+  - Linode
+  - OVH
+categories:
+- name: Dangling DNS / subdomain takeover
+  tier: P1 if takeover confirmed, else P2
+  rules:
+  - Malicious Domain Takeover - Gambling Sites
+  - CNAME Record Points To Non-Existing Resource
+  - Unclaimed Google App Engine Services
+  - Wildcard DNS Record
+  techniques:
+  - T1584.001
+  - T1566
+  - T1539
+  - T1189
+  watch_rules:
+  - MaliciousDomainTakeoverGamblingSites
+  fallback:
+    default: DNS zone owner (Infoblox; confirm)
+  main_gap: No DNS-provider integration, so deleting or repointing the record is manual.
+  owner: CAEM (triage)
+  also_involved:
+  - 'DNS zone owner: NOC or CNS (confirm)'
+  - CTR and ThreatIntel if a takeover is confirmed
+  steps:
+  - phase: Enrich
+    action: Resolve the record and CNAME target, screenshot the page, Whois, ASM service and owner
+    state: auto
+  - phase: Decide
+    action: Target unclaimed, or already serving third-party content? The second case is a takeover
+    state: auto
+  - phase: Route
+    action: ServiceNow ticket to the zone owner's assignment group; a takeover opens a P1 for CTR
+    state: auto
+  - phase: Contain
+    action: Block the hostname for internal users (Zscaler, EDL-B-DOMAIN)
+    state: approve
+  - phase: Remediate
+    action: Delete or repoint the DNS record
+    state: add
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L3
+  additions:
+  - DNS-provider integration for the zone host (Route 53, Azure DNS or Infoblox)
+  exceptions:
+  - 'Malicious Domain Takeover: skip the queue, P1 to CTR, block the hostname, brief Fraud / Brand Protection and
+    Comms (not in the team catalogue)'
+  - 'Wildcard DNS Record: configuration review ticket, no urgency'
+- name: Remote-access & perimeter devices
+  tier: P2 (P1 with a KEV advisory)
+  rules:
+  - VPN Device
+  - Palo Alto Networks GlobalProtect
+  - PAN-OS Device
+  - Cisco Adaptive Security Appliance (ASA)
+  - VPN Services on Cisco ASA and FTD
+  - Citrix Gateway
+  - F5 BIG-IP Platform
+  - F5 BIG-IP Access Policy Manager
+  - F5 BIG-IP Advanced Web Application Firewall
+  - IKEv1 Server
+  - Networking Infrastructure
+  - MikroTik Router
+  - Ingress Nginx Controller for Kubernetes
+  - Co-Located Ingress Nginx Controller for Kubernetes
+  - Co-Located OpenVPN Server
+  techniques:
+  - T1133
+  - T1190
+  - T1078
+  - T1110.003
+  - T1110.002
+  - T1505.003
+  watch_rules: []
+  fallback:
+    network: true
+  main_gap: No firewall or appliance integration. Appliances have no XDR agent, and the IKEv1 fix is a manual device
+    change.
+  owner: NOC (device owner)
+  also_involved:
+  - CAEM (triage)
+  - CTR when a KEV applies or compromise indicators exist
+  steps:
+  - phase: Enrich
+    action: Version from ASM, CVE lookup, Tenable.io asset and vulnerabilities, CMDB owner
+    state: auto
+  - phase: Enrich
+    action: CISA KEV and EPSS status of each CVE
+    state: add
+  - phase: Hunt
+    action: XQL over VPN and auth logs for spraying and new admin sessions (only if those logs are onboarded)
+    state: auto
+  - phase: Route
+    action: Ticket to NOC; a KEV hit opens a P1 for CTR
+    state: auto
+  - phase: Contain
+    action: Block attacker source IPs on EDL-B-IP-KB
+    state: approve
+  - phase: Contain
+    action: Restrict the management interface on the device
+    state: add
+  - phase: Remediate
+    action: Patch or upgrade, run the vendor integrity checker, disable IKEv1
+    state: manual
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L3
+  additions:
+  - CISA KEV feed
+  - PAN-OS / Panorama integration
+  - Instances for the installed Cisco ASA and F5LTM integrations
+  exceptions:
+  - 'IKEv1 Server (70 alerts in 90 days): one configuration ticket per device, no hunt'
+  - 'PAN-OS Device / GlobalProtect (72 open): treat as an inventory baseline and alert again only when a KEV advisory
+    matches the version'
+  - 'Ingress Nginx for Kubernetes: route to CNS, enrich from Prisma Cloud Compute'
+- name: Known-vulnerable software versions
+  tier: P2 (P1 if pre-auth and on KEV)
+  rules:
+  - Insecure Apache Web Server
+  - Insecure NGINX Web Server
+  - Insecure Microsoft IIS Web Server
+  - Insecure OpenSSH
+  - RegreSSHion
+  - Insecure jQuery
+  - Insecure Python Application
+  techniques:
+  - T1190
+  - T1203
+  - T1189
+  - T1592.002
+  watch_rules: []
+  fallback:
+    default: AppSec
+  main_gap: No KEV or EPSS feed, and a WAF virtual patch cannot be pushed from a playbook.
+  owner: App owner (TLA assignment group)
+  also_involved:
+  - CAEM (triage)
+  - AppSec for client-side libraries
+  - CTR when a KEV applies and exploit evidence exists
+  steps:
+  - phase: Enrich
+    action: CVE lookup, Tenable.io authenticated package version (catches distro backports)
+    state: auto
+  - phase: Decide
+    action: 'Tenable shows a fixed package: close as false positive'
+    state: auto
+  - phase: Hunt
+    action: WAF logs (Akamai) and XDR process trees under the web server or sshd; Search Endpoint by CVE
+    state: auto
+  - phase: Route
+    action: Ticket to the app owner's assignment group
+    state: auto
+  - phase: Contain
+    action: Isolate the host if exploitation is found
+    state: approve
+  - phase: Contain
+    action: WAF virtual patch
+    state: add
+  - phase: Remediate
+    action: Upgrade the package or library, suppress version banners
+    state: manual
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L3
+  additions:
+  - CISA KEV feed
+  - Akamai WAF / network-list integration (today's Akamai instance only collects logs)
+  exceptions:
+  - 'RegreSSHion / Insecure OpenSSH: the Tenable check runs first, because Ubuntu backports fixes without changing
+    the banner'
+  - 'Insecure jQuery: route to AppSec at low priority'
+- name: Exposed administrative & remote-login services
+  tier: 'P2 (RDP/SMB/Telnet/SNMP/DB: P1-expedite)'
+  rules:
+  - SMB Server
+  - SNMP Server
+  - RDP Server
+  - WinRM Server
+  - Co-Located WinRM Server
+  - Co-Located Microsoft RPC (MSRPC)
+  - Co-Located Telnet Server
+  - Co-Located Postgres Server
+  - SSH Server
+  - OpenSSH
+  - Co-Located SSH Server
+  - WordPress Admin Page
+  techniques:
+  - T1133
+  - T1021.001
+  - T1021.002
+  - T1021.004
+  - T1021.006
+  - T1110
+  - T1602.001
+  - T1040
+  watch_rules:
+  - ColocatedTelnetServer
+  fallback:
+    network: true
+  main_gap: Closing the port is manual. Nothing tests SNMP community strings or disables Telnet.
+  owner: NOC (perimeter firewall)
+  also_involved:
+  - Server owner (TLA assignment group)
+  - CTR if an external login succeeded
+  steps:
+  - phase: Enrich
+    action: ASM service, CMDB owner, XDR endpoint record if the host has an agent
+    state: auto
+  - phase: Hunt
+    action: XQL for successful logins from external IPs since the service was first observed
+    state: auto
+  - phase: Decide
+    action: 'External login succeeded: open a CTR incident'
+    state: auto
+  - phase: Route
+    action: Ticket to NOC and the server owner
+    state: auto
+  - phase: Contain
+    action: Isolate the host, block source IPs, reset the credentials involved
+    state: approve
+  - phase: Contain
+    action: Close the port at the perimeter
+    state: add
+  - phase: Remediate
+    action: Disable the service or move it behind VPN
+    state: manual
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L3
+  level_with_additions: L3
+  additions:
+  - PAN-OS / Panorama integration (closes the exposure itself after approval)
+  exceptions:
+  - 'Telnet and SNMP: always P1-expedite; the SNMP community-string test is manual'
+  - 'WordPress Admin Page: route to AppSec and the app owner'
+- name: Internet-facing login & SSO portals
+  tier: P3
+  rules:
+  - Web Login
+  - Okta SSO
+  - MiniOrange SSO
+  techniques:
+  - T1078
+  - T1110.003
+  - T1110.004
+  - T1566
+  - T1556
+  watch_rules: []
+  fallback:
+    default: IAM
+  main_gap: Okta and MiniOrange accounts cannot be acted on from a playbook.
+  owner: IAM
+  also_involved:
+  - App owner for web logins
+  - CTR during an active attack
+  steps:
+  - phase: Enrich
+    action: Okta and Entra sign-in logs via XQL, ASM service, owner
+    state: auto
+  - phase: Decide
+    action: Is the portal sanctioned and is MFA enforced? Ask IAM
+    state: manual
+  - phase: Route
+    action: Ticket to IAM
+    state: auto
+  - phase: Close
+    action: 'Known, sanctioned portals: close as baseline; alert again only on new portals'
+    state: auto
+  - phase: Contain
+    action: Reset passwords and revoke sessions in AD / Entra ID
+    state: approve
+  - phase: Contain
+    action: The same actions for Okta accounts
+    state: add
+  level_today: L2
+  level_with_additions: L3
+  additions:
+  - Instance for the installed Okta v2 integration
+  exceptions:
+  - 'MiniOrange SSO: IAM decides whether this IdP is sanctioned; no integration exists for it'
+- name: Exposed mail services
+  tier: P2 for Exchange/OWA, P3 otherwise
+  rules:
+  - Microsoft Exchange Server
+  - Microsoft OWA Server
+  - SMTP Server
+  - Co-Located SMTP Server
+  - Co-Located POP3 Server
+  - Co-Located IMAP Server
+  techniques:
+  - T1190
+  - T1114.002
+  - T1110.003
+  - T1505.003
+  - T1071.003
+  watch_rules: []
+  fallback:
+    network: true
+  main_gap: No configured integration reaches on-prem Exchange/OWA.
+  owner: 'Messaging platform owner: EUT (confirm)'
+  also_involved:
+  - CTR for an Exchange KEV or web-shell finding
+  steps:
+  - phase: Enrich
+    action: Exchange build from ASM, CVE lookup
+    state: auto
+  - phase: Hunt
+    action: Web-shell hunt on Exchange servers through XDR; IIS logs via XQL if collected
+    state: auto
+  - phase: Route
+    action: Ticket to the messaging owner
+    state: auto
+  - phase: Contain
+    action: Isolate an Exchange server with compromise indicators
+    state: approve
+  - phase: Contain
+    action: Restrict OWA/ECP to VPN, block POP3/IMAP at the edge
+    state: add
+  - phase: Remediate
+    action: Apply CU/SU, disable legacy auth
+    state: manual
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L3
+  additions:
+  - PAN-OS / Panorama integration
+  exceptions:
+  - 'Co-Located SMTP Server (19 alerts): mostly expected relays; baseline per host and test for open relay by hand'
+- name: Information disclosure & non-production exposure
+  tier: P2 for dev/test, P3 otherwise
+  rules:
+  - F5 BigIP Device Leaking Information
+  - Internal IP Address
+  - Exposed Directory Listing
+  - Development Environment
+  - 2xx Development Environment
+  techniques:
+  - T1590.005
+  - T1592
+  - T1595.003
+  - T1213
+  - T1190
+  watch_rules: []
+  fallback:
+    default: AppSec
+  main_gap: F5 leaking-information alerts are closed, not remediated. No hunt for web path enumeration.
+  owner: App owner (TLA assignment group)
+  also_involved:
+  - AppSec
+  - Information Protection if real customer data or secrets are exposed
+  - NOC for F5 and internal-IP findings
+  steps:
+  - phase: Enrich
+    action: Classify dev/test (InferWhetherServiceIsDev), screenshot, ASM service and owner
+    state: auto
+  - phase: Decide
+    action: Does it expose real customer data or secrets? Ask the owner
+    state: manual
+  - phase: Route
+    action: Ticket to the app owner; escalate to P1 with Information Protection on real data
+    state: auto
+  - phase: Contain
+    action: Put behind VPN or allow-list, disable directory indexing
+    state: manual
+  - phase: Remediate
+    action: Remove files, rotate exposed secrets, encrypt F5 persistence cookies
+    state: manual
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L2
+  additions: []
+  exceptions:
+  - 'F5 BigIP Device Leaking Information: change the existing Key - CDA playbook from close to route-to-NOC'
+  - 'Internal IP Address: route to NOC'
+- name: Exposed amplification-capable network services
+  tier: P3
+  rules:
+  - DNS Open Resolver
+  - Dnsmasq
+  - NTP Server
+  - Co-Located NTP Server
+  techniques:
+  - T1498.002
+  - T1590.002
+  watch_rules: []
+  fallback:
+    network: true
+  main_gap: No content for this category. Testing and the ACL change are manual.
+  owner: NOC
+  also_involved: []
+  steps:
+  - phase: Enrich
+    action: ASM service and owner
+    state: auto
+  - phase: Decide
+    action: Test open recursion and NTP monlist (a small script could do this)
+    state: manual
+  - phase: Route
+    action: Ticket to NOC
+    state: auto
+  - phase: Contain
+    action: Restrict recursion and NTP queries to internal ranges
+    state: add
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L3
+  additions:
+  - PAN-OS / Panorama integration
+  exceptions: []
+- name: Weak TLS & certificate configuration
+  tier: P3 (P2 for Unencrypted Login)
+  rules:
+  - Unencrypted Login
+  - SSL/TLS CBC Ciphers Enabled
+  - SSL/TLS Ciphers Vulnerable to SWEET32
+  - Insecure TLS
+  - Insecure TLS - Strict
+  - Self-Signed Certificate
+  - Wildcard Certificate
+  - Certificate with Long Expiration Time
+  techniques:
+  - T1557
+  - T1040
+  - T1649
+  - T1056
+  watch_rules: []
+  fallback:
+    default: AppSec
+  main_gap: No certificate-manager or load-balancer integration. Scripts can only validate the problem.
+  owner: App or load-balancer owner (TLA assignment group)
+  also_involved:
+  - PKI owner for wildcard and self-signed certificates (confirm)
+  - IAM for Unencrypted Login credential resets
+  steps:
+  - phase: Enrich
+    action: Cipher and certificate checks (SSLVerifier, CertificateExtract, Cortex ASM - Certificate Enrichment)
+    state: auto
+  - phase: Route
+    action: One ticket per app, grouping its hosts
+    state: auto
+  - phase: Remediate
+    action: Apply the TLS baseline
+    state: manual
+  - phase: Remediate
+    action: Reissue self-signed and wildcard certificates
+    state: add
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L3
+  additions:
+  - Certificate lifecycle (CLM) integration, e.g. Venafi or DigiCert
+  exceptions:
+  - 'Unencrypted Login: P2, route to the app owner and reset any credentials used on the page (approval step, available
+    today)'
+- name: Certificate & domain expiry
+  tier: P3 (P2 customer-facing or domain within 14 days)
+  rules:
+  - Service Using Expired Certificate
+  - Expiring/Expired Certificate
+  - Certificate Expiring Within 7 Days
+  - Certificate Expiring Within 14 Days
+  - Certificate Expiring Within 60 Days
+  - Certificate Expiring Within 90 Days
+  - name: Expiring Domain
+    id: ExpiringDomain
+  techniques:
+  - T1583.001
+  - T1566
+  - T1557
+  watch_rules: []
+  fallback:
+    default: PKI / domain owner (confirm)
+  main_gap: Renewal and registry lock are manual at the registrar.
+  owner: Certificate owner (TLA assignment group)
+  also_involved:
+  - Domain portfolio owner (not in the team catalogue; confirm)
+  - ThreatIntel if a lapsed domain was re-registered
+  steps:
+  - phase: Enrich
+    action: Certificate details, Whois expiry and registrant
+    state: auto
+  - phase: Decide
+    action: Days to expiry sets priority; a registrant change on a lapsed domain means a third party holds it
+    state: auto
+  - phase: Route
+    action: One ticket per certificate that escalates through the 90/60/14/7-day alerts instead of one per alert
+    state: auto
+  - phase: Contain
+    action: Block a re-registered domain (Zscaler, EDL-B-DOMAIN, Proofpoint)
+    state: approve
+  - phase: Remediate
+    action: Renew the certificate or domain
+    state: manual
+  - phase: Remediate
+    action: Automated certificate renewal
+    state: add
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L4
+  additions:
+  - CLM / ACME integration for certificates
+  exceptions:
+  - 'Expiring Domain: registrar owner; many are defensive registrations that must not lapse'
+  - 'Expired or within 7 days on a customer-facing service: P2'
+- name: Web security headers & cookie flags
+  tier: P4 hygiene
+  rules:
+  - Missing Content-Security-Policy Header
+  - Missing X-Content-Type-Options Header
+  - Missing Strict-Transport-Security Header
+  - Missing X-Frame-Options Header
+  - name: Missing Public-Key-Pins Header
+    id: MissingPublicKeyPinsHeader
+  - name: Missing X-XSS-Protection Header
+    id: MissingXXssProtectionHeader
+  - Missing Cache-Control Header
+  - Set-Cookie Without Secure Attribute
+  techniques:
+  - T1189
+  - T1185
+  - T1539
+  - T1557
+  watch_rules: []
+  fallback:
+    default: AppSec
+  main_gap: Header and cookie fixes are app-owner changes. Content covers session revocation only.
+  owner: AppSec, routed in bulk to app owners
+  also_involved: []
+  steps:
+  - phase: Close
+    action: 'Missing Public-Key-Pins and X-XSS-Protection: close by policy as deprecated'
+    state: auto
+  - phase: Enrich
+    action: Group alerts by app and load balancer
+    state: auto
+  - phase: Route
+    action: One ticket per app per header policy, not per host
+    state: auto
+  - phase: Remediate
+    action: Set the header policy at the CDN, WAF or load balancer
+    state: manual
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L4 (deprecated headers) / L2
+  level_with_additions: L4 / L2
+  additions: []
+  exceptions:
+  - 'Set-Cookie Without Secure Attribute on an authenticated page: raise to P3'
+- name: Public cloud storage
+  tier: P2 if listable or sensitive
+  rules:
+  - Amazon Simple Storage Service (S3)
+  techniques:
+  - T1530
+  - T1580
+  watch_rules: []
+  fallback:
+    default: CNS
+  main_gap: The AWS and Prisma Cloud integrations the S3 playbooks call have no instance.
+  owner: CNS (cloud account owner)
+  also_involved:
+  - CTR if anonymous access is found in the logs
+  steps:
+  - phase: Enrich
+    action: ASM data only
+    state: auto
+  - phase: Enrich
+    action: Bucket policy, ACLs, Block Public Access, CloudTrail access
+    state: add
+  - phase: Route
+    action: Ticket to the cloud account owner
+    state: auto
+  - phase: Contain
+    action: Enable Block Public Access
+    state: add
+  - phase: Remediate
+    action: 'Unclaimed bucket: AWS - Unclaimed S3 Bucket Remediation'
+    state: add
+  - phase: Verify
+    action: ASM confirmation scan, close on pass
+    state: auto
+  level_today: L2
+  level_with_additions: L4
+  additions:
+  - Instances for the installed AWS - S3, AWS - IAM and AWS - CloudTrail integrations
+  exceptions: []
+- name: Technology inventory (informational)
+  tier: P4 informational
+  rules:
+  - Apache Web Server
+  - NGINX Web Server
+  - Microsoft IIS Web Server
+  - Java Application
+  - Node.js
+  - jQuery
+  - jQuery UI
+  - Google WebFramework Angular
+  - Microsoft ASP.NET Core
+  - CaddyServer Caddy
+  - Drupal Web Server
+  - Wordpress Server
+  - Adobe Experience Manager
+  - Telerik
+  - CKEditor
+  - Meta Pixel
+  techniques:
+  - T1592.002
+  watch_rules: []
+  fallback:
+    default: CAEM
+  main_gap: None. Covered as inventory.
+  owner: CAEM (asset inventory)
+  also_involved:
+  - AppSec for the watch list
+  - Information Protection for Meta Pixel on banking pages
+  steps:
+  - phase: Enrich
+    action: Tag the asset with its technology
+    state: auto
+  - phase: Close
+    action: Close as inventory
+    state: auto
+  - phase: Route
+    action: A new CVE for a watched stack (Telerik, Drupal, WordPress, AEM) routes to the app owner
+    state: auto
+  level_today: L4
+  level_with_additions: L4
+  additions: []
+  exceptions:
+  - 'Meta Pixel: privacy question, route to Information Protection'
