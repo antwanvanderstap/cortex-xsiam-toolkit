@@ -1,0 +1,872 @@
+# ATT&CK techniques behind the ASM rule categories, and the XSIAM PROD content
+# that covers each one: the technique half of `make asm-pages`.
+#
+# Authored from a PROD content inventory (playbooks, automations, integration
+# instances) taken on the date below; re-take it before trusting a row after
+# content or integrations change. `coverage` starts with Covered, Partial or Gap,
+# which sets the row's colour. Mitigations are ATT&CK's own list per technique.
+as_of: '2026-10-06'
+techniques:
+- id: T1584.001
+  technique: 'Compromise Infrastructure: Domains (subdomain takeover)'
+  tactic: Resource Development
+  categories:
+  - Dangling DNS / subdomain takeover
+  mitigations:
+  - M1056 Pre-compromise
+  playbooks:
+  - Cortex ASM - Domain Enrichment
+  - Domain Enrichment - Generic v2
+  - TIM - Process Domains With Whois
+  scripts:
+  - GetDomainDNSDetails
+  - CheckIfSubdomain
+  - HTTPListRedirects
+  - Key-CDA-NSLookup
+  integrations:
+  - Cortex Attack Surface Management
+  - Whois
+  - Rasterize (page screenshot as evidence)
+  - MemcycoPosa (spoofed-site detection)
+  not_configured: No DNS-provider integration installed (Route 53, Azure DNS, Infoblox)
+  coverage: Partial
+  note: Triage and evidence capture can be automated. Containment (delete or repoint the record) is manual because
+    no playbook can edit DNS.
+- id: T1566
+  technique: Phishing
+  tactic: Initial Access
+  categories:
+  - Dangling DNS
+  - Internet-facing login & SSO portals
+  - Certificate & domain expiry
+  mitigations:
+  - M1049 Antivirus/Antimalware
+  - M1047 Audit
+  - M1031 Network Intrusion Prevention
+  - M1021 Restrict Web-Based Content
+  - M1054 Software Configuration (SPF/DKIM/DMARC)
+  - M1017 User Training
+  playbooks:
+  - Phishing - Generic v3
+  - Phishing - Core v2
+  - Spear Phishing Investigation
+  - Phishing - Indicators Hunting
+  - Search And Delete Emails - Generic v2
+  - Block URL - Generic v2
+  - Block Domain - Generic v2
+  scripts:
+  - CheckEmailAuthenticity
+  - EmailDomainSquattingReputation
+  - CheckSenderDomainDistance
+  - URLReputation
+  - ResolveShortenedURL
+  integrations:
+  - MicrosoftGraphMail (ReportPhish, SOC)
+  - Proofpoint TAP v2
+  - Proofpoint Protection Server v2
+  - Proofpoint Cloud Threat Response
+  - MemcycoPosa
+  - Unit 42 Intelligence
+  - WildFire-v2
+  - vmray
+  - EDL (B-URL/B-DOMAIN)
+  - ZscalerZIdentity
+  not_configured: ''
+  coverage: Covered
+  note: Best-covered technique in PROD. No playbook connects an ASM takeover or look-alike finding to a phishing
+    hunt.
+- id: T1539
+  technique: Steal Web Session Cookie
+  tactic: Credential Access
+  categories:
+  - Dangling DNS
+  - Web security headers & cookie flags
+  mitigations:
+  - M1054 Software Configuration
+  - M1017 User Training
+  playbooks:
+  - Containment Plan - Clear User Sessions
+  - Cloud Token Theft Response
+  scripts:
+  - clear-user-session
+  integrations:
+  - Microsoft Graph User (msgraph-user-session-revoke)
+  - HPEArubaClearPass (session disconnect)
+  not_configured: Okta v2 (cannot revoke Okta sessions)
+  coverage: Partial
+  note: Can revoke Entra ID sessions. Cookie flags are an app-owner fix, and no content enforces them.
+- id: T1189
+  technique: Drive-by Compromise
+  tactic: Initial Access
+  categories:
+  - Dangling DNS
+  - Known-vulnerable software
+  - Web security headers
+  mitigations:
+  - M1048 Application Isolation and Sandboxing
+  - M1050 Exploit Protection
+  - M1021 Restrict Web-Based Content
+  - M1051 Update Software
+  playbooks:
+  - URL Enrichment - Generic v2
+  - Detonate URL - Generic v1.5
+  - Block URL - Generic v2
+  - Block Domain - Generic v2
+  scripts:
+  - URLReputation
+  - url-enrichment
+  integrations:
+  - WildFire-v2
+  - vmray
+  - Unit 42 Intelligence
+  - ZscalerZIdentity (denylist)
+  - EDL-B-URL-KB
+  - EDL-B-DOMAIN-KB
+  not_configured: ''
+  coverage: Partial
+  note: Protects users who browse to a bad site. Fixing KeyBank's own site content goes through the ASM owner notification.
+- id: T1133
+  technique: External Remote Services
+  tactic: Initial Access; Persistence
+  categories:
+  - Remote-access & perimeter devices
+  - Exposed administrative services
+  mitigations:
+  - M1042 Disable or Remove Feature
+  - M1035 Limit Access to Resource Over Network
+  - M1032 MFA
+  - M1030 Network Segmentation
+  playbooks:
+  - Cortex ASM - Detect Service
+  - Cortex ASM - Remediation
+  - Cortex ASM - Remediation Confirmation Scan
+  - Impossible Traveler - Enrichment
+  - Impossible Traveler Response
+  - A Successful login from TOR
+  scripts:
+  - Key-CDA-Firewall_Verdict
+  - IsIPInRanges
+  integrations:
+  - Cortex Attack Surface Management
+  - ServiceNow CMDB
+  - EDL-B-IP-KB
+  - Tor Exit Addresses Feed
+  not_configured: Cisco ASA; F5LTM (installed, no instance). No PAN-OS/Panorama integration installed.
+  coverage: Partial
+  note: Detection, owner notification and re-scan are automated. Playbooks cannot change appliance or firewall configuration;
+    the only enforcement point is the EDL block lists.
+- id: T1190
+  technique: Exploit Public-Facing Application
+  tactic: Initial Access
+  categories:
+  - Remote-access devices
+  - Known-vulnerable software
+  - Exposed mail services
+  - Information disclosure
+  mitigations:
+  - M1048 Application Isolation
+  - M1050 Exploit Protection
+  - M1030 Network Segmentation
+  - M1026 Privileged Account Management
+  - M1051 Update Software
+  - M1016 Vulnerability Scanning
+  playbooks:
+  - CVE Enrichment - Generic v2
+  - Search Endpoint by CVE - Generic
+  - Cortex ASM - Tenable.io Enrichment
+  - Tenable.io Scan
+  - Cortex EM - Exposure Issue
+  - Key - CDA - Tenable Compensating Controls
+  - CVE-2025-31324 (SAP NetWeaver)
+  - CVE-2025-49704/49706/53770/53771 (SharePoint ToolShell)
+  - CVE-2025-55182/66478 (React/Next.js)
+  - CVE-2025-59287 (WSUS)
+  scripts:
+  - cve-enrichment
+  - cveReputationV2
+  integrations:
+  - Tenable.io
+  - PaloAltoNetworks_PrismaCloudCompute (provides the cve command)
+  - Cortex Core - Platform (core-get-vulnerabilities)
+  - Unit 42 Feed
+  - Akamai WAF SIEM (WAF logs for the hunt)
+  - XQL Query Engine
+  not_configured: No CISA KEV or EPSS feed installed
+  coverage: Partial
+  note: CVE enrichment and authenticated version checks work. KEV/EPSS lookup is manual. Akamai is a log collector
+    only, so a WAF virtual patch cannot be pushed from a playbook.
+- id: T1078
+  technique: Valid Accounts
+  tactic: Initial Access; Persistence; Privilege Escalation; Defense Evasion
+  categories:
+  - Remote-access devices
+  - Internet-facing login & SSO portals
+  mitigations:
+  - M1036 Account Use Policies
+  - M1015 AD Configuration
+  - M1032 MFA
+  - M1027 Password Policies
+  - M1026 Privileged Account Management
+  - M1018 User Account Management
+  - M1017 User Training
+  playbooks:
+  - User Investigation - Generic
+  - Account Enrichment - Generic v2.1
+  - Identity Analytics - Alert Handling
+  - Impossible Traveler Response
+  - Containment Plan - Disable Account
+  - Block Account - Generic v2
+  - Eradication Plan - Reset Password
+  - Key - CDA - SSO Authentication by a Service Account Alerts
+  - Key - CDA - Interactive Login from Service Account ABIOC Alerts
+  scripts:
+  - disable-user
+  - DisableUserWrapper
+  - expire-password
+  - get-user-data
+  integrations:
+  - Active Directory Query v2
+  - Microsoft Graph User
+  - CyberArkISP
+  - CyberArkAIM v2
+  - Okta Event Collector (logs only)
+  not_configured: Okta v2; Okta IAM; SafeNet Trusted Access; CyberArkPAS
+  coverage: Covered (AD / Entra ID)
+  note: Okta accounts are visible in logs but cannot be disabled or reset from a playbook.
+- id: T1110.003
+  technique: Password Spraying
+  tactic: Credential Access
+  categories:
+  - Remote-access devices
+  - Internet-facing login & SSO portals
+  - Exposed mail services
+  mitigations:
+  - M1036 Account Use Policies
+  - M1032 MFA
+  - M1027 Password Policies
+  playbooks:
+  - External Login Password Spray
+  - SSO Password Spray
+  - Key - CDA - SSO Password Spray Threat Detected Alerts
+  - Key - CDA - Internal Login Password Spray
+  - Intense SSO failures with suspicious characteristics
+  - SIEM - Search for Failed logins
+  - Block IP - Generic v3
+  scripts:
+  - block-external-ip
+  integrations:
+  - Okta Event Collector
+  - Active Directory Query v2
+  - Microsoft Graph User
+  - EDL-B-IP-KB
+  - ZscalerZIdentity
+  - BruteForceBlocker Feed
+  - Blocklist_de Feed
+  not_configured: ''
+  coverage: Covered (SSO / IdP)
+  note: Spraying against the VPN portal is detected only if VPN logs reach XSIAM. This check did not confirm that.
+- id: T1110.002
+  technique: Password Cracking (IKEv1 aggressive-mode PSK)
+  tactic: Credential Access
+  categories:
+  - Remote-access & perimeter devices
+  mitigations:
+  - M1032 MFA
+  - M1027 Password Policies
+  playbooks:
+  - Cortex ASM - Remediation Guidance only
+  scripts: []
+  integrations:
+  - Cortex Attack Surface Management
+  not_configured: Cisco ASA (no instance); no PAN-OS integration
+  coverage: Gap
+  note: Cracking happens offline, so there is nothing to detect. The fix (disable IKEv1 / aggressive mode) is a
+    manual device change.
+- id: T1505.003
+  technique: Web Shell
+  tactic: Persistence
+  categories:
+  - Remote-access devices
+  - Known-vulnerable software
+  - Exposed mail services
+  mitigations:
+  - M1042 Disable or Remove Feature
+  - M1026 Privileged Account Management
+  playbooks:
+  - Endpoint Investigation Plan
+  - Get host forensics - Generic
+  - Command-Line Analysis
+  - Search and Compare Process Executions - Generic
+  - Isolate Endpoint - Generic V2
+  - Containment Plan - Quarantine File
+  - Eradication Plan - Delete File
+  - Retrieve File from Endpoint - Generic V3
+  - Detonate File - Generic
+  - Key - CDA - FIM Alert Processing
+  - Key - CDA - PCI-FIM Alerts
+  scripts:
+  - isolate-endpoint
+  - IsolationAssetWrapper
+  integrations:
+  - Cortex Core - IR (isolate, run-script, retrieve, quarantine)
+  - WildFire-v2
+  - vmray
+  - XQL Query Engine
+  not_configured: ''
+  coverage: Covered (agent hosts); Gap (appliances)
+  note: VPN, F5 and firewall appliances have no XDR agent, so the vendor integrity checker has to be run by hand.
+- id: T1203
+  technique: Exploitation for Client Execution
+  tactic: Execution
+  categories:
+  - Known-vulnerable software (jQuery)
+  mitigations:
+  - M1048 Application Isolation and Sandboxing
+  - M1050 Exploit Protection
+  - M1051 Update Software
+  playbooks:
+  - CVE Enrichment - Generic v2
+  - Search Endpoint by CVE - Generic
+  - Search And Block Software - Generic
+  - Local Analysis alert Investigation
+  - Key - CDA - Local Analysis Malware Alerts
+  scripts:
+  - cve-enrichment
+  integrations:
+  - Cortex Core - IR
+  - Cortex Core - Platform
+  - PaloAltoNetworks_PrismaCloudCompute
+  - Tenable.io
+  not_configured: ''
+  coverage: Partial
+  note: Content covers exploitation on endpoints. The ASM finding (an outdated JS library on a site) is an app-owner
+    upgrade.
+- id: T1592.002
+  technique: 'Gather Victim Host Information: Software'
+  tactic: Reconnaissance
+  categories:
+  - Known-vulnerable software
+  - Technology inventory
+  mitigations:
+  - M1056 Pre-compromise
+  playbooks:
+  - Cortex ASM - Detect Service
+  - Cortex ASM - Service Ownership
+  - Search Endpoint by CVE - Generic
+  scripts:
+  - GenerateASMReport
+  - RankServiceOwners
+  integrations:
+  - Cortex Attack Surface Management (asm-list-external-service)
+  - Tenable.io
+  - Cortex Core - Platform (core-search-assets)
+  not_configured: ''
+  coverage: Covered (inventory)
+  note: 'Pre-compromise: the defence is limiting what banners reveal. Content supports inventory and ownership,
+    not detection.'
+- id: T1021.001
+  technique: 'Remote Services: RDP'
+  tactic: Lateral Movement
+  categories:
+  - Exposed administrative services
+  mitigations:
+  - M1047 Audit
+  - M1042 Disable or Remove Feature
+  - M1035 Limit Access Over Network
+  - M1032 MFA
+  - M1030 Network Segmentation
+  - M1028 OS Configuration
+  - M1026 Privileged Account Management
+  - M1018 User Account Management
+  playbooks:
+  - Possible External RDP Brute-Force
+  - Possible External RDP Brute-Force - Set Verdict
+  - Key - CDA - RDP Alerts
+  - Containment Plan - Isolate Device
+  - Block IP - Generic v3
+  scripts:
+  - isolate-endpoint
+  - block-external-ip
+  integrations:
+  - Cortex Core - IR
+  - EDL-B-IP-KB
+  - XQL Query Engine
+  not_configured: ''
+  coverage: Covered
+  note: Closing the port at the perimeter is still manual.
+- id: T1021.002
+  technique: 'Remote Services: SMB/Windows Admin Shares'
+  tactic: Lateral Movement
+  categories:
+  - Exposed administrative services
+  mitigations:
+  - M1037 Filter Network Traffic
+  - M1035 Limit Access Over Network
+  - M1027 Password Policies
+  - M1026 Privileged Account Management
+  playbooks:
+  - Key - CDA - Abnormal SMB scanning activity to multiple hosts alert
+  - Containment Plan - Isolate Device
+  - Ransomware Enrich and Contain
+  scripts:
+  - isolate-endpoint
+  integrations:
+  - Cortex Core - IR
+  - XQL Query Engine
+  not_configured: ''
+  coverage: Partial
+  note: Detects and contains lateral movement. Cannot close the perimeter port.
+- id: T1021.004
+  technique: 'Remote Services: SSH'
+  tactic: Lateral Movement
+  categories:
+  - Exposed administrative services
+  mitigations:
+  - M1042 Disable or Remove Feature
+  - M1018 User Account Management
+  playbooks:
+  - Key - CDA - Unusual SSH Activity Alerts
+  - Isolate Endpoint - Generic V2
+  scripts:
+  - isolate-endpoint
+  integrations:
+  - Cortex Core - IR
+  - Tenable.io (confirms the real OpenSSH package for RegreSSHion)
+  not_configured: ''
+  coverage: Partial
+  note: ''
+- id: T1021.006
+  technique: 'Remote Services: Windows Remote Management'
+  tactic: Lateral Movement
+  categories:
+  - Exposed administrative services
+  mitigations:
+  - M1042 Disable or Remove Feature
+  - M1030 Network Segmentation
+  - M1026 Privileged Account Management
+  playbooks:
+  - Remote WMI Process Execution (WMI, the nearest match)
+  - Endpoint Investigation Plan
+  - Containment Plan - Isolate Device
+  scripts:
+  - isolate-endpoint
+  integrations:
+  - Cortex Core - IR
+  - XQL Query Engine
+  not_configured: ''
+  coverage: Partial
+  note: No WinRM-specific playbook exists.
+- id: T1110
+  technique: Brute Force
+  tactic: Credential Access
+  categories:
+  - Exposed administrative services
+  mitigations:
+  - M1036 Account Use Policies
+  - M1032 MFA
+  - M1027 Password Policies
+  - M1018 User Account Management
+  playbooks:
+  - SSO Brute Force
+  - Possible External RDP Brute-Force
+  - Excessive User Account Lockouts
+  - Key - CDA - NHID Lockout Alerting
+  - SIEM - Search for Failed logins
+  - Block IP - Generic v3
+  scripts:
+  - block-external-ip
+  integrations:
+  - Active Directory Query v2
+  - Microsoft Graph User
+  - EDL-B-IP-KB
+  - BruteForceBlocker Feed
+  not_configured: CyberArk Identity (so CyberArk - Brute Force_Investigation cannot run)
+  coverage: Covered
+  note: ''
+- id: T1602.001
+  technique: 'Data from Configuration Repository: SNMP (MIB Dump)'
+  tactic: Collection
+  categories:
+  - Exposed administrative services (SNMP)
+  mitigations:
+  - M1041 Encrypt Sensitive Information
+  - M1037 Filter Network Traffic
+  - M1031 Network Intrusion Prevention
+  - M1054 Software Configuration
+  - M1030 Network Segmentation
+  - M1051 Update Software
+  playbooks:
+  - None specific
+  scripts: []
+  integrations:
+  - Cortex Attack Surface Management
+  not_configured: No network-device integration
+  coverage: Gap
+  note: Nothing tests default community strings; that check is manual.
+- id: T1040
+  technique: Network Sniffing (Telnet / cleartext)
+  tactic: Credential Access; Discovery
+  categories:
+  - Exposed administrative services (Telnet)
+  - Weak TLS
+  mitigations:
+  - M1041 Encrypt Sensitive Information
+  - M1032 MFA
+  - M1030 Network Segmentation
+  playbooks:
+  - Eradication Plan - Reset Password
+  scripts:
+  - SSLVerifier
+  - URLSSLVerification
+  integrations:
+  - Active Directory Query v2
+  - Microsoft Graph User
+  not_configured: ''
+  coverage: Gap
+  note: Only TLS check scripts and password reset exist. Nothing disables Telnet.
+- id: T1110.004
+  technique: Credential Stuffing
+  tactic: Credential Access
+  categories:
+  - Internet-facing login & SSO portals
+  mitigations:
+  - M1036 Account Use Policies
+  - M1032 MFA
+  - M1027 Password Policies
+  playbooks:
+  - SSO Authentication With Suspicious Characteristics
+  - Intense SSO failures with suspicious characteristics
+  - Compromise Accounts - User rejected numerous SSO MFA attempts
+  - Eradication Plan - Reset Password
+  - Block IP - Generic v3
+  scripts:
+  - block-external-ip
+  integrations:
+  - Okta Event Collector
+  - Microsoft Graph User
+  - Active Directory Query v2
+  - EDL-B-IP-KB
+  - DShield Feed
+  - Tor Exit Addresses Feed
+  - MemcycoPosa
+  - Akamai WAF SIEM
+  not_configured: Okta v2
+  coverage: Covered (workforce IdP)
+  note: Logins on the customer-facing apps were not checked.
+- id: T1556
+  technique: Modify Authentication Process (rogue IdP)
+  tactic: Credential Access; Defense Evasion; Persistence
+  categories:
+  - Internet-facing login & SSO portals (MiniOrange SSO)
+  mitigations:
+  - M1047 Audit
+  - M1032 MFA
+  - M1026 Privileged Account Management
+  - M1018 User Account Management (also M1028, M1027, M1025, M1024, M1022)
+  playbooks:
+  - Suspicious Conditional Access operation for an identity
+  - Authentication method added to an Azure account
+  - MFA was disabled for an Azure identity
+  - Azure Temporary Access Pass (TAP) registered to an account
+  scripts: []
+  integrations:
+  - Microsoft Graph User (auth-method list/delete)
+  not_configured: MicrosoftGraphIdentityandAccess; Okta v2
+  coverage: Partial
+  note: Covers Entra ID only. There is no content or integration for MiniOrange.
+- id: T1114.002
+  technique: Remote Email Collection
+  tactic: Collection
+  categories:
+  - Exposed mail services
+  mitigations:
+  - M1047 Audit
+  - M1041 Encrypt Sensitive Information
+  - M1032 MFA
+  playbooks:
+  - Exchange User Mailbox Forwarding
+  - Exchange forwarding rule configured
+  scripts: []
+  integrations:
+  - MicrosoftGraphMail (msgraph-mail-list-rules / delete-rule)
+  - Microsoft Graph User
+  not_configured: MicrosoftPolicyAndComplianceAuditLog; no EWS integration for on-prem Exchange
+  coverage: Partial
+  note: Covers Exchange Online. The ASM finding is on-prem Exchange/OWA, which no configured integration reaches.
+- id: T1071.003
+  technique: 'Application Layer Protocol: Mail Protocols'
+  tactic: Command and Control
+  categories:
+  - Exposed mail services
+  mitigations:
+  - M1031 Network Intrusion Prevention
+  playbooks:
+  - None specific
+  scripts: []
+  integrations:
+  - Proofpoint Protection Server v2
+  - Proofpoint TAP v2
+  - XQL Query Engine (network-connection query)
+  not_configured: ''
+  coverage: Gap
+  note: Detection relies on NGFW/XDR analytics; no playbook handles this.
+- id: T1590.005
+  technique: 'Gather Victim Network Information: IP Addresses'
+  tactic: Reconnaissance
+  categories:
+  - Information disclosure (F5 persistence cookie, internal IP)
+  mitigations:
+  - M1056 Pre-compromise
+  playbooks:
+  - Key - CDA - F5 BigIP Device Leaking Information Alerts
+  - Cortex ASM - On Prem Enrichment
+  scripts:
+  - IsIPInRanges
+  - IPCalcCheckSubnetCollision
+  integrations:
+  - Cortex Attack Surface Management
+  not_configured: F5LTM (installed, no instance)
+  coverage: Gap
+  note: The F5 playbook only runs scanner tuning, tags the alert and closes it. It does not remediate. Cookie encryption
+    is manual.
+- id: T1592
+  technique: Gather Victim Host Information
+  tactic: Reconnaissance
+  categories:
+  - Information disclosure & non-production exposure
+  mitigations:
+  - M1056 Pre-compromise
+  playbooks:
+  - Cortex ASM - Detect Service
+  - Cortex ASM - Service Ownership
+  scripts:
+  - InferWhetherServiceIsDev
+  - RankServiceOwners
+  integrations:
+  - Cortex Attack Surface Management
+  - ServiceNow CMDB
+  not_configured: ''
+  coverage: Partial
+  note: Content identifies dev/test services and their owners. Restricting them is manual.
+- id: T1595.003
+  technique: 'Active Scanning: Wordlist Scanning'
+  tactic: Reconnaissance
+  categories:
+  - Information disclosure (directory listing)
+  mitigations:
+  - M1056 Pre-compromise
+  playbooks:
+  - Key - CDA - Suspicious port scan
+  - NGFW Scan (port scans, not path enumeration)
+  scripts: []
+  integrations:
+  - Akamai WAF SIEM (logs)
+  - XQL Query Engine
+  not_configured: ''
+  coverage: Gap
+  note: No playbook hunts for web path enumeration or downloads of exposed files.
+- id: T1213
+  technique: Data from Information Repositories
+  tactic: Collection
+  categories:
+  - Information disclosure & non-production exposure
+  mitigations:
+  - M1047 Audit
+  - M1018 User Account Management
+  - M1017 User Training
+  playbooks:
+  - Key - CDA - DLP Analytics Alerts
+  - Key - CDA - Massive File Activity over 500 MB Abnormal to Process Alerts
+  - Large Upload Alert
+  scripts:
+  - InferWhetherServiceIsDev
+  integrations:
+  - SaasSecurity
+  - XQL Query Engine
+  not_configured: ''
+  coverage: Partial
+  note: No secret-scanning integration exists for rotating exposed secrets.
+- id: T1498.002
+  technique: 'Network Denial of Service: Reflection Amplification'
+  tactic: Impact
+  categories:
+  - Exposed amplification-capable network services
+  mitigations:
+  - M1037 Filter Network Traffic
+  playbooks:
+  - None specific
+  scripts: []
+  integrations:
+  - Cortex Attack Surface Management
+  not_configured: No NetFlow or DDoS-provider integration
+  coverage: Gap
+  note: Testing open recursion and NTP monlist, and the ACL change, are manual.
+- id: T1590.002
+  technique: 'Gather Victim Network Information: DNS'
+  tactic: Reconnaissance
+  categories:
+  - Exposed amplification-capable network services
+  mitigations:
+  - M1056 Pre-compromise
+  playbooks:
+  - Domain Enrichment - Generic v2
+  scripts:
+  - GetDomainDNSDetails
+  - Key-CDA-NSLookup
+  integrations:
+  - Whois
+  - XQL Query Engine (xdr-xql-dns-query)
+  not_configured: ''
+  coverage: Partial
+  note: ''
+- id: T1557
+  technique: Adversary-in-the-Middle
+  tactic: Credential Access; Collection
+  categories:
+  - Weak TLS
+  - Certificate & domain expiry
+  - Web security headers (HSTS)
+  mitigations:
+  - M1042 Disable or Remove Feature
+  - M1041 Encrypt Sensitive Information
+  - M1037 Filter Network Traffic
+  - M1035 Limit Access Over Network
+  - M1031 Network Intrusion Prevention
+  - M1030 Network Segmentation
+  - M1017 User Training
+  playbooks:
+  - Cortex ASM - Certificate Enrichment
+  scripts:
+  - SSLVerifier
+  - URLSSLVerification
+  - CertificateExtract
+  - CertificateReputation
+  integrations:
+  - Cortex Attack Surface Management
+  - abuse.ch SSL Blacklist Feed
+  not_configured: No load-balancer or certificate-manager integration (F5LTM has no instance)
+  coverage: Partial
+  note: Content validates the problem. Fixing it (cipher baseline, HSTS) is manual.
+- id: T1649
+  technique: Steal or Forge Authentication Certificates (wildcard key reuse)
+  tactic: Credential Access
+  categories:
+  - Weak TLS & certificate configuration
+  mitigations:
+  - M1015 AD Configuration
+  - M1047 Audit
+  - M1042 Disable or Remove Feature
+  - M1026 Privileged Account Management
+  playbooks:
+  - Cortex ASM - Certificate Enrichment
+  scripts:
+  - CertificateExtract
+  integrations:
+  - Cortex Attack Surface Management
+  not_configured: No CLM/PKI integration installed (e.g. Venafi, DigiCert)
+  coverage: Gap
+  note: Hosts sharing a wildcard key can only be found from ASM certificate data, by hand.
+- id: T1056
+  technique: Input Capture (cleartext login)
+  tactic: Collection; Credential Access
+  categories:
+  - Weak TLS (Unencrypted Login)
+  mitigations:
+  - None listed by ATT&CK for the parent technique
+  - the source table uses M1041 Encrypt Sensitive Information and M1054 Software Configuration
+  playbooks:
+  - Eradication Plan - Reset Password
+  scripts:
+  - URLSSLVerification
+  integrations:
+  - Active Directory Query v2
+  - Microsoft Graph User
+  not_configured: ''
+  coverage: Partial
+  note: Can confirm cleartext posting and reset credentials. Forcing the HTTPS redirect is an app/LB change.
+- id: T1583.001
+  technique: 'Acquire Infrastructure: Domains (lapsed-domain re-registration)'
+  tactic: Resource Development
+  categories:
+  - Certificate & domain expiry
+  mitigations:
+  - M1056 Pre-compromise
+  playbooks:
+  - TIM - Process Domain Age With Whois
+  - TIM - Process Domain Registrant With Whois
+  - TIM - Process Domains With Whois
+  - Block Domain - Generic v2
+  scripts:
+  - EmailDomainSquattingReputation
+  - CheckSenderDomainDistance
+  integrations:
+  - Whois
+  - ZscalerZIdentity
+  - EDL-B-DOMAIN-KB
+  - Proofpoint Protection Server v2
+  - MemcycoPosa
+  not_configured: No registrar integration
+  coverage: Covered (detect / block)
+  note: Content detects and blocks a re-registered domain. Renewal and registry lock are done at the registrar,
+    by hand.
+- id: T1185
+  technique: Browser Session Hijacking
+  tactic: Collection
+  categories:
+  - Web security headers & cookie flags
+  mitigations:
+  - M1018 User Account Management
+  - M1017 User Training
+  playbooks:
+  - Containment Plan - Clear User Sessions
+  - Cloud Token Theft Response
+  scripts:
+  - clear-user-session
+  integrations:
+  - Microsoft Graph User
+  not_configured: Okta v2
+  coverage: Partial
+  note: ''
+- id: T1530
+  technique: Data from Cloud Storage
+  tactic: Collection
+  categories:
+  - Public cloud storage (S3)
+  mitigations:
+  - M1047 Audit
+  - M1041 Encrypt Sensitive Information
+  - M1037 Filter Network Traffic
+  - M1032 MFA
+  - M1022 Restrict File and Directory Permissions
+  - M1018 User Account Management
+  playbooks:
+  - Cortex ASM - AWS Enrichment
+  - AWS - Unclaimed S3 Bucket Validation
+  - AWS - Unclaimed S3 Bucket Remediation
+  - Cloud Data Exfiltration Response
+  - Prisma Cloud - Find AWS Resource by FQDN v2
+  scripts: []
+  integrations:
+  - None of the AWS or Prisma Cloud integrations has an instance
+  not_configured: AWS - S3; AWS - IAM; AWS - CloudTrail; AWS - EC2; PrismaCloud v2
+  coverage: Gap (installed, not runnable)
+  note: The playbooks exist, but the integrations they call have no instance in PROD.
+- id: T1580
+  technique: Cloud Infrastructure Discovery
+  tactic: Discovery
+  categories:
+  - Public cloud storage
+  mitigations:
+  - M1018 User Account Management
+  playbooks:
+  - Cloud IAM User Access Investigation
+  - Cloud Threat Hunting - Persistence
+  - XCloud Alert Enrichment
+  - Cloud Enrichment - Generic
+  scripts: []
+  integrations:
+  - Cortex Core - IR
+  - XQL Query Engine
+  not_configured: AWS - CloudTrail; AWS - IAM
+  coverage: Partial
+  note: Works only if cloud audit logs are onboarded natively in XSIAM. This check did not confirm that.
