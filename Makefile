@@ -32,11 +32,11 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
-		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort \
+		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 venv: ## Create the virtualenv and install dependencies
 	$(PYTHON) -m venv $(VENV)
@@ -77,6 +77,21 @@ compare-hosts: ## Compare egress for two hosts: make compare-hosts ARGS="a.examp
 # writes them to ~/xsiam/output, outside every working tree. See the docstring.
 lookups: ## List/search/read lookups: make lookups ARGS="--lookup NAME --show"
 	$(PY) scripts/pull_lookups.py $(ARGS)
+
+# Make a lookup hold exactly the rows of a local file — CSV, TSV, JSON (what
+# `lookups --out` and every backup write) or NDJSON. Rows the file lacks are
+# removed, rows the lookup lacks are added; columns must match. Dry run until
+# ARGS=--commit, which backs the lookup up to ~/xsiam/output first; removing
+# more than half the lookup also needs --force. See "Making a lookup match a
+# file" in the script's docstring.
+#   make dataset-update DATASET=sag_windows_service_account_list SRC=~/xsiam/input/sag.csv
+#   make dataset-update DATASET=... SRC=... ARGS=--commit
+DATASET ?=
+SRC ?=
+dataset-update: ## Make a lookup match a local file: make dataset-update DATASET=name SRC=file.csv (ARGS=--commit)
+	$(if $(DATASET),,$(error DATASET is required: make dataset-update DATASET=name SRC=path))
+	$(if $(SRC),,$(error SRC is required: make dataset-update DATASET=name SRC=path))
+	$(PY) scripts/pull_lookups.py --lookup $(DATASET) --sync $(SRC) $(ARGS)
 
 # XSOAR lists: the other place an exemption lives. Same shape as `lookups`,
 # for the other side of the platform — a playbook reads a list, a correlation

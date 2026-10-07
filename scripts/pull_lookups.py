@@ -12,6 +12,10 @@
     python scripts/pull_lookups.py --lookup L --add "Service_Account=WIN-ABCD01P"
     python scripts/pull_lookups.py --lookup L --remove WIN-ABCD01P --commit
 
+    # making a lookup match a local file — dry run first, then --commit
+    python scripts/pull_lookups.py --lookup L --sync ~/xsiam/input/L.csv
+    python scripts/pull_lookups.py --lookup L --sync ~/xsiam/input/L.csv --commit
+
 Two ways to find lookups, because the direct one needs a permission that not
 every key has:
 
@@ -68,6 +72,26 @@ changes production, and a lookup is usually load-bearing for a correlation rule:
   ``_collector_name`` and friends are stamped on ingest and are never sent
   back.
 
+Making a lookup match a file
+----------------------------
+``--sync FILE`` reads the rows a lookup *should* hold from a local CSV, TSV,
+JSON (a list of objects — what ``--out`` and every backup write) or NDJSON
+file, compares them with what the lookup holds now, and removes the rows the
+file lacks and adds the rows the lookup lacks. Rows are compared whole, over
+the lookup's own columns, so a changed row is one removal and one addition. A
+row the lookup holds twice is one row here: the comparison is of sets.
+
+The same guards apply, and three more:
+
+* **The file's columns must be the lookup's columns.** A missing or extra
+  column is refused — that is a change of shape, not of contents.
+* **An empty file is refused**, and a sync that would remove more than half of
+  the lookup needs ``--force``: the likeliest cause of either is the wrong
+  file, and the result would be a gutted lookup a correlation rule depends on.
+* **Removals go first, then additions**, each in batches of
+  ``SYNC_BATCH`` rows, and the lookup is re-read and compared with the file
+  afterwards. Anything still different is reported row by row.
+
 Telling a missing endpoint from a forbidden one
 -----------------------------------------------
 The tenant answers these differently, and the difference is worth knowing:
@@ -104,6 +128,7 @@ many it held back, because a table that just stops looks like the whole table.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 import sys
@@ -601,6 +626,155 @@ def apply_change(client: CortexClient, name: str, args: argparse.Namespace) -> i
     return 0 if verify(client, name, column, value, expect=expect) else 1
 
 
+# --------------------------------------------------------------------------
+# Making a lookup match a file
+# --------------------------------------------------------------------------
+
+# Rows per add_data/remove_data request. The tenant's limit is not documented;
+# a full lookup in one body is the request most likely to find it.
+SYNC_BATCH = 500
+
+
+def read_rows_file(path: Path) -> list[dict]:
+    """The rows in a local file, by its extension.
+
+    CSV is read with ``utf-8-sig`` because Excel prefixes a byte-order mark,
+    which would otherwise become part of the first column's name and make it
+    "missing" from a file that plainly has it.
+    """
+    if not path.is_file():
+        raise SystemExit(f"✗ no such file: {path}")
+    suffix = path.suffix.lower()
+    if suffix in (".csv", ".tsv"):
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle, delimiter="\t" if suffix == ".tsv" else ",")
+            return [dict(row) for row in reader]
+    if suffix in (".ndjson", ".jsonl"):
+        lines = path.read_text().splitlines()
+        rows = [json.loads(line) for line in lines if line.strip()]
+    elif suffix == ".json":
+        rows = json.loads(path.read_text())
+        if isinstance(rows, dict):  # {"data": [...]} or {"reply": [...]}
+            rows = next((v for v in rows.values() if isinstance(v, list)), None)
+    else:
+        raise SystemExit(f"✗ {path.name}: expected .csv, .tsv, .json, .ndjson or .jsonl")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise SystemExit(f"✗ {path.name}: expected a list of objects, one per row")
+    return rows
+
+
+def row_key(row: dict, columns: list[str]) -> tuple[str, ...]:
+    """A row as comparable text: CSV yields "5" where the tenant holds 5."""
+    return tuple(_cell(row.get(column)).strip() for column in columns)
+
+
+def diff_rows(
+    current: list[dict], wanted: list[dict], columns: list[str]
+) -> tuple[list[dict], list[dict]]:
+    """``(to_remove, to_add)``: what takes ``current`` to ``wanted``.
+
+    Each row is cut to ``columns``, which drops the platform's underscore
+    columns from the lookup's side. Order follows the input, first copy wins.
+    """
+    have = {row_key(row, columns): row for row in reversed(current)}
+    want = {row_key(row, columns): row for row in reversed(wanted)}
+    remove = [{c: have[k].get(c) for c in columns} for k in reversed(have) if k not in want]
+    add = [{c: want[k].get(c, "") for c in columns} for k in reversed(want) if k not in have]
+    return remove, add
+
+
+def send_batches(
+    client: CortexClient, endpoint: str, name: str, rows: list[dict], field: str
+) -> None:
+    for start in range(0, len(rows), SYNC_BATCH):
+        chunk = rows[start : start + SYNC_BATCH]
+        try:
+            client.post(endpoint, {"dataset_name": name, field: chunk})
+        except CortexApiError as exc:
+            raise classify(exc) from exc
+        print(f"  ✓ {endpoint.rsplit('/', 1)[-1]}: rows {start + 1}–{start + len(chunk)}")
+
+
+def sync_lookup(client: CortexClient, name: str, path: Path, args: argparse.Namespace) -> int:
+    """Make one lookup hold exactly the rows in ``path``. Dry run by default."""
+    wanted = read_rows_file(path)
+    if not wanted:
+        raise SystemExit(f"✗ {path.name} holds no rows. Refusing to empty {name} from it.")
+    rows = lookup_rows(client, name)
+    columns = data_columns(rows) or data_columns(wanted)
+    file_columns = data_columns(wanted)
+    print(f"→ {name}: {len(rows)} rows, columns: {', '.join(columns)}")
+    print(f"→ {path}: {len(wanted)} rows, columns: {', '.join(file_columns)}")
+
+    missing = [c for c in columns if c not in file_columns]
+    extra = [c for c in file_columns if c not in columns]
+    if missing or extra:
+        problems = [f"missing {', '.join(missing)}"] if missing else []
+        problems += [f"not in the lookup: {', '.join(extra)}"] if extra else []
+        raise SystemExit(
+            f"✗ the file's columns do not match the lookup's ({'; '.join(problems)}).\n"
+            "  A sync changes contents, not shape. Rename the file's headers to match."
+        )
+
+    remove, add = diff_rows(rows, wanted, columns)
+    unique = len({row_key(row, columns) for row in rows})
+    if unique < len(rows):
+        print(
+            f"  note: the lookup holds {len(rows) - unique} duplicate row(s); compared as one each"
+        )
+    print(f"\n  {len(remove)} to remove, {len(add)} to add, {unique - len(remove)} unchanged")
+    if not remove and not add:
+        print("  the lookup already matches the file — nothing to do.")
+        return 0
+    for verb, batch in (("remove", remove), ("add", add)):
+        if batch:
+            print(f"\n  will {verb}:")
+            print_rows(batch, args.limit, args.width)
+
+    if len(remove) * 2 > unique and not args.force:
+        print(
+            f"\n  ✗ this would remove {len(remove)} of {unique} rows. If that is right,\n"
+            "    re-run with --force; if not, check you have the right file."
+        )
+        return 1
+
+    batches = len(range(0, len(remove), SYNC_BATCH)) + len(range(0, len(add), SYNC_BATCH))
+    print(f"\n→ {batches} request(s): POST {LOOKUP_REMOVE_ENDPOINT}, then {LOOKUP_ADD_ENDPOINT}")
+    print(
+        f'   body: {{"dataset_name": "{name}", "{args.rows_field}": [<up to {SYNC_BATCH} rows>]}}'
+    )
+    if not args.commit:
+        print("\n  DRY RUN — nothing was sent. Re-run with --commit to apply.")
+        return 0
+
+    backup(client, name, rows, datetime.now().strftime("%Y%m%dT%H%M%S"))
+    try:
+        send_batches(client, LOOKUP_REMOVE_ENDPOINT, name, remove, args.rows_field)
+        send_batches(client, LOOKUP_ADD_ENDPOINT, name, add, args.rows_field)
+    except RefusedError as exc:
+        print(f"  ✗ {exc}")
+        print("    The key can read this lookup but not change it; that is a role change.")
+        return 1
+    except NoSuchEndpointError as exc:
+        print(f"  ✗ {exc}")
+        return 1
+    except CortexApiError as exc:
+        print(f"  ✗ {exc.status}: {_err_extra(exc.body or '') or exc.body}")
+        print("    The lookup may be part-way changed; the backup above is its prior state.")
+        return 1
+
+    left_remove, left_add = diff_rows(lookup_rows(client, name), wanted, columns)
+    if not left_remove and not left_add:
+        print(f"  ✓ verified: {name} now matches {path.name}")
+        return 0
+    print(
+        f"  ✗ the tenant accepted every request, but {len(left_remove)} row(s) are still\n"
+        f"    there that should not be and {len(left_add)} are still missing:"
+    )
+    print_rows([*left_remove, *left_add], args.limit, args.width)
+    return 1
+
+
 def discover(client: CortexClient, *, list_all: bool) -> tuple[list[tuple[str, str]], bool]:
     """Every dataset this key can see, as ``(name, kind)``, and whether inferred.
 
@@ -709,6 +883,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     change.add_argument("--remove", metavar="VALUE", default=None, help="remove the row matching")
     change.add_argument("--key", metavar="COLUMN", default=None, help="column --remove matches on")
+    change.add_argument(
+        "--sync",
+        metavar="FILE",
+        default=None,
+        help="make the lookup hold exactly the rows in FILE (.csv, .tsv, .json, .ndjson)",
+    )
+    change.add_argument(
+        "--force", action="store_true", help="let --sync remove more than half of the lookup"
+    )
     change.add_argument("--commit", action="store_true", help="actually send the change")
     change.add_argument(
         "--rows-field",
@@ -723,11 +906,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--regex only means something with --match")
     if args.add and args.remove:
         parser.error("--add and --remove change the lookup in opposite directions; run them singly")
-    if (args.add or args.remove) and not args.lookup:
-        parser.error("--add/--remove need --lookup NAME: changing a lookup means naming one")
+    if args.sync and (args.add or args.remove):
+        parser.error("--sync replaces --add/--remove; run them singly")
+    if (args.add or args.remove or args.sync) and not args.lookup:
+        parser.error("--add/--remove/--sync need --lookup NAME: changing a lookup means naming one")
     args.data = args.data or args.show  # asking to see rows is asking to fetch them
 
     client = CortexClient(load_profile(args.profile), timeout=args.timeout)
+    if args.sync:
+        return sync_lookup(client, args.lookup, Path(args.sync).expanduser(), args)
     if args.add or args.remove:
         return apply_change(client, args.lookup, args)
 
