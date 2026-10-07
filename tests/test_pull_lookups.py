@@ -505,3 +505,109 @@ def test_regex_without_match_is_rejected(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_match_and_lookup_are_mutually_exclusive(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit):
         run(FakeClient(), ["--match", "monitored", "--lookup", "monitored_assets"], monkeypatch)
+
+
+# --------------------------------------------------------------------------
+# Making a lookup match a file
+# --------------------------------------------------------------------------
+
+
+def sync(client: WriteClient, path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str) -> int:
+    return run(client, ["--lookup", "accounts", "--sync", str(path), *extra], monkeypatch)
+
+
+def test_sync_is_a_dry_run_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    src = tmp_path / "accounts.csv"
+    src.write_text("Service_Account\nWIN-AAA01P\nWIN-CCC03P\n")
+    client = WriteClient()
+    assert sync(client, src, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "1 to remove, 1 to add, 1 unchanged" in out
+    assert "DRY RUN — nothing was sent" in out
+    assert client.writes == []
+
+
+def test_sync_commit_removes_then_adds_then_verifies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    out_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    src = tmp_path / "accounts.csv"
+    src.write_text("﻿Service_Account\nWIN-AAA01P\nWIN-CCC03P\n")  # Excel's BOM
+    client = WriteClient()
+    assert sync(client, src, monkeypatch, "--commit") == 0
+    assert [(e, b[pl.ROWS_FIELD]) for e, b in client.writes] == [
+        (pl.LOOKUP_REMOVE_ENDPOINT, [{"Service_Account": "WIN-BBB02Q"}]),
+        (pl.LOOKUP_ADD_ENDPOINT, [{"Service_Account": "WIN-CCC03P"}]),
+    ]
+    assert "verified: accounts now matches accounts.csv" in capsys.readouterr().out
+    assert [p for p in out_dir.iterdir() if "before-" in p.name]
+
+
+def test_sync_of_a_matching_file_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A backup (--out) fed straight back is a no-op, platform columns and all."""
+    src = tmp_path / "accounts.json"
+    src.write_text(json.dumps(ACCOUNTS))
+    client = WriteClient()
+    assert sync(client, src, monkeypatch, "--commit") == 0
+    assert "already matches the file" in capsys.readouterr().out
+    assert client.writes == []
+
+
+def test_sync_refuses_a_file_with_other_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "accounts.tsv"
+    src.write_text("Account\tOwner\nWIN-AAA01P\talice\n")
+    client = WriteClient()
+    with pytest.raises(SystemExit) as caught:
+        sync(client, src, monkeypatch, "--commit")
+    assert "missing Service_Account" in str(caught.value)
+    assert "not in the lookup: Account, Owner" in str(caught.value)
+    assert client.writes == []
+
+
+def test_sync_refuses_an_empty_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "accounts.csv"
+    src.write_text("Service_Account\n")
+    client = WriteClient()
+    with pytest.raises(SystemExit) as caught:
+        sync(client, src, monkeypatch, "--commit")
+    assert "holds no rows" in str(caught.value)
+    assert client.writes == []
+
+
+def test_sync_removing_most_of_the_lookup_needs_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The likeliest cause is the wrong file."""
+    src = tmp_path / "accounts.ndjson"
+    src.write_text('{"Service_Account": "WIN-ZZZ99Z"}\n')
+    client = WriteClient()
+    assert sync(client, src, monkeypatch, "--commit") == 1
+    assert "re-run with --force" in capsys.readouterr().out
+    assert client.writes == []
+
+    assert sync(client, src, monkeypatch, "--commit", "--force") == 0
+    assert [r["Service_Account"] for r in client.rows] == ["WIN-ZZZ99Z"]
+
+
+def test_sync_batches_large_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pl, "SYNC_BATCH", 2)
+    src = tmp_path / "accounts.csv"
+    src.write_text("Service_Account\nWIN-AAA01P\nWIN-BBB02Q\nA\nB\nC\n")
+    client = WriteClient()
+    assert sync(client, src, monkeypatch, "--commit") == 0
+    assert [len(b[pl.ROWS_FIELD]) for _, b in client.writes] == [2, 1]
+
+
+def test_sync_and_add_together_are_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SystemExit):
+        sync(WriteClient(), tmp_path / "x.csv", monkeypatch, "--add", "Service_Account=X")

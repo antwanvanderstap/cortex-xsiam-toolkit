@@ -355,7 +355,7 @@ tools:
     script: scripts/pull_lookups.py
     group: Lists, lookups and exemptions
     radius: write
-    purpose: List, search, read and edit lookup datasets.
+    purpose: List, search, read and edit lookup datasets — one row at a time, or make one match a local file (make dataset-update).
     call: make lookups ARGS="--lookup NAME --show"
     warn: Dry run by default; nothing is sent without <b>--commit</b>.
 
