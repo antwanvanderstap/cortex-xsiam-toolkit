@@ -226,6 +226,22 @@ tools:
     call: make correlation-mappings ARGS="--rule 565"
     warn: Proposes additions only, never a change to a query, and never writes to the tenant. The CSV holds rule names and is refused inside the repository.
 
+  - id: compare_correlation.py
+    script: scripts/compare_correlation.py
+    group: Rules and datasets
+    radius: read
+    purpose: Compare correlation rules on PROD and DEV by name — the id on each, who changed it last on each (audit log), and whether the query and alert-field mappings differ — as a browser page.
+    call: make rule-compare
+    warn: Reads both tenants, writes neither. The page holds rule names and queries and is refused inside the repository.
+
+  - id: check_dev_mappings.py
+    script: scripts/check_dev_mappings.py
+    group: Rules and datasets
+    radius: read
+    purpose: For every rule edited on PROD (audit log), check that DEV's rule of the same name maps each of PROD's alert fields to the same column — PROD is the reference.
+    call: make mapping-check ARGS="--by-hand"
+    warn: Reads both tenants, writes neither. The page and CSV hold rule names, people and columns and are refused inside the repository.
+
   - id: create_alert_fields.py
     script: scripts/create_alert_fields.py
     group: Rules and datasets

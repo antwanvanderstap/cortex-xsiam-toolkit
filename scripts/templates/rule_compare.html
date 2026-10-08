@@ -1,0 +1,263 @@
+<!doctype html>
+<!-- Template for the PROD/DEV correlation-rule comparison page.
+     scripts/compare_correlation.py replaces the data token on the
+     `const COMPARE =` line with JSON and writes the result OUTSIDE the
+     repository: the data names rules and holds their queries. This file holds
+     none. Styled like mapping_review.html so the two read as one toolkit.
+
+     Nothing is loaded from the network, and the page never talks to a tenant. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Correlation Rule Comparison</title>
+<style>
+  :root {
+    --ground:#F2F3F7; --surface:#FFFFFF; --surface-2:#EAECF3; --ink:#12141C; --ink-2:#333849;
+    --muted:#5A5F72; --rule:#DBDEE8; --rule-soft:#E7E9F1; --accent:#3340B8;
+    --ok:#2F6B4A; --ok-bg:#E1F0E7; --warn:#96620A; --warn-bg:#F7EBD5;
+    --bad:#A93520; --bad-bg:#F8E3DE; --info:#3F6285; --info-bg:#E2EAF2;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ground:#0E0F14; --surface:#171922; --surface-2:#1E2130; --ink:#E9EAF2; --ink-2:#C3C7D6;
+      --muted:#949AB0; --rule:#2A2E3C; --rule-soft:#232733; --accent:#98A0FF;
+      --ok:#7FCB9E; --ok-bg:#172A20; --warn:#E2A93C; --warn-bg:#2E2515;
+      --bad:#F2856C; --bad-bg:#33201B; --info:#8FB0D0; --info-bg:#1C2735;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.5 var(--sans); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px 60px; }
+  header { padding: 34px 0 18px; border-bottom: 1px solid var(--rule); }
+  .eyebrow { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  h1 { font-size: 30px; line-height: 1.15; margin: 6px 0 8px; letter-spacing: -.02em; }
+  h2 { font-size: 18px; margin: 34px 0 4px; letter-spacing: -.01em; }
+  .lede { color: var(--ink-2); max-width: 760px; margin: 0; }
+  .note { color: var(--muted); font-size: 13px; max-width: 800px; margin: 2px 0 12px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 26px; margin-top: 18px; }
+  .stat { cursor: pointer; border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; }
+  .stat b { display: block; font-size: 22px; font-weight: 700; }
+  .stat span { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .stat.static { cursor: default; }
+  code, .mono { font-family: var(--mono); font-size: 12.3px; }
+
+  .filters { position: sticky; top: 0; z-index: 5; background: var(--ground); padding: 12px 0; border-bottom: 1px solid var(--rule); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .filters input[type=search] { flex: 1 1 240px; min-width: 0; }
+  input[type=search], select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 9px; min-width: 0; }
+  input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); padding: 6px 11px; }
+  button.small { padding: 3px 8px; font-size: 12px; }
+
+  #count { color: var(--muted); font-size: 13px; margin: 16px 0 8px; }
+  .rule { background: var(--surface); border: 1px solid var(--rule); border-left: 4px solid var(--rule); border-radius: 8px; margin-bottom: 8px; }
+  .rule.differs { border-left-color: var(--warn); }
+  .rule.only { border-left-color: var(--info); }
+  .rule > summary { list-style: none; cursor: pointer; padding: 11px 14px; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 12px; align-items: center; }
+  .rule > summary::-webkit-details-marker { display: none; }
+  .rule-name { font-weight: 600; overflow-wrap: anywhere; }
+  .rule-meta { grid-column: 1; color: var(--muted); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 2px 18px; }
+  .rule-meta .side b { font-family: var(--mono); font-weight: 600; color: var(--ink-2); }
+  .rule-meta .who { color: var(--ink-2); }
+  .rule-meta .off { color: var(--warn); }
+  .pills { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; grid-row: 1 / span 2; grid-column: 2; }
+  .pill { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; white-space: nowrap; background: var(--surface-2); color: var(--ink-2); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); } .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); } .pill.info { background: var(--info-bg); color: var(--info); }
+  .body { padding: 2px 14px 16px; border-top: 1px solid var(--rule-soft); }
+  .sec { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 16px 0 6px; }
+  pre.diff { margin: 0; background: var(--surface-2); border: 1px solid var(--rule-soft); border-radius: 5px; padding: 8px 0; overflow-x: auto; font-family: var(--mono); font-size: 12.3px; line-height: 1.45; }
+  pre.diff span { display: block; padding: 0 10px; white-space: pre; }
+  pre.diff .add { background: var(--ok-bg); color: var(--ok); }
+  pre.diff .del { background: var(--bad-bg); color: var(--bad); }
+  pre.diff .hunk { color: var(--info); }
+  pre.diff .file { color: var(--muted); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--rule-soft); border-radius: 5px; }
+  table.fields { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  .fields th, .fields td { padding: 5px 9px; text-align: left; border-top: 1px solid var(--rule-soft); font-family: var(--mono); overflow-wrap: anywhere; }
+  .fields thead th { border-top: 0; font-family: var(--sans); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .fields td.kind { font-family: var(--sans); white-space: nowrap; }
+  .fields td.kind.changed { color: var(--bad); font-weight: 600; }
+  .fields td.none { color: var(--muted); font-style: italic; font-family: var(--sans); }
+  .plain { color: var(--ink-2); font-size: 13px; margin: 10px 0 0; }
+  @media (max-width: 640px) { .pills { grid-column: 1; grid-row: auto; justify-content: flex-start; } .rule > summary { grid-template-columns: minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Cortex XSIAM · correlation rules</div>
+    <h1>Correlation Rule Comparison</h1>
+    <p class="lede" id="lede"></p>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <h2>Rules</h2>
+  <p class="note">Rules are matched by name; ids are each tenant's own. A query that differs only in spacing is not counted as a difference. Click a number above to filter by it.</p>
+  <p class="note" id="audit-note"></p>
+  <div class="filters">
+    <input type="search" id="q" placeholder="search name, id, field, query text …" aria-label="Search rules">
+    <select id="f-status" aria-label="Status"></select>
+    <select id="f-who" aria-label="Last changed by"></select>
+    <label class="chk"><input type="checkbox" id="f-enabled"> enabled somewhere</label>
+    <button class="small" id="clear" type="button">Clear</button>
+  </div>
+  <div id="count"></div>
+  <div id="rules"></div>
+</div>
+
+<script>
+const COMPARE = __COMPARE_DATA__;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const $ = id => document.getElementById(id);
+const A = COMPARE.meta.a.label, B = COMPARE.meta.b.label;
+const all = COMPARE.rules;
+const lastOf = s => s && s.last;
+// A change made in the console, by a person, as opposed to by an API key (a script).
+const byHand = l => !!l && !/^Public API\b/.test(l.by);
+all.forEach((r, i) => {
+  r.key = String(i);
+  r.conflicts = r.fields.filter(f => f.change === "changed").length;
+  r.onlyA = r.fields.filter(f => f.change === "only_a").length;
+  r.onlyB = r.fields.filter(f => f.change === "only_b").length;
+  // PROD changed by hand after DEV's last change: the manual result and the
+  // scripted one can be compared directly.
+  const la = lastOf(r.a), lb = lastOf(r.b);
+  r.handAfter = byHand(la) && (!lb || la.when > lb.when);
+  r.who = [lastOf(r.a), lastOf(r.b)].filter(Boolean).map(l => l.by);
+  r.text = [r.name, r.a && r.a.id, r.b && r.b.id, ...r.who, ...r.fields.map(f => [f.field, f.a, f.b].join(" ")), ...r.diff].join(" ").toLowerCase();
+});
+
+// ---- filters: each is a test on a rule -----------------------------------------
+const FILTERS = [
+  ["", "every rule", () => true],
+  ["differs", "any difference", r => r.status === "differs"],
+  ["query", "query differs", r => r.query === "differs"],
+  ["fields", "alert fields differ", r => r.fields.length > 0],
+  ["conflict", "same field, different column", r => r.conflicts > 0],
+  ["hand", `${A} edited by hand after ${B}`, r => !!(r.a && r.b && r.handAfter)],
+  ["enabled", "enabled differs", r => !!r.enabled_differs],
+  ["whitespace", "query differs in spacing only", r => r.query === "whitespace"],
+  ["same", "identical", r => r.status === "same"],
+  ["only_a", `only on ${A}`, r => r.status === "only_a"],
+  ["only_b", `only on ${B}`, r => r.status === "only_b"],
+];
+const TEST = Object.fromEntries(FILTERS.map(([k, , t]) => [k, t]));
+$("f-status").innerHTML = FILTERS.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
+
+$("lede").textContent = `Every correlation rule on ${A} (${COMPARE.meta.a.profile}) and ${B} (${COMPARE.meta.b.profile}), `
+  + `with its id on each and whether its query and alert-field mappings differ. Read from both tenants; nothing here changes either.`
+  + (COMPARE.meta.enabled_only ? " Only rules enabled on at least one tenant." : "");
+
+// What the audit log could and could not say, per tenant.
+const AUDIT = COMPARE.meta.audit || {};
+$("audit-note").textContent = Object.keys(AUDIT).length
+  ? "Last change, from each tenant's management audit log: " + Object.entries(AUDIT).map(([label, a]) => a.error
+      ? `${label}: ${a.error}`
+      : `${label} since ${a.oldest || "—"}${a.skipped.length ? ` (not read: ${a.skipped.join(", ")})` : ""}`).join("; ")
+    + ". A rule with no change shown was not touched one at a time within that window; bulk enables name no rule."
+  : "Last change not looked up (--no-audit).";
+const people = [...new Set(all.flatMap(r => r.who))].sort((x, y) => x.localeCompare(y));
+$("f-who").innerHTML = `<option value="">changed by anyone</option>` + people.map(p => `<option>${esc(p)}</option>`).join("");
+$("f-who").hidden = !people.length;
+
+const count = k => all.filter(TEST[k]).length;
+$("stats").innerHTML = [
+  ["", all.length, "rules"], ["differs", count("differs"), "differ"], ["query", count("query"), "query differs"],
+  ["fields", count("fields"), "alert fields differ"], ["conflict", count("conflict"), "conflicting mapping"],
+  ["hand", count("hand"), `${A} hand-edited after ${B}`], ["enabled", count("enabled"), "enabled differs"],
+  ["same", count("same"), "identical"], ["only_a", count("only_a"), `only on ${A}`], ["only_b", count("only_b"), `only on ${B}`],
+].map(([k, n, l]) => `<button class="stat" type="button" data-f="${k}"><b>${n}</b><span>${esc(l)}</span></button>`).join("")
+  + `<div class="stat static"><b class="mono" style="font-size:13px;font-weight:500">${esc(COMPARE.meta.generated)}</b><span>generated</span></div>`;
+$("stats").addEventListener("click", e => {
+  const b = e.target.closest("[data-f]"); if (!b) return;
+  $("f-status").value = b.dataset.f; render();
+});
+
+// ---- one rule --------------------------------------------------------------
+function idText(s, label) {
+  if (!s) return `<span class="side">${esc(label)} —</span>`;
+  const l = s.last;
+  const who = l ? ` · <span class="who" title="${esc(l.email || l.by)}">${esc(l.action)} ${esc(l.when)} by ${esc(l.by)}</span>`
+    : Object.keys(AUDIT).length ? " · no change in the log" : "";
+  return `<span class="side">${esc(label)} <b>${esc(s.id)}</b>${s.enabled ? "" : ' <span class="off">(disabled)</span>'}${who}</span>`;
+}
+
+function pills(r) {
+  if (r.status === "only_a") return `<span class="pill info">only on ${esc(A)}</span>`;
+  if (r.status === "only_b") return `<span class="pill info">only on ${esc(B)}</span>`;
+  return [
+    r.query === "differs" ? `<span class="pill bad">query differs</span>`
+      : r.query === "whitespace" ? `<span class="pill">query: spacing only</span>` : `<span class="pill ok">query same</span>`,
+    r.conflicts ? `<span class="pill bad">${r.conflicts} conflicting</span>` : "",
+    r.onlyB ? `<span class="pill warn">${r.onlyB} only on ${esc(B)}</span>` : "",
+    r.onlyA ? `<span class="pill warn">${r.onlyA} only on ${esc(A)}</span>` : "",
+    r.fields.length ? "" : `<span class="pill ok">alert fields same</span>`,
+    r.handAfter && r.b ? `<span class="pill info">${esc(A)} hand-edited after ${esc(B)}</span>` : "",
+    r.enabled_differs ? `<span class="pill warn">enabled differs</span>` : "",
+  ].join("");
+}
+
+function diffBlock(lines) {
+  return `<pre class="diff">` + lines.map(l => {
+    const cls = l.startsWith("+++") || l.startsWith("---") ? "file" : l.startsWith("@@") ? "hunk"
+      : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "";
+    return `<span class="${cls}">${esc(l) || " "}</span>`;
+  }).join("") + `</pre>`;
+}
+
+const KIND = { changed: "mapped differently", only_a: `only ${A} maps it`, only_b: `only ${B} maps it` };
+const KIND_ORDER = { changed: 0, only_a: 1, only_b: 2 };
+const val = v => v == null ? `<td class="none">not mapped</td>` : `<td>${esc(v)}</td>`;
+
+function body(r) {
+  if (!r.a || !r.b) {
+    const [has, lacks] = r.a ? [A, B] : [B, A];
+    const hint = r.a ? ` To copy it: <code>make correlation-sync ARGS="--rule ${esc(r.a.id)}"</code>.` : "";
+    return `<p class="plain">On ${esc(has)} only; ${esc(lacks)} has no rule of this name. It maps ${r.mapped} alert field(s).${hint}</p>`;
+  }
+  let out = "";
+  if (r.diff.length) out += `<div class="sec">Query — ${esc(A)} → ${esc(B)}${r.query === "whitespace" ? " (spacing only)" : ""}</div>` + diffBlock(r.diff);
+  if (r.fields.length) out += `<div class="sec">Alert fields mapped differently (${r.fields.length} of ${r.mapped})</div>`
+    + `<div class="tablewrap"><table class="fields"><thead><tr><th>alert field</th><th>${esc(A)}</th><th>${esc(B)}</th><th>difference</th></tr></thead><tbody>`
+    + [...r.fields].sort((x, y) => KIND_ORDER[x.change] - KIND_ORDER[y.change]).map(f =>
+        `<tr><td>${esc(f.field)}</td>${val(f.a)}${val(f.b)}<td class="kind ${f.change}">${esc(KIND[f.change])}</td></tr>`).join("")
+    + `</tbody></table></div>`;
+  if (r.enabled_differs) out += `<p class="plain">Enabled on ${esc(r.a.enabled ? A : B)}, disabled on ${esc(r.a.enabled ? B : A)}.</p>`;
+  return out || `<p class="plain">Query and all ${r.mapped} alert-field mappings are identical.</p>`;
+}
+
+function card(r) {
+  const cls = r.status === "differs" ? "differs" : r.status.startsWith("only") ? "only" : "";
+  return `<details class="rule ${cls}" data-k="${r.key}">
+    <summary><span class="rule-name">${esc(r.name || "(unnamed)")}</span><span class="pills">${pills(r)}</span>
+      <span class="rule-meta">${idText(r.a, A)}${idText(r.b, B)}</span></summary>
+    <div class="body"></div></details>`;
+}
+
+// ---- filtering and drawing -------------------------------------------------
+const byKey = new Map(all.map(r => [r.key, r]));
+function render() {
+  const q = $("q").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const test = TEST[$("f-status").value] || TEST[""];
+  const enabled = $("f-enabled").checked, who = $("f-who").value;
+  const list = all.filter(r => q.every(w => r.text.includes(w)) && test(r) && (!who || r.who.includes(who))
+    && (!enabled || (r.a && r.a.enabled) || (r.b && r.b.enabled)));
+  $("count").textContent = `${list.length} of ${all.length} rules`;
+  $("rules").innerHTML = list.map(card).join("") || `<p class="note">No rule matches these filters.</p>`;
+}
+$("rules").addEventListener("toggle", e => {
+  const d = e.target; if (!d.matches || !d.matches("details.rule") || !d.open) return;
+  const holder = d.querySelector(".body"); if (!holder.innerHTML) holder.innerHTML = body(byKey.get(d.dataset.k));
+}, true);
+["q", "f-status", "f-who", "f-enabled"].forEach(id => $(id).addEventListener("input", render));
+$("clear").addEventListener("click", () => { $("q").value = ""; $("f-status").value = ""; $("f-who").value = ""; $("f-enabled").checked = false; render(); });
+render();
+</script>
+</body>
+</html>
