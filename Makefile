@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort \
@@ -172,6 +172,20 @@ check: ## CI gate: lint + format-check + tests + atlas drift, all non-mutating
 REVIEW_PAGE ?= $(HOME)/xsiam/output/rule-review.html
 review-page: ## Write the correlation-rule review as a browser page, outside the repo: make review-page
 	$(PY) scripts/audit_correlation_mappings.py --convention config/correlation_convention.yaml --html $(REVIEW_PAGE) $(ARGS)
+
+# Every correlation rule on PROD and DEV, matched by name: the id on each, and
+# whether the query and the alert-field mappings differ. Read-only on both, no
+# quota. ARGS="--enabled" keeps rules enabled on at least one tenant.
+RULE_COMPARE ?= $(HOME)/xsiam/output/rule-compare.html
+rule-compare: ## Compare correlation rules PROD vs DEV as a browser page, outside the repo: make rule-compare
+	$(PY) scripts/compare_correlation.py --html $(RULE_COMPARE) $(ARGS)
+
+# PROD is the reference: every rule edited on PROD (audit log), the alert
+# fields it maps, and whether DEV's rule of the same name maps each to the same
+# column. Read-only, no quota. ARGS="--by-hand --since 2026-09-01 --csv PATH".
+MAPPING_CHECK ?= $(HOME)/xsiam/output/mapping-check.html
+mapping-check: ## Are PROD-edited rules' alert fields mapped the same on DEV? make mapping-check ARGS="--by-hand"
+	$(PY) scripts/check_dev_mappings.py --html $(MAPPING_CHECK) $(ARGS)
 
 # The write path for the audit's "mandatory field … does not exist" warning.
 # A dry run until ARGS=--commit; only ever creates a field. The one change it
