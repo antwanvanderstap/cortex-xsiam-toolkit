@@ -1,0 +1,548 @@
+id: 6f1c2a9e-5b7d-4c3e-9a1f-2d8e4b6c7a10
+version: -1
+vcShouldKeepItemLegacyProdMachine: false
+aclrelations: []
+aclowner:
+  id: ''
+  type: ''
+  name: ''
+name: Key - CDA - Indicator Enrichment
+description: |-
+  Generic first-pass IOC triage for any alert: extracts the atomic indicators (IP, URL, domain, file hash, email) from the alert, enriches them with Entity Enrichment - Generic v3 and lists the ones scored malicious or suspicious in IndicatorEnrichment.* for the layout.
+
+  Inputs: ExtractFrom, InternalRange, InternalDomains, UseReputationCommand
+  Outputs: DBotScore, IndicatorEnrichment.Malicious, IndicatorEnrichment.Suspicious, IP, URL, Domain, File, Account.Email
+
+  Author: Antwan van der Stap
+  Integration Dependencies: whichever reputation integrations are enabled (Entity Enrichment - Generic v3 uses what it finds)
+  ServiceNow RITM: N/A
+  Control Procedures: N/A
+  UID: N/A
+tags:
+- CDA
+- Secondary-Enrichment
+starttaskid: '0'
+tasks:
+  '0':
+    id: '0'
+    taskid: 0b1a931a-229a-58c9-b1ae-76886ebc1bcd
+    type: start
+    task:
+      id: 0b1a931a-229a-58c9-b1ae-76886ebc1bcd
+      version: -1
+      name: ''
+      type: start
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '1'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 20
+        }
+      }
+  '1':
+    id: '1'
+    taskid: 03db0910-9de3-542a-967c-5e22bc885f65
+    type: regular
+    task:
+      id: 03db0910-9de3-542a-967c-5e22bc885f65
+      version: -1
+      name: Extract atomic indicators
+      type: regular
+      iscommand: true
+      brand: Builtin
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: commands.local.cmd.extract.indicators
+      script: Builtin|||extractIndicators
+    nexttasks:
+      '#none#':
+      - '2'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 170
+        }
+      }
+    scriptarguments:
+      text:
+        simple: ${inputs.ExtractFrom}
+    reputationcalc: 0
+  '2':
+    id: '2'
+    taskid: 6c2f561a-17a1-5490-b38f-68bc806c15cf
+    type: condition
+    task:
+      id: 6c2f561a-17a1-5490-b38f-68bc806c15cf
+      version: -1
+      name: Any atomic indicators?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: Did extractIndicators return anything? Checks its synchronous output, ExtractedIndicators, not the IP/URL/Domain
+        objects the platform fills asynchronously.
+    nexttasks:
+      '#default#':
+      - '5'
+      'yes':
+      - '3'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 340
+        }
+      }
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isExists
+          left:
+            value:
+              complex:
+                root: ExtractedIndicators
+                filters:
+                - - operator: isNotEmpty
+                    left:
+                      value:
+                        simple: ExtractedIndicators
+                      iscontext: true
+            iscontext: true
+          right:
+            value: {}
+  '3':
+    id: '3'
+    taskid: e7ef433f-809f-57fb-981e-160e058703db
+    type: playbook
+    task:
+      id: e7ef433f-809f-57fb-981e-160e058703db
+      version: -1
+      name: Entity Enrichment - Generic v3
+      type: playbook
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: Enrich entities using one or more integrations.
+      playbookName: Entity Enrichment - Generic v3
+    nexttasks:
+      '#none#':
+      - '4'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 250,
+          "y": 530
+        }
+      }
+    scriptarguments:
+      IP:
+        simple: ${ExtractedIndicators.IP}
+      URL:
+        simple: ${ExtractedIndicators.URL}
+      Domain:
+        simple: ${ExtractedIndicators.Domain}
+      MD5:
+        complex:
+          root: ExtractedIndicators
+          accessor: File
+          filters:
+          - - operator: match
+              left:
+                value:
+                  simple: ExtractedIndicators.File
+                iscontext: true
+              right:
+                value:
+                  simple: ^[A-Fa-f0-9]{32}$
+      SHA1:
+        complex:
+          root: ExtractedIndicators
+          accessor: File
+          filters:
+          - - operator: match
+              left:
+                value:
+                  simple: ExtractedIndicators.File
+                iscontext: true
+              right:
+                value:
+                  simple: ^[A-Fa-f0-9]{40}$
+      SHA256:
+        complex:
+          root: ExtractedIndicators
+          accessor: File
+          filters:
+          - - operator: match
+              left:
+                value:
+                  simple: ExtractedIndicators.File
+                iscontext: true
+              right:
+                value:
+                  simple: ^[A-Fa-f0-9]{64}$
+      Email:
+        simple: ${ExtractedIndicators.Email}
+      InternalRange:
+        simple: ${inputs.InternalRange}
+      InternalDomains:
+        simple: ${inputs.InternalDomains}
+      UseReputationCommand:
+        simple: ${inputs.UseReputationCommand}
+      ResolveIP:
+        simple: 'False'
+      URLSSLVerification:
+        simple: 'False'
+    loop:
+      iscommand: false
+      exitCondition: ''
+      wait: 1
+      max: 0
+  '4':
+    id: '4'
+    taskid: 67ada336-90ae-558a-b70c-41b7f99fe280
+    type: regular
+    task:
+      id: 67ada336-90ae-558a-b70c-41b7f99fe280
+      version: -1
+      name: List malicious indicators
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: Collects the extracted indicators whose DBotScore is 3 (Malicious) into IndicatorEnrichment.Malicious for
+        the layout and the calling playbook; the key is absent when there are none.
+      scriptName: SetAndHandleEmpty
+    nexttasks:
+      '#none#':
+      - '8'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 250,
+          "y": 720
+        }
+      }
+    scriptarguments:
+      key:
+        simple: IndicatorEnrichment.Malicious
+      append:
+        simple: 'false'
+      value:
+        complex:
+          root: DBotScore
+          accessor: Indicator
+          filters:
+          - - operator: isEqualNumber
+              left:
+                value:
+                  simple: DBotScore.Score
+                iscontext: true
+              right:
+                value:
+                  simple: '3'
+          transformers:
+          - operator: uniq
+  '5':
+    id: '5'
+    taskid: 7acf7de9-3be7-5574-92ff-6cd66dc34d7c
+    type: title
+    task:
+      id: 7acf7de9-3be7-5574-92ff-6cd66dc34d7c
+      version: -1
+      name: No atomic indicators
+      type: title
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '6'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 650,
+          "y": 530
+        }
+      }
+  '6':
+    id: '6'
+    taskid: 5c874009-9664-588b-a92a-6bbd4ce1eae6
+    type: title
+    task:
+      id: 5c874009-9664-588b-a92a-6bbd4ce1eae6
+      version: -1
+      name: Done
+      type: title
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 1080
+        }
+      }
+  '8':
+    id: '8'
+    taskid: ee1be032-f0c9-5921-b785-446900ca7f2c
+    type: regular
+    task:
+      id: ee1be032-f0c9-5921-b785-446900ca7f2c
+      version: -1
+      name: List suspicious indicators
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: Collects the extracted indicators whose DBotScore is 2 (Suspicious) into IndicatorEnrichment.Suspicious
+        for the layout and the calling playbook; the key is absent when there are none.
+      scriptName: SetAndHandleEmpty
+    nexttasks:
+      '#none#':
+      - '6'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    view: |-
+      {
+        "position": {
+          "x": 250,
+          "y": 900
+        }
+      }
+    scriptarguments:
+      key:
+        simple: IndicatorEnrichment.Suspicious
+      append:
+        simple: 'false'
+      value:
+        complex:
+          root: DBotScore
+          accessor: Indicator
+          filters:
+          - - operator: isEqualNumber
+              left:
+                value:
+                  simple: DBotScore.Score
+                iscontext: true
+              right:
+                value:
+                  simple: '2'
+          transformers:
+          - operator: uniq
+outlinetasks: {}
+view: |-
+  {
+    "linkLabelsPosition": {},
+    "paper": {
+      "dimensions": {
+        "height": 1140,
+        "width": 780,
+        "x": 170,
+        "y": 20
+      }
+    }
+  }
+inputs:
+- key: ExtractFrom
+  value:
+    simple: ${alert}
+  required: false
+  description: 'Text the indicators are extracted from. Default: the whole alert object. Narrow it (for example ${alert.details})
+    when the alert JSON carries noisy text.'
+  playbookInputQuery: null
+- key: InternalRange
+  value:
+    complex:
+      root: lists
+      accessor: PrivateIPs
+      filters: null
+      transformers: null
+  required: false
+  description: CIDR list of internal ranges; IPs inside them are not sent to reputation sources. Same default as Entity Enrichment
+    - Generic v3.
+  playbookInputQuery: null
+- key: InternalDomains
+  value: {}
+  required: false
+  description: CSV of internal domains, used to classify email addresses as internal or external.
+  playbookInputQuery: null
+- key: UseReputationCommand
+  value:
+    simple: 'False'
+  required: false
+  description: True runs the generic !ip / !url / !domain / !file reputation commands as well as the per-vendor enrichment.
+    Costs vendor quota.
+  playbookInputQuery: null
+inputSections:
+- inputs:
+  - ExtractFrom
+  - InternalRange
+  - InternalDomains
+  - UseReputationCommand
+  name: General (Inputs group)
+  description: Generic group for inputs
+outputSections:
+- outputs:
+  - DBotScore.Indicator
+  - DBotScore.Type
+  - DBotScore.Vendor
+  - DBotScore.Score
+  - IndicatorEnrichment.Malicious
+  - IndicatorEnrichment.Suspicious
+  - ExtractedIndicators.IP
+  - ExtractedIndicators.URL
+  - ExtractedIndicators.Domain
+  - ExtractedIndicators.File
+  - ExtractedIndicators.Email
+  - IP.Address
+  - URL.Data
+  - Domain.Name
+  - File.SHA256
+  - File.MD5
+  - File.SHA1
+  - Account.Email.Address
+  name: General (Outputs group)
+  description: Generic group for outputs
+outputs:
+- contextPath: DBotScore.Indicator
+  description: The indicator that was tested
+  type: string
+- contextPath: DBotScore.Type
+  description: Indicator type
+  type: string
+- contextPath: DBotScore.Vendor
+  description: Vendor that gave the score
+  type: string
+- contextPath: DBotScore.Score
+  description: 0 unknown, 1 good, 2 suspicious, 3 malicious
+  type: number
+- contextPath: IndicatorEnrichment.Malicious
+  description: Extracted indicators any vendor scored malicious
+  type: unknown
+- contextPath: IndicatorEnrichment.Suspicious
+  description: Extracted indicators any vendor scored suspicious
+  type: unknown
+- contextPath: ExtractedIndicators.IP
+  description: Extracted IP addresses
+  type: string
+- contextPath: ExtractedIndicators.URL
+  description: Extracted URLs
+  type: string
+- contextPath: ExtractedIndicators.Domain
+  description: Extracted domains
+  type: string
+- contextPath: ExtractedIndicators.File
+  description: Extracted file hashes
+  type: string
+- contextPath: ExtractedIndicators.Email
+  description: Extracted email addresses
+  type: string
+- contextPath: IP.Address
+  description: Enriched IP addresses
+  type: string
+- contextPath: URL.Data
+  description: Extracted URLs
+  type: string
+- contextPath: Domain.Name
+  description: Extracted domains
+  type: string
+- contextPath: File.SHA256
+  description: Extracted SHA256 hashes
+  type: string
+- contextPath: File.MD5
+  description: Extracted MD5 hashes
+  type: string
+- contextPath: File.SHA1
+  description: Extracted SHA1 hashes
+  type: string
+- contextPath: Account.Email.Address
+  description: Extracted email addresses
+  type: string
+dirtyInputs: false
+adopted: false
+possibleresponses: []
