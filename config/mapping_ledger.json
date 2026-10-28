@@ -378,6 +378,20 @@
           129
         ]
       }
+    },
+    {
+      "field": "_broker_hostname",
+      "column": "hostname",
+      "decided": "2026-10-28",
+      "reason": "flag",
+      "rules": {
+        "xsiam_dev": [
+          612
+        ],
+        "default": [
+          803
+        ]
+      }
     }
   ]
 }

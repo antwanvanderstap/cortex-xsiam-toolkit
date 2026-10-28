@@ -245,7 +245,26 @@ REJECTED_BODY = re.compile(r"list of JSONs|missing", re.I)
 PAGE = 100
 
 # What a commit is checked against afterwards: every key this script can change.
-VERIFIED_KEYS = ("name", "alert_name", "description", "alert_description", "is_enabled")
+# The wrapper: what turns rows into issues. Settable by flag, verified after a write.
+WRAPPER_KEYS = (
+    "severity",
+    "search_window",
+    "suppression_fields",
+    "suppression_duration",
+    "mitre_defs",
+)
+SEVERITIES = ("SEV_010_INFO", "SEV_020_LOW", "SEV_030_MEDIUM", "SEV_040_HIGH", "SEV_050_CRITICAL")
+WINDOW = re.compile(r"^\d+ (minutes|hours|days)$")
+ATTACK_TACTIC = re.compile(r"^TA\d{4} - .+")
+ATTACK_TECHNIQUE = re.compile(r"^T\d{4}(\.\d{3})? - .+")
+
+VERIFIED_KEYS = (
+    "name",
+    "alert_name",
+    "description",
+    "alert_description",
+    "is_enabled",
+) + WRAPPER_KEYS
 
 # The gateway's generic 500 when no route matches. Distinct from a real
 # endpoint refusing a bad body, which is the whole point of probing.
@@ -774,6 +793,58 @@ def verify(client: CortexClient, rule_id: int, expected: dict) -> bool:
 # one rule, or a CSV of them
 
 
+def wrapper_changes(args: argparse.Namespace, query: str) -> dict:
+    """The wrapper settings given by flag, each checked against what the tenant accepts.
+
+    Suppression fields must be columns the query ends with: a field the query does
+    not output never matches, and the rule then suppresses nothing without saying so.
+    """
+    out: dict = {}
+    if args.set_severity:
+        out["severity"] = args.set_severity
+    if args.set_search_window:
+        if not WINDOW.match(args.set_search_window.strip()):
+            raise Refused(
+                "--set-search-window takes '<n> minutes|hours|days', "
+                f"got {args.set_search_window!r}"
+            )
+        out["search_window"] = args.set_search_window.strip()
+    if args.set_suppression_duration:
+        if not WINDOW.match(args.set_suppression_duration.strip()):
+            raise Refused(
+                "--set-suppression-duration takes '<n> minutes|hours|days', "
+                f"got {args.set_suppression_duration!r}"
+            )
+        out["suppression_duration"] = args.set_suppression_duration.strip()
+    if args.set_suppression_fields is not None:
+        wanted = [f.strip() for f in args.set_suppression_fields.split(",") if f.strip()]
+        if not wanted:
+            raise Refused("--set-suppression-fields needs at least one column")
+        have = {norm(c): c for c in output_columns(query)[0]}
+        missing = [f for f in wanted if norm(f) not in have]
+        if missing:
+            raise Refused(f"suppression fields the query does not output: {', '.join(missing)}")
+        out["suppression_fields"] = [have[norm(f)] for f in wanted]
+        out["suppression_enabled"] = True
+    if args.set_mitre:
+        try:
+            defs = json.loads(args.set_mitre)
+        except json.JSONDecodeError as exc:
+            raise Refused(f"--set-mitre is not JSON: {exc}") from exc
+        if not isinstance(defs, dict) or not defs:
+            raise Refused('--set-mitre takes {"TA0003 - Persistence": ["T1543.003 - ..."]}')
+        for tactic, techniques in defs.items():
+            if not ATTACK_TACTIC.match(tactic):
+                raise Refused(f"tactic {tactic!r} is not 'TAnnnn - Name'")
+            if not isinstance(techniques, list) or not techniques:
+                raise Refused(f"{tactic}: techniques must be a non-empty list")
+            for t in techniques:
+                if not ATTACK_TECHNIQUE.match(str(t)):
+                    raise Refused(f"{tactic}: technique {t!r} is not 'Tnnnn[.nnn] - Name'")
+        out["mitre_defs"] = defs
+    return out
+
+
 def build_update(
     client: CortexClient, rule: dict, args: argparse.Namespace, changes: dict, cache: dict
 ) -> dict:
@@ -844,6 +915,9 @@ def build_update(
     for key, text in texts.items():
         if text is not None:
             updated[key] = set_name(key, text)
+
+    wrapper = wrapper_changes(args, new_query)
+    updated.update(wrapper)
 
     # The CSV last, and never over a flag: two sources for one value is a
     # disagreement somebody should resolve, not an ordering to rely on.
@@ -1220,6 +1294,29 @@ def main() -> int:
         action="store_true",
         help="add a mapping without checking the alert field exists on the tenant",
     )
+    edit.add_argument("--set-severity", choices=SEVERITIES, help="the issue severity")
+    edit.add_argument(
+        "--set-search-window",
+        metavar="TEXT",
+        help="how far back each run looks, e.g. '130 minutes'",
+    )
+    edit.add_argument(
+        "--set-suppression-fields",
+        metavar="A,B,C",
+        help="columns alike issues are suppressed on, each one a column the query outputs; "
+        "turns suppression on",
+    )
+    edit.add_argument(
+        "--set-suppression-duration",
+        metavar="TEXT",
+        help="how long a suppression lasts, e.g. '1 hours'",
+    )
+    edit.add_argument(
+        "--set-mitre",
+        metavar="JSON",
+        help="ATT&CK tags, replacing the rule's, as JSON: "
+        '{"TA0003 - Persistence": ["T1543.003 - Create or Modify System Process: Windows Service"]}',  # noqa: E501
+    )
     edit.add_argument("--enable", action="store_true", help="set is_enabled true")
     edit.add_argument("--disable", action="store_true", help="set is_enabled false")
 
@@ -1321,6 +1418,11 @@ def main() -> int:
             "set_alert_name",
             "set_description",
             "set_alert_description",
+            "set_severity",
+            "set_search_window",
+            "set_suppression_fields",
+            "set_suppression_duration",
+            "set_mitre",
         )
         if any(getattr(args, flag) for flag in per_rule) or args.enable or args.disable:
             ap.error("a change given as a flag needs --rule; --csv alone applies only the CSV")

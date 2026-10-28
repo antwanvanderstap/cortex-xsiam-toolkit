@@ -148,6 +148,11 @@ def test_a_csv_mapping_keyed_by_machine_name_lands_under_the_native_key():
         set_alert_description=None,
         drop_field=[],
         allow_xql=False,
+        set_severity=None,
+        set_search_window=None,
+        set_suppression_fields=None,
+        set_suppression_duration=None,
+        set_mitre=None,
     )
     updated = uc.build_update(
         _Client(), rule(1, "dataset = x"), args, {"mappings": ["hostname=Host_Name"]}, {}
