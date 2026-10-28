@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort \
@@ -233,6 +233,9 @@ playbook-failures: ## Why playbooks fail on XSIAM: make playbook-failures ARGS="
 # XSIAM (a little quota) and XSOAR; writes nothing to either.
 trace-case: ## Why a case never reached XSOAR: make trace-case ARGS="--case 475718" or ARGS="--sweep --days 7"
 	$(PY) scripts/trace_case.py $(ARGS)
+
+trap-gap: ## Proofpoint TRAP incidents XSIAM saw and XSOAR never fetched, both fetch instances: make trap-gap ARGS="--days 3"
+	$(PY) scripts/trap_gap.py $(ARGS)
 
 logs: ## Search tenant logs over a time frame: make logs ARGS="management --since 24h"
 	$(PY) scripts/search_logs.py $(ARGS)

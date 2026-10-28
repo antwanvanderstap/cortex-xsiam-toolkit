@@ -526,6 +526,11 @@ def flags(**given):
         "set_alert_description": None,
         "drop_field": [],
         "allow_xql": False,
+        "set_severity": None,
+        "set_search_window": None,
+        "set_suppression_fields": None,
+        "set_suppression_duration": None,
+        "set_mitre": None,
     }
     return argparse.Namespace(**{**base, **given})
 

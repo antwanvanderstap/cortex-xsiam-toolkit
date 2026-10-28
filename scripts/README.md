@@ -26,6 +26,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
 | [`trace_case.py`](trace_case.py) | Why a XSIAM case never became a XSOAR incident: the playbooks on its issues, the star, each XDR fetch instance's window, the pre-process rules that drop it, and a verdict; one case or `--sweep` | Tenants (read XSIAM with **a little quota**, and XSOAR); `--csv` writes outside the repo |
+| [`trap_gap.py`](trap_gap.py) | Proofpoint TRAP incidents that reached XSIAM and never XSOAR: both `Proofpoint Threat Response` fetch instances' settings, XSOAR's quiet stretches, and the TRAP ids XSIAM has an issue for and XSOAR no Key-Trap incident | Tenants (read XSIAM with **a little quota**, and XSOAR); `--csv` writes outside the repo |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`audit_field_demand.py`](audit_field_demand.py) | Which alert fields the playbooks that ran on each rule's issues read, over a window, and whether the rule maps them; the mandatory list is the floor, this is the demand. A review CSV in the mapping audit's shape | Tenant (read, **a little quota**) |
 | [`copy_issue.py`](copy_issue.py) | Recreate an issue from one tenant on another through the create-issue route; custom fields translated to the target's names, everything left behind named, the copy verified | Two tenants: read one, **write the other with `--commit`** (dry run by default) |
@@ -648,6 +649,67 @@ make trace-case ARGS="--sweep --csv ~/xsiam/output/undelivered.csv"
 - **Rules are evaluated for the fields the fetch sets** (name, alertname,
   alertsource, sourceInstance, sourceBrand, type); any other field reads empty,
   as on XSOAR. A condition on a list or another field is "cannot tell".
+- **`--xsoar-profile`** (default `xsoar-prod`) is the XSOAR side; `--profile`
+  the XSIAM side.
+
+## `trap_gap.py`
+
+Which Proofpoint TRAP incidents reached XSIAM and never XSOAR, and is either
+side fetching. XSOAR PROD polls TRAP with a `Proofpoint Threat Response`
+instance (type `Key-Trap Alert`, name `ProofPoint_TRAP - ID <n>`, TRAP id in
+`proofpointtrapid`); XSIAM PROD has had one since the 2026-10-27 migration
+test. The two poll TRAP independently and nothing flows between them, so a
+TRAP incident is on XSOAR only if XSOAR's own instance fetched it while it was
+still `new`/`open` on TRAP.
+
+```bash
+make trap-gap                                            # last 3 days
+make trap-gap ARGS="--days 7 --csv ~/xsiam/output/trap-gap.csv"
+make trap-gap ARGS="--quiet-hours 2 --ids"
+```
+
+What it prints:
+
+1. **Both instances** — enabled, fetching, fetch interval, `fetch_limit`,
+   `fetch_delta`, `states`, `first_fetch`, filters, last saved. A toggled
+   fetch is the first thing to see.
+2. **XSOAR's quiet stretches** — gaps longer than `--quiet-hours` between
+   consecutive Key-Trap incidents, with the TRAP ids XSIAM saw inside each.
+   A stretch where XSIAM saw ids and XSOAR none is the fetch not keeping up,
+   or stalled.
+3. **The gap list** — TRAP ids XSIAM has an issue for and XSOAR has no
+   Key-Trap incident for, with the XSIAM case and its status (as the `alerts`
+   dataset has it; it lags the case by a while).
+
+How to read the gap list:
+
+- **Most of it is TRAP's own doing, not a loss.** XSOAR's instance runs every
+  15 minutes (`incidentFetchInterval`) and only sees incidents still
+  `new`/`open` on TRAP at that moment; XSIAM's ran every minute. A TRAP
+  incident that TRAP closes within the quarter hour is on XSIAM and never on
+  XSOAR, by XSOAR's own settings. Measured 2026-10-27 afternoon with both
+  fetching: XSOAR got 30 of the 55 ids XSIAM saw.
+- **Only a quiet stretch with XSIAM ids in it is evidence of a stall.** On
+  2026-10-28 XSOAR fetched nothing from 00:29 to 13:01 UTC while XSIAM saw
+  129236, 129240 and 129241; a re-save of the instance at 12:59 UTC was
+  followed by the next fetch.
+- **Ids on neither tenant are not reported** (`--ids` counts them): XSOAR
+  normally holds about a third of the id range.
+
+Recovery, on XSOAR, by someone who can edit the instance:
+
+1. `!proofpoint-tr-get-incident incident_id=<id>` for each id in the list;
+   note its TRAP `state`.
+2. Ids still `new`/`open`: open the instance, set `first_fetch` to cover the
+   stretch, use **Reset the "last run" timestamp**, save. The integration's
+   `first_fetch` is read only when its last run is empty, so a save without
+   the reset refetches nothing; the reset also refetches every other
+   `new`/`open` incident in that span, which the Key-Trap playbook's "Search +
+   link similar Trap incidents" step closes as duplicates.
+3. Ids closed on TRAP: create a `Key-Trap Alert` incident by hand from the
+   command's output, or accept them as handled on TRAP.
+4. Run `make trap-gap` again: the ids should have left the list.
+
 - **`--xsoar-profile`** (default `xsoar-prod`) is the XSOAR side; `--profile`
   the XSIAM side.
 

@@ -1,0 +1,536 @@
+id: 7b2d9c41-3e8f-4a65-9c1d-5f0e2a8b6d43
+version: -1
+vcShouldKeepItemLegacyProdMachine: false
+aclrelations: []
+aclowner:
+  id: ''
+  type: ''
+  name: ''
+name: Security Engineering - Broker Disconnect Paging
+description: |-
+  Pages Security Engineering-Endpoints when the correlation rule "KB SECENG - Broker Disconnected (Health)" raises an alert. Extracts the broker hostname from the audit message, opens a ServiceNow incident with the agreed payload (category Infrastructure, subcategory Endpoint Security / Broker, impact and urgency 2, triage checklist in the description, u_correlation_id and u_source_system set), writes the ticket number back to the alert, and optionally sends a <page> email as well.
+
+  The audit event carries only the broker hostname, the cluster and the disconnect time. Broker IP, disconnect duration, affected endpoint count and the CMDB CI sys_id are not available from management_auditing and are marked as such in the ticket.
+
+  Inputs: ServiceNowInstance, AssignmentGroup, CallerId, TenantUrl, PageEmail
+  Outputs: ServiceNow.Ticket.Number, ServiceNow.Ticket.ID, BrokerHostname
+
+  Author: Antwan van der Stap
+  Integration Dependencies: ServiceNow v2; mail-sender when PageEmail is set
+  ServiceNow RITM: N/A
+  Control Procedures: N/A
+  UID: N/A
+tags:
+- SECENG
+- Primary-SNO-Incident
+- Primary-Notification
+- dev
+- vandean
+starttaskid: '0'
+tasks:
+  '0':
+    id: '0'
+    taskid: 3c7f1a2e-8b4d-4e9a-9c1f-2d6e5a7b8c90
+    type: start
+    task:
+      id: 3c7f1a2e-8b4d-4e9a-9c1f-2d6e5a7b8c90
+      version: -1
+      name: ''
+      type: start
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '1'
+    separatecontext: false
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 50
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '1':
+    id: '1'
+    taskid: 5a1c9d3e-2f7b-4c8a-8e1d-9b3a6c4f7d21
+    type: regular
+    task:
+      id: 5a1c9d3e-2f7b-4c8a-8e1d-9b3a6c4f7d21
+      version: -1
+      name: Extract broker hostname
+      description: 'The audit message reads "Broker VM <hostname> (ID: <device id>) has disconnected from the Cortex XDR server."; the hostname is taken from it so the playbook does not depend on the rule''s field mapping.'
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: SetAndHandleEmpty
+    nexttasks:
+      '#none#':
+      - '2'
+    scriptarguments:
+      key:
+        simple: BrokerHostname
+      append:
+        simple: 'false'
+      value:
+        complex:
+          root: alert.details
+          transformers:
+          - operator: RegexExtractAll
+            args:
+              error_if_no_match: {}
+              ignore_case: {}
+              multi_line: {}
+              period_matches_newline: {}
+              regex:
+                value:
+                  simple: Broker VM (\S+)
+              unpack_matches:
+                value:
+                  simple: 'true'
+          - operator: FirstArrayElement
+    separatecontext: false
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 200
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '2':
+    id: '2'
+    taskid: 6b2d0e4f-3a8c-4d9b-9f2e-0c4b7d5a8e32
+    type: regular
+    task:
+      id: 6b2d0e4f-3a8c-4d9b-9f2e-0c4b7d5a8e32
+      version: -1
+      name: Read cluster name
+      description: The rule maps the cluster it derives from the hostname onto the alert's Cluster Name field.
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: SetAndHandleEmpty
+    nexttasks:
+      '#none#':
+      - '3'
+    scriptarguments:
+      key:
+        simple: ClusterName
+      append:
+        simple: 'false'
+      value:
+        complex:
+          root: alert.clustername
+          transformers:
+          - operator: FirstArrayElement
+    separatecontext: false
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 350
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '3':
+    id: '3'
+    taskid: 7c3e1f5a-4b9d-4e0c-8a3f-1d5c8e6b9f43
+    type: regular
+    task:
+      id: 7c3e1f5a-4b9d-4e0c-8a3f-1d5c8e6b9f43
+      version: -1
+      name: Build ticket description
+      description: The agreed ServiceNow description, with the standard triage checklist.
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: SetAndHandleEmpty
+    nexttasks:
+      '#none#':
+      - '4'
+    scriptarguments:
+      key:
+        simple: TicketDescription
+      append:
+        simple: 'false'
+      value:
+        simple: |-
+          AUTOMATED ALERT: XSIAM Broker Disconnection Detected
+
+          Rule Name: KB SECENG - Broker Disconnected (Health)
+          Alert Domain: Health
+          Target Group: ${inputs.AssignmentGroup}
+
+          --- Incident Details ---
+          • Broker Hostname: ${BrokerHostname}
+          • Broker IP / Cluster: not reported by the audit event / ${ClusterName}
+          • Last Heartbeat Received: before ${alert.occurred} (disconnect recorded by XSIAM)
+          • Disconnect Duration: not reported by the audit event
+          • Affected Downstream Endpoints: not reported by the audit event
+          • Audit Message: ${alert.details}
+          • XSIAM Alert Link: ${inputs.TenantUrl}/alerts?action:openAlertDetails=${alert.id}-overview
+
+          --- Standard Triage Checklist ---
+          [ ] 1. Verify broker VM/host reachability (Ping, SSH, RDP).
+          [ ] 2. Check Broker VM system resources (CPU, Memory, Disk).
+          [ ] 3. Verify Broker VM service status (systemctl status cortex-broker / service logs).
+          [ ] 4. Check for active network/firewall/proxy changes or TLS cert expiration.
+          [ ] 5. Confirm reconnection and ensure downstream endpoint queue drains.
+    separatecontext: false
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 500
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '4':
+    id: '4'
+    taskid: 8d4f2a6b-5c0e-4f1d-9b4a-2e6d9f7c0a54
+    type: regular
+    task:
+      id: 8d4f2a6b-5c0e-4f1d-9b4a-2e6d9f7c0a54
+      version: -1
+      name: Open ServiceNow incident
+      description: Creates the incident for Security Engineering-Endpoints. Values are sent as display values so the assignment group can be named rather than given as a sys_id.
+      script: ServiceNow v2|||servicenow-create-ticket
+      type: regular
+      iscommand: true
+      brand: ServiceNow v2
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#error#':
+      - '7'
+      '#none#':
+      - '5'
+    scriptarguments:
+      ticket_type:
+        simple: incident
+      caller_id:
+        simple: ${inputs.CallerId}
+      assignment_group:
+        simple: ${inputs.AssignmentGroup}
+      category:
+        simple: Infrastructure
+      subcategory:
+        simple: Endpoint Security / Broker
+      contact_type:
+        simple: Automated Alert
+      impact:
+        simple: 2 - Medium
+      urgency:
+        simple: 2 - Medium
+      short_description:
+        simple: '[XSIAM Alert] Broker Disconnected (Health) - ${BrokerHostname}'
+      description:
+        simple: ${TicketDescription}
+      work_notes:
+        simple: Ticket generated automatically via XSIAM Playbook 'Security Engineering - Broker Disconnect Paging'. On-call responder paged via ServiceNow/PagerDuty integration.
+      custom_fields:
+        simple: u_correlation_id=${alert.id};u_source_system=Palo Alto Networks XSIAM
+      input_display_value:
+        simple: 'true'
+      using:
+        simple: ${inputs.ServiceNowInstance}
+    separatecontext: false
+    continueonerror: true
+    continueonerrortype: errorPath
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 650
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '5':
+    id: '5'
+    taskid: 9e5a3b7c-6d1f-4a2e-8c5b-3f7e0a8d1b65
+    type: regular
+    task:
+      id: 9e5a3b7c-6d1f-4a2e-8c5b-3f7e0a8d1b65
+      version: -1
+      name: Write ticket number to the alert
+      description: commands.local.cmd.set.incident
+      script: Builtin|||setAlert
+      type: regular
+      iscommand: true
+      brand: Builtin
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '6'
+    scriptarguments:
+      servicenowticketnumber:
+        simple: ${ServiceNow.Ticket.Number}
+      servicenowticketid:
+        simple: ${ServiceNow.Ticket.ID}
+      servicenowassignmentgroup:
+        simple: ${inputs.AssignmentGroup}
+    separatecontext: false
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 800
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '6':
+    id: '6'
+    taskid: 0f6b4c8d-7e2a-4b3f-9d6c-4a8f1b9e2c76
+    type: condition
+    task:
+      id: 0f6b4c8d-7e2a-4b3f-9d6c-4a8f1b9e2c76
+      version: -1
+      name: Page by email as well?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#default#':
+      - '9'
+      'yes':
+      - '8'
+    separatecontext: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isNotEmpty
+          left:
+            value:
+              simple: inputs.PageEmail
+            iscontext: true
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 950
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '7':
+    id: '7'
+    taskid: 1a7c5d9e-8f3b-4c4a-8e7d-5b9a2c0f3d87
+    type: title
+    task:
+      id: 1a7c5d9e-8f3b-4c4a-8e7d-5b9a2c0f3d87
+      version: -1
+      name: ServiceNow ticket failed
+      description: The incident could not be created; the playbook still offers the email page so the alert is not silent. The error is on the task.
+      type: title
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '6'
+    separatecontext: false
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 850,
+          "y": 800
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '8':
+    id: '8'
+    taskid: 2b8d6e0f-9a4c-4d5b-9f8e-6c0b3d1a4e98
+    type: regular
+    task:
+      id: 2b8d6e0f-9a4c-4d5b-9f8e-6c0b3d1a4e98
+      version: -1
+      name: Send email page
+      description: Same convention as Key - CDA - Paging Operations; "<page>" in the subject.
+      script: mail-sender|||send-mail
+      type: regular
+      iscommand: true
+      brand: mail-sender
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '9'
+    scriptarguments:
+      to:
+        simple: ${inputs.PageEmail}
+      subject:
+        simple: '<page>: [XSIAM Alert] Broker Disconnected (Health) - ${BrokerHostname}'
+      body:
+        simple: |-
+          ${TicketDescription}
+
+          ServiceNow incident: ${ServiceNow.Ticket.Number}
+    separatecontext: false
+    continueonerror: true
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 650,
+          "y": 1100
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '9':
+    id: '9'
+    taskid: 3c9e7f1a-0b5d-4e6c-8a9f-7d1c4e2b5f09
+    type: title
+    task:
+      id: 3c9e7f1a-0b5d-4e6c-8a9f-7d1c4e2b5f09
+      version: -1
+      name: Done
+      type: title
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    separatecontext: false
+    continueonerrortype: ''
+    view: |-
+      {
+        "position": {
+          "x": 450,
+          "y": 1250
+        }
+      }
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+outlinetasks: {}
+view: |-
+  {
+    "linkLabelsPosition": {},
+    "paper": {
+      "dimensions": {
+        "height": 1300,
+        "width": 1000,
+        "x": 50,
+        "y": 0
+      }
+    }
+  }
+inputs:
+- key: ServiceNowInstance
+  value:
+    simple: ServiceNow v2_DEV
+  required: true
+  description: The ServiceNow v2 instance the incident is created through. DEV default; set ServiceNow v2_PROD on the production tenant.
+  playbookInputQuery: null
+- key: AssignmentGroup
+  value:
+    simple: Security Engineering-Endpoints
+  required: true
+  description: ServiceNow assignment group, by display name. Checked 2026-10-28, no group of this name exists on the DEV or PROD ServiceNow instance (nearest are Security Engineering, -SIEM, -PRI, -APV, -CYM); an unknown name is stored as text and routes nowhere.
+  playbookInputQuery: null
+- key: CallerId
+  value:
+    simple: jira_xsoar_user
+  required: true
+  description: ServiceNow caller. Checked 2026-10-28, no user named jira_xsoar_user exists on the DEV or PROD ServiceNow instance; the existing on-call playbooks use caller sys_id a9489e8a8714a1945c6f2f49cebb3595.
+  playbookInputQuery: null
+- key: TenantUrl
+  value:
+    simple: https://kpax.xdr.us.paloaltonetworks.com
+  required: true
+  description: Console URL used to build the alert link in the ticket.
+  playbookInputQuery: null
+- key: PageEmail
+  value: {}
+  required: false
+  description: Optional. When set, a "<page>" email with the same content goes to this address as well.
+  playbookInputQuery: null
+outputs:
+- contextPath: ServiceNow.Ticket.Number
+  description: The incident number that was opened
+  type: string
+- contextPath: ServiceNow.Ticket.ID
+  description: The incident's sys_id
+  type: string
+- contextPath: BrokerHostname
+  description: Broker hostname extracted from the audit message
+  type: string
+dirtyInputs: false
+adopted: false
+possibleresponses: []
