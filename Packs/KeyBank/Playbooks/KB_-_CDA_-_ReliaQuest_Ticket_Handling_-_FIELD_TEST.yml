@@ -1,0 +1,834 @@
+id: 135d6d9b-b7b8-5e46-969c-fc376dfe7109
+vcShouldKeepItemLegacyProdMachine: false
+aclrelations: []
+aclowner:
+  id: ''
+  type: ''
+  name: ''
+name: KB - CDA - ReliaQuest Ticket Handling - FIELD TEST
+description: 'FIELD TEST copy (2026-11-03) of ''KB - CDA - ReliaQuest Ticket Handling'' (cf3cdd3f, v4) with user communication added after Enrichments, as XSOAR''s ''Key - SIEM - Reliaquest'' had it: resolve the user''s email from RQ.Parse / Enrichment, send the template_RQGeneric email through SendEmailReply, and wait up to 3 days on the data-collection form.
+
+
+  Not wired to a trigger: run by hand on a ReliaQuest case to field test. Built by scripts/rq_field_test.py (cortex-xsiam-toolkit). Author of the addition: Antwan van der Stap.'
+tags:
+- CTR
+- FIELD-TEST
+- RQ-Communication
+starttaskid: '0'
+tasks:
+  '0':
+    id: '0'
+    taskid: 3948eeaa-e9c4-4bad-8b49-340a748bdcfc
+    type: start
+    task:
+      id: 3948eeaa-e9c4-4bad-8b49-340a748bdcfc
+      version: -1
+      name: ''
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '6'
+    separatecontext: false
+    continueonerrortype: ''
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 50\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '1':
+    id: '1'
+    taskid: c9a54f7f-0f96-4456-81cc-357a90eca119
+    type: playbook
+    task:
+      id: c9a54f7f-0f96-4456-81cc-357a90eca119
+      version: -1
+      name: Key - CDA - Generic Processing
+      description: 'Generic processing playbook for intake and paging. '
+      playbookName: Key - CDA - Generic Processing
+      type: playbook
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '2'
+    scriptarguments:
+      queue:
+        simple: CTR-Phish
+    separatecontext: true
+    continueonerrortype: ''
+    loop:
+      iscommand: false
+      exitCondition: ''
+      wait: 1
+      max: 0
+    view: "{\n  \"position\": {\n    \"x\": 50,\n    \"y\": 405\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '2':
+    id: '2'
+    taskid: 92f434c0-7f23-44cc-8127-c5b49802ace6
+    type: playbook
+    task:
+      id: 92f434c0-7f23-44cc-8127-c5b49802ace6
+      version: -1
+      name: Key - CDA - Administrative Tasks
+      description: 'Playbook to handle all administrative tasks that are present in all use cases for every team
+
+        Inputs: Use case, team name (TLA)
+
+        Outputs: N/A
+
+        Author: Tyler Olexa (OLEXATI)
+
+        Integration Dependencies: MicrosoftGraphMail
+
+        ServiceNow RITM: N/A
+
+        Control Procedures: N/A
+
+        UID: N/A'
+      playbookName: Key - CDA - Administrative Tasks
+      type: playbook
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '4'
+    scriptarguments:
+      Team Name (TLA):
+        simple: CTR
+      Use Case:
+        simple: KB - CTR - ReliaQuest
+    separatecontext: true
+    continueonerrortype: ''
+    loop:
+      iscommand: false
+      exitCondition: ''
+      wait: 1
+      max: 0
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 590\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '3':
+    id: '3'
+    taskid: 6e33c10a-253a-42fa-87ed-9e450e6dbdab
+    type: playbook
+    task:
+      id: 6e33c10a-253a-42fa-87ed-9e450e6dbdab
+      version: -1
+      name: Key - CDA - Enrichments
+      description: 'This playbook houses all Enrichment playbooks
+
+
+        Inputs: username, source_host, destination_host
+
+        Outputs: JSON Object Enrichment
+
+
+        Author: Richard King (KINGRIC)
+
+        Integration Dependencies: Active Directory, ServiceNow'
+      playbookName: Key - CDA - Enrichments
+      type: playbook
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '8'
+    scriptarguments:
+      source_host:
+        simple: ${RQ.Parse.PrimaryHost}
+      username:
+        simple: ${RQ.Parse.PrimaryUser}
+    separatecontext: true
+    continueonerrortype: ''
+    loop:
+      iscommand: false
+      exitCondition: ''
+      wait: 1
+      max: 100
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 960\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '4':
+    id: '4'
+    taskid: b91408e6-7c8f-4eaa-8ea0-3e6812bb5bf9
+    type: regular
+    task:
+      id: b91408e6-7c8f-4eaa-8ea0-3e6812bb5bf9
+      version: -1
+      name: Parse RQ Ticket and Display Results
+      description: Display parser for ReliaQuest tickets.
+      scriptName: Key-CDA-RQParseDisplay
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '3'
+    separatecontext: false
+    continueonerrortype: ''
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 775\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '5':
+    id: '5'
+    taskid: 6153ec60-f812-4672-8894-b79b9fedfc55
+    type: title
+    task:
+      id: 6153ec60-f812-4672-8894-b79b9fedfc55
+      version: -1
+      name: Done
+      type: title
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    separatecontext: false
+    continueonerrortype: ''
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 2350\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '6':
+    id: '6'
+    taskid: bc6ebd4a-29d7-4b69-beb1-cf149d0ecb72
+    type: condition
+    task:
+      id: bc6ebd4a-29d7-4b69-beb1-cf149d0ecb72
+      version: -1
+      name: Determine Queue
+      description: "This conditional evaluates incoming ReliaQuest issues and sets the appropriate queue.  \n\nIf the issue.name field contain one of the following keyword strings: \"email\", \"phish\", \"phishing\" the Queue is set to CTR-Phish.\n\nElse,\n\nThe queue is set to CTR-SIEM.\n"
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#default#':
+      - '7'
+      'yes':
+      - '1'
+    separatecontext: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: match
+          left:
+            value:
+              simple: issue.name
+            iscontext: true
+          right:
+            value:
+              simple: (?i).*(email|phish).*
+    continueonerrortype: ''
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 220\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '7':
+    id: '7'
+    taskid: 1ae94c8e-4172-4037-a9d9-8ce074e24385
+    type: playbook
+    task:
+      id: 1ae94c8e-4172-4037-a9d9-8ce074e24385
+      version: -1
+      name: Key - CDA - Generic Processing
+      description: 'Generic processing playbook for intake and paging. '
+      playbookName: Key - CDA - Generic Processing
+      type: playbook
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    nexttasks:
+      '#none#':
+      - '2'
+    scriptarguments:
+      queue:
+        simple: CTR-SIEM
+    separatecontext: true
+    continueonerrortype: ''
+    loop:
+      iscommand: false
+      exitCondition: ''
+      wait: 1
+      max: 0
+    view: "{\n  \"position\": {\n    \"x\": 480,\n    \"y\": 405\n  }\n}"
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+  '8':
+    id: '8'
+    taskid: 7b88c2b4-6ee7-56cf-b82c-efaed7a7ded3
+    type: condition
+    task:
+      id: 7b88c2b4-6ee7-56cf-b82c-efaed7a7ded3
+      version: -1
+      name: Contact the user?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: Yes when the parsed RQ ticket names a human user (RQ.Parse.UserIsSystem is false and a username or email was found). System accounts and tickets without a user go straight to Done, as the SYSTEM branch did on XSOAR.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isFalse
+          left:
+            value:
+              simple: RQ.Parse.UserIsSystem
+            iscontext: true
+      - - operator: isNotEmpty
+          left:
+            value:
+              simple: RQ.Parse.UserEmail
+            iscontext: true
+        - operator: isNotEmpty
+          left:
+            value:
+              simple: RQ.Parse.Username
+            iscontext: true
+    nexttasks:
+      '#default#':
+      - '5'
+      'yes':
+      - '9'
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 1125\n  }\n}"
+  '9':
+    id: '9'
+    taskid: bc02e662-b11d-5c89-be85-6048029601b6
+    type: regular
+    task:
+      id: bc02e662-b11d-5c89-be85-6048029601b6
+      version: -1
+      name: Prepare the user email
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Key-CDA-RQEmailCommunication
+      description: Resolves the recipient (RQ.Parse.UserEmail, else the enriched source account's email; manager on CC), fills list template_RQGeneric, makes the data-collection link for task 12 and sets the emailnew* fields.
+    separatecontext: false
+    continueonerrortype: errorPath
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      collection_task_id:
+        simple: '12'
+      template_list:
+        simple: template_RQGeneric
+    nexttasks:
+      '#none#':
+      - '10'
+      '#error#':
+      - '16'
+    continueonerror: true
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 1300\n  }\n}"
+  '10':
+    id: '10'
+    taskid: f8ce6831-c22e-5d7d-beae-a078a8207aaa
+    type: condition
+    task:
+      id: f8ce6831-c22e-5d7d-beae-a078a8207aaa
+      version: -1
+      name: Recipient found?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: RQEmail.Found is set by the prepare step.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isTrue
+          left:
+            value:
+              simple: RQEmail.Found
+            iscontext: true
+    nexttasks:
+      '#default#':
+      - '18'
+      'yes':
+      - '11'
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 1475\n  }\n}"
+  '11':
+    id: '11'
+    taskid: 54e102fb-e73e-5d9b-9b2c-ce5c91a14eab
+    type: regular
+    task:
+      id: 54e102fb-e73e-5d9b-9b2c-ce5c91a14eab
+      version: -1
+      name: Send email to user
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: SendEmailReply
+      description: 'Email Communication pack: new thread from the emailnew* fields through the SOC sender.'
+    separatecontext: false
+    continueonerrortype: errorPath
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      mail_sender_instance:
+        simple: MicrosoftGraphMail_SOC_Sender
+      new_thread:
+        simple: 'true'
+    nexttasks:
+      '#none#':
+      - '12'
+      '#error#':
+      - '16'
+    continueonerror: true
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 1650\n  }\n}"
+  '12':
+    id: '12'
+    taskid: 0ad08b1a-237a-59dd-a8a3-1b9333362b85
+    type: collection
+    task:
+      id: 0ad08b1a-237a-59dd-a8a3-1b9333362b85
+      version: -1
+      name: Confirm activity with user
+      type: collection
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 2
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    message:
+      to:
+        simple: ${issue.emailnewrecipients}
+      subject: null
+      body: null
+      methods: []
+      format: ''
+      bcc: null
+      cc: null
+      timings:
+        retriescount: 2
+        retriesinterval: 360
+        completeafterreplies: 1
+        completeafterv2: true
+        completeaftersla: false
+    form:
+      questions:
+      - id: '0'
+        label: ''
+        labelarg:
+          simple: Was this expected activity?
+        required: true
+        gridcolumns: []
+        defaultrows: []
+        type: singleSelect
+        options: []
+        optionsarg:
+        - simple: 'Yes'
+        - simple: 'No'
+        fieldassociated: ''
+        placeholder: ''
+        tooltip: ''
+        readonly: false
+      - id: '1'
+        label: ''
+        labelarg:
+          simple: 'If yes: the change record number or business reason'
+        required: false
+        gridcolumns: []
+        defaultrows: []
+        type: shortText
+        options: []
+        optionsarg: []
+        fieldassociated: ''
+        placeholder: ''
+        tooltip: ''
+        readonly: false
+      - id: '2'
+        label: ''
+        labelarg:
+          simple: Anything else we should know?
+        required: false
+        gridcolumns: []
+        defaultrows: []
+        type: longText
+        options: []
+        optionsarg: []
+        fieldassociated: ''
+        placeholder: ''
+        tooltip: ''
+        readonly: false
+      title: Please confirm this activity
+      description: ''
+      sender: ''
+      expired: false
+      totalanswers: 0
+      syncid: ''
+    sla:
+      minutes: 0
+      hours: 0
+      days: 3
+      weeks: 0
+    nexttasks:
+      '#none#':
+      - '13'
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 1825\n  }\n}"
+  '13':
+    id: '13'
+    taskid: 86effb95-931f-532b-8665-5b58b025d7af
+    type: condition
+    task:
+      id: 86effb95-931f-532b-8665-5b58b025d7af
+      version: -1
+      name: Did the user confirm?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: First answer of the form.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isEqualString
+          left:
+            value:
+              simple: Confirm activity with user.Answers.0
+            iscontext: true
+          right:
+            value:
+              simple: 'Yes'
+    nexttasks:
+      '#default#':
+      - '15'
+      'yes':
+      - '14'
+    view: "{\n  \"position\": {\n    \"x\": 265,\n    \"y\": 2000\n  }\n}"
+  '14':
+    id: '14'
+    taskid: 09e11e3a-b0cf-5514-8eb2-fbc4af7882a2
+    type: regular
+    task:
+      id: 09e11e3a-b0cf-5514-8eb2-fbc4af7882a2
+      version: -1
+      name: 'User confirmed: expected activity'
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Print
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      value:
+        simple: 'User confirmed the activity as expected. Change record / reason: ${Confirm activity with user.Answers.1}. Notes: ${Confirm activity with user.Answers.2}'
+    nexttasks:
+      '#none#':
+      - '5'
+    view: "{\n  \"position\": {\n    \"x\": 90,\n    \"y\": 2175\n  }\n}"
+  '15':
+    id: '15'
+    taskid: 1ab02263-ad54-5a5c-b8a9-e3e512279227
+    type: regular
+    task:
+      id: 1ab02263-ad54-5a5c-b8a9-e3e512279227
+      version: -1
+      name: 'Not confirmed or no reply: analyst review'
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Print
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      value:
+        simple: 'User did NOT confirm the activity (answer: ''${Confirm activity with user.Answers.0}'') or did not reply within 3 days. Notes: ${Confirm activity with user.Answers.2}. Analyst review required.'
+    nexttasks:
+      '#none#':
+      - '5'
+    view: "{\n  \"position\": {\n    \"x\": 440,\n    \"y\": 2175\n  }\n}"
+  '16':
+    id: '16'
+    taskid: 094fcfb9-9761-5567-aacf-52308052ea40
+    type: regular
+    task:
+      id: 094fcfb9-9761-5567-aacf-52308052ea40
+      version: -1
+      name: Pre Error Handling Script
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Key-CDA-GetErrorsFromEntryCustom
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      entry_id:
+        simple: ${lastCompletedTaskEntries}
+    nexttasks:
+      '#none#':
+      - '17'
+    view: "{\n  \"position\": {\n    \"x\": 1000,\n    \"y\": 1300\n  }\n}"
+  '17':
+    id: '17'
+    taskid: e8c582ec-165a-5e39-b13c-792fc1302e57
+    type: playbook
+    task:
+      id: e8c582ec-165a-5e39-b13c-792fc1302e57
+      version: -1
+      name: Key - CDA - Error Handling
+      type: playbook
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      playbookName: Key - CDA - Error Handling
+      description: To be used as a sub-playbook for specific error handling
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      CaseId:
+        simple: ${issue.id}
+      ErrorReason:
+        simple: ${ErrorEntries}
+      email_to:
+        simple: cyber_security_content_authors@keybank.com
+    loop:
+      iscommand: false
+      exitCondition: ''
+      wait: 1
+      max: 0
+    view: "{\n  \"position\": {\n    \"x\": 1000,\n    \"y\": 1475\n  }\n}"
+  '18':
+    id: '18'
+    taskid: aaa210b1-e832-5921-a231-7778dafd6665
+    type: collection
+    task:
+      id: aaa210b1-e832-5921-a231-7778dafd6665
+      version: -1
+      name: Enter the email address of the user to contact
+      type: collection
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 2
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    message:
+      to: null
+      subject: null
+      body: null
+      methods: []
+      format: ''
+      bcc: null
+      cc: null
+      timings:
+        retriescount: 2
+        retriesinterval: 360
+        completeafterreplies: 1
+        completeafterv2: true
+        completeaftersla: false
+    form:
+      questions:
+      - id: '0'
+        label: ''
+        labelarg:
+          simple: Email address of the person to ask about this activity
+        required: true
+        gridcolumns: []
+        defaultrows: []
+        type: shortText
+        options: []
+        optionsarg: []
+        fieldassociated: ''
+        placeholder: ''
+        tooltip: ''
+        readonly: false
+      title: No email could be resolved for this ReliaQuest case
+      description: ''
+      sender: ''
+      expired: false
+      totalanswers: 0
+      syncid: ''
+    nexttasks:
+      '#none#':
+      - '19'
+    view: "{\n  \"position\": {\n    \"x\": 700,\n    \"y\": 1475\n  }\n}"
+  '19':
+    id: '19'
+    taskid: 244def82-0057-5a33-b066-64d43d516ec9
+    type: regular
+    task:
+      id: 244def82-0057-5a33-b066-64d43d516ec9
+      version: -1
+      name: Prepare the user email (analyst-supplied address)
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Key-CDA-RQEmailCommunication
+    separatecontext: false
+    continueonerrortype: errorPath
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      collection_task_id:
+        simple: '12'
+      template_list:
+        simple: template_RQGeneric
+      recipients:
+        simple: ${Enter the email address of the user to contact.Answers.0}
+    nexttasks:
+      '#none#':
+      - '11'
+      '#error#':
+      - '16'
+    continueonerror: true
+    view: "{\n  \"position\": {\n    \"x\": 700,\n    \"y\": 1650\n  }\n}"
+outlinetasks: {}
+view: "{\n  \"linkLabelsPosition\": {},\n  \"paper\": {\n    \"dimensions\": {\n      \"height\": 2500,\n      \"width\": 1200,\n      \"x\": 50,\n      \"y\": 50\n    }\n  }\n}"
+inputs: []
+outputs: []
+quiet: false
+adopted: true
+possibleresponses: []
+version: -1
