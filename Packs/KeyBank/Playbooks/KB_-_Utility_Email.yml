@@ -1,0 +1,748 @@
+id: cb0d98b0-5056-5df1-b535-04dcb894429a
+version: -1
+vcShouldKeepItemLegacyProdMachine: false
+name: KB - Utility Email
+description: 'Generic user communication for any investigation: resolve who to email (Set Recipients / Enrichment / input), prepare the template email with a data-collection link (Key-CDA-UtilityEmail), send it (automatically via SendEmailReply when auto_send is true, otherwise the analyst sends from the Email Threads tab), then wait up to 2 days for the user''s answer on the form and expose it as UtilityEmail.Answer / UtilityEmail.Findings.
+
+
+  Call it as a sub-playbook after enrichment. Every failure inside is caught and noted in the war room, so the caller continues. Built by scripts/utility_email.py (cortex-xsiam-toolkit), 2026-11-05. Author: Antwan van der Stap.'
+tags:
+- CDA
+- Utility
+- Email-Communication
+starttaskid: '0'
+quiet: false
+inputs:
+- key: recipients
+  value:
+    simple: ''
+  required: false
+  description: 'To line, comma-separated. Empty: resolved from the issue''s emailnewrecipients field, Key - CDA - Set Recipients for Email Sending (when resolve_recipients is true) or Enrichment.User.Email_Recipients.'
+  playbookInputQuery: null
+- key: cc
+  value:
+    simple: ''
+  required: false
+  description: 'CC line. Empty: the manager / owner from Set Recipients or Enrichment.'
+  playbookInputQuery: null
+- key: subject
+  value:
+    simple: ''
+  required: false
+  description: 'Empty: ''<RESPONSE REQUIRED>: <issue name> - <user>''.'
+  playbookInputQuery: null
+- key: body_text
+  value:
+    simple: ''
+  required: false
+  description: 'Text for the %DESCRIPTION% placeholder of the template. Empty: the issue''s alertdescription field, else its details.'
+  playbookInputQuery: null
+- key: template_list
+  value:
+    simple: template_SOC_generic
+  required: false
+  description: XSIAM list holding the HTML email body (%DESCRIPTION% and %LINK% placeholders).
+  playbookInputQuery: null
+- key: resolve_recipients
+  value:
+    simple: 'true'
+  required: false
+  description: 'true: run Key - CDA - Set Recipients for Email Sending when recipients is empty.'
+  playbookInputQuery: null
+- key: auto_send
+  value:
+    simple: 'false'
+  required: false
+  description: 'true: send through SendEmailReply at once. false: the analyst sends from the Email Threads tab (house default).'
+  playbookInputQuery: null
+- key: mail_sender_instance
+  value:
+    simple: MicrosoftGraphMail_SOC_Sender
+  required: false
+  description: Graph Mail instance SendEmailReply sends through when auto_send is true.
+  playbookInputQuery: null
+inputSections:
+- inputs:
+  - recipients
+  - cc
+  - subject
+  - body_text
+  - template_list
+  - resolve_recipients
+  - auto_send
+  - mail_sender_instance
+  name: General (Inputs group)
+  description: Generic group for inputs
+outputs:
+- contextPath: UtilityEmail.Found
+  description: true when an email could be prepared
+  type: boolean
+- contextPath: UtilityEmail.Recipients
+  description: To line used
+  type: string
+- contextPath: UtilityEmail.CC
+  description: CC line used
+  type: string
+- contextPath: UtilityEmail.Subject
+  description: Subject used
+  type: string
+- contextPath: UtilityEmail.Link
+  description: Data-collection form link embedded in the body
+  type: string
+- contextPath: UtilityEmail.Sent
+  description: true when SendEmailReply sent it (auto_send)
+  type: boolean
+- contextPath: UtilityEmail.Answer
+  description: User's answer to 'Was this expected activity?' (Yes / No / empty on timeout)
+  type: string
+- contextPath: UtilityEmail.Findings
+  description: User's free-text explanation
+  type: string
+outputSections:
+- outputs:
+  - UtilityEmail.Found
+  - UtilityEmail.Recipients
+  - UtilityEmail.CC
+  - UtilityEmail.Subject
+  - UtilityEmail.Link
+  - UtilityEmail.Sent
+  - UtilityEmail.Answer
+  - UtilityEmail.Findings
+  name: General (Outputs group)
+  description: Generic group for outputs
+tasks:
+  '0':
+    id: '0'
+    taskid: ba9c9f2a-572f-5e20-a095-adcbc682665c
+    type: start
+    task:
+      id: ba9c9f2a-572f-5e20-a095-adcbc682665c
+      version: -1
+      name: ''
+      type: start
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    nexttasks:
+      '#none#':
+      - '1'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 50\n  }\n}"
+  '1':
+    id: '1'
+    taskid: 26071984-255f-5841-bca1-d11e8864d9cc
+    type: condition
+    task:
+      id: 26071984-255f-5841-bca1-d11e8864d9cc
+      version: -1
+      name: Recipients given?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: The caller passed a To line.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isNotEmpty
+          left:
+            value:
+              simple: inputs.recipients
+            iscontext: true
+    nexttasks:
+      '#default#':
+      - '2'
+      'yes':
+      - '3'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 200\n  }\n}"
+  '2':
+    id: '2'
+    taskid: 5b8be714-b29e-590a-a433-4c93acb551fa
+    type: condition
+    task:
+      id: 5b8be714-b29e-590a-a433-4c93acb551fa
+      version: -1
+      name: Resolve recipients from enrichment?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: resolve_recipients input; needs Enrichment.User in context (Key - CDA - Enrichments).
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isTrue
+          left:
+            value:
+              simple: inputs.resolve_recipients
+            iscontext: true
+    nexttasks:
+      '#default#':
+      - '3'
+      'yes':
+      - '4'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 370\n  }\n}"
+  '4':
+    id: '4'
+    taskid: 13126af8-3b45-537a-ae26-39ab67dd76e2
+    type: playbook
+    task:
+      id: 13126af8-3b45-537a-ae26-39ab67dd76e2
+      version: -1
+      name: Key - CDA - Set Recipients for Email Sending
+      type: playbook
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      playbookName: Key - CDA - Set Recipients for Email Sending
+      description: 'House recipient logic: Enrichment.User.Email_Recipients, executives and assistants, analyst form when nothing is found. Writes emailnewrecipients / addcctoemail.'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    nexttasks:
+      '#none#':
+      - '3'
+    continueonerror: true
+    loop:
+      iscommand: false
+      exitCondition: ''
+      wait: 1
+      max: 0
+    view: "{\n  \"position\": {\n    \"x\": 700,\n    \"y\": 540\n  }\n}"
+  '3':
+    id: '3'
+    taskid: ad53c16f-4cf7-5290-add3-246874f1e31f
+    type: regular
+    task:
+      id: ad53c16f-4cf7-5290-add3-246874f1e31f
+      version: -1
+      name: Prepare the email
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Key-CDA-UtilityEmail
+      description: Resolves To/CC, fills the template, makes the form link for the task named 'Confirm activity with user' and sets the emailnew* fields.
+    separatecontext: false
+    continueonerrortype: errorPath
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      collection_task_name:
+        simple: Confirm activity with user
+      template_list:
+        simple: ${inputs.template_list}
+      subject:
+        simple: ${inputs.subject}
+      body_text:
+        simple: ${inputs.body_text}
+      cc:
+        simple: ${inputs.cc}
+      recipients:
+        simple: ${inputs.recipients}
+    nexttasks:
+      '#none#':
+      - '5'
+      '#error#':
+      - '12'
+    continueonerror: true
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 720\n  }\n}"
+  '5':
+    id: '5'
+    taskid: 0ecb6346-7a35-59f2-901f-16d5638c1492
+    type: condition
+    task:
+      id: 0ecb6346-7a35-59f2-901f-16d5638c1492
+      version: -1
+      name: Recipient found?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: UtilityEmail.Found from the prepare step.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isTrue
+          left:
+            value:
+              simple: UtilityEmail.Found
+            iscontext: true
+    nexttasks:
+      '#default#':
+      - '10'
+      'yes':
+      - '6'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 890\n  }\n}"
+  '10':
+    id: '10'
+    taskid: c630391a-2046-5eaf-b24d-6240d34e93a4
+    type: collection
+    task:
+      id: c630391a-2046-5eaf-b24d-6240d34e93a4
+      version: -1
+      name: Who should receive this email?
+      type: collection
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: Analyst fallback when neither the inputs nor the enrichment gave an address.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 2
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    message:
+      to: null
+      subject: null
+      body: null
+      methods: []
+      format: ''
+      bcc: null
+      cc: null
+      timings:
+        retriescount: 2
+        retriesinterval: 360
+        completeafterreplies: 1
+        completeafterv2: true
+        completeaftersla: false
+    form:
+      questions:
+      - id: '0'
+        label: ''
+        labelarg:
+          simple: Email address(es) of the person to contact, comma-separated
+        required: true
+        gridcolumns: []
+        defaultrows: []
+        type: shortText
+        options: []
+        optionsarg: []
+        fieldassociated: ''
+        placeholder: ''
+        tooltip: ''
+        readonly: false
+      title: No recipient could be resolved for this email
+      description: ''
+      sender: ''
+      expired: false
+      totalanswers: 0
+      syncid: ''
+    nexttasks:
+      '#none#':
+      - '11'
+    view: "{\n  \"position\": {\n    \"x\": 800,\n    \"y\": 1060\n  }\n}"
+  '11':
+    id: '11'
+    taskid: 1544073a-ccca-5352-a666-1adae967b926
+    type: regular
+    task:
+      id: 1544073a-ccca-5352-a666-1adae967b926
+      version: -1
+      name: Prepare the email (analyst-supplied address)
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Key-CDA-UtilityEmail
+      description: ''
+    separatecontext: false
+    continueonerrortype: errorPath
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      collection_task_name:
+        simple: Confirm activity with user
+      template_list:
+        simple: ${inputs.template_list}
+      subject:
+        simple: ${inputs.subject}
+      body_text:
+        simple: ${inputs.body_text}
+      cc:
+        simple: ${inputs.cc}
+      recipients:
+        simple: ${Who should receive this email?.Answers.0}
+    nexttasks:
+      '#none#':
+      - '6'
+      '#error#':
+      - '12'
+    continueonerror: true
+    view: "{\n  \"position\": {\n    \"x\": 800,\n    \"y\": 1230\n  }\n}"
+  '6':
+    id: '6'
+    taskid: 930ee2df-38fb-5caa-9c4b-65fae3ac9cc7
+    type: condition
+    task:
+      id: 930ee2df-38fb-5caa-9c4b-65fae3ac9cc7
+      version: -1
+      name: Send automatically?
+      type: condition
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: auto_send input. Otherwise the analyst sends the prepared email from the Email Threads tab.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    conditions:
+    - label: 'yes'
+      condition:
+      - - operator: isTrue
+          left:
+            value:
+              simple: inputs.auto_send
+            iscontext: true
+    nexttasks:
+      '#default#':
+      - '8'
+      'yes':
+      - '7'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 1060\n  }\n}"
+  '7':
+    id: '7'
+    taskid: 468c25bb-5f5b-5038-8320-747ba92efaf0
+    type: regular
+    task:
+      id: 468c25bb-5f5b-5038-8320-747ba92efaf0
+      version: -1
+      name: Send email (SendEmailReply)
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: SendEmailReply
+      description: 'Email Communication pack: new thread from the emailnew* fields.'
+    separatecontext: false
+    continueonerrortype: errorPath
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      mail_sender_instance:
+        simple: ${inputs.mail_sender_instance}
+      new_thread:
+        simple: 'true'
+    nexttasks:
+      '#none#':
+      - '15'
+      '#error#':
+      - '12'
+    continueonerror: true
+    view: "{\n  \"position\": {\n    \"x\": 250,\n    \"y\": 1230\n  }\n}"
+  '15':
+    id: '15'
+    taskid: 83949231-c71a-58b8-9010-b7622bf1d3c9
+    type: regular
+    task:
+      id: 83949231-c71a-58b8-9010-b7622bf1d3c9
+      version: -1
+      name: Mark as sent
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Set
+      description: ''
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      key:
+        simple: UtilityEmail.Sent
+      value:
+        simple: 'true'
+    nexttasks:
+      '#none#':
+      - '8'
+    view: "{\n  \"position\": {\n    \"x\": 250,\n    \"y\": 1400\n  }\n}"
+  '8':
+    id: '8'
+    taskid: 19908cd6-1011-50d7-ac4e-08c361f783c9
+    type: collection
+    task:
+      id: 19908cd6-1011-50d7-ac4e-08c361f783c9
+      version: -1
+      name: Confirm activity with user
+      type: collection
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      description: 'MANUAL SEND: when auto_send is false, open the Email Threads tab and send the prepared email now. The user''s form answer completes this task; it times out after 2 days.'
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 2
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    message:
+      to: null
+      subject: null
+      body: null
+      methods:
+      - pushLinkToContext
+      format: ''
+      bcc: null
+      cc: null
+      timings:
+        retriescount: 2
+        retriesinterval: 360
+        completeafterreplies: 1
+        completeafterv2: true
+        completeaftersla: false
+    form:
+      questions:
+      - id: '0'
+        label: ''
+        labelarg:
+          simple: Was this expected activity?
+        required: true
+        gridcolumns: []
+        defaultrows: []
+        type: singleSelect
+        options: []
+        optionsarg:
+        - simple: 'Yes'
+        - simple: 'No'
+        fieldassociated: ''
+        placeholder: ''
+        tooltip: ''
+        readonly: false
+      - id: '1'
+        label: ''
+        labelarg:
+          simple: Please explain (change record, business reason, anything else we should know)
+        required: false
+        gridcolumns: []
+        defaultrows: []
+        type: longText
+        options: []
+        optionsarg: []
+        fieldassociated: ''
+        placeholder: ''
+        tooltip: ''
+        readonly: false
+      title: Please confirm this activity
+      description: ''
+      sender: ''
+      expired: false
+      totalanswers: 0
+      syncid: ''
+    sla:
+      minutes: 0
+      hours: 0
+      days: 2
+      weeks: 0
+    nexttasks:
+      '#none#':
+      - '9'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 1570\n  }\n}"
+  '9':
+    id: '9'
+    taskid: 23d05ef7-79b1-533e-bd80-887def0f0c5f
+    type: regular
+    task:
+      id: 23d05ef7-79b1-533e-bd80-887def0f0c5f
+      version: -1
+      name: Record the answer
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Set
+      description: ''
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      key:
+        simple: UtilityEmail.Answer
+      value:
+        simple: ${Confirm activity with user.Answers.0}
+    nexttasks:
+      '#none#':
+      - '13'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 1740\n  }\n}"
+  '13':
+    id: '13'
+    taskid: fe07d5c0-bdbd-5676-9ec0-25e6d1054029
+    type: regular
+    task:
+      id: fe07d5c0-bdbd-5676-9ec0-25e6d1054029
+      version: -1
+      name: Record the findings
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Set
+      description: ''
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      key:
+        simple: UtilityEmail.Findings
+      value:
+        simple: ${Confirm activity with user.Answers.1}
+    nexttasks:
+      '#none#':
+      - '14'
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 1910\n  }\n}"
+  '12':
+    id: '12'
+    taskid: 8923c1cc-560d-50b1-b1dc-6b4b58bf3329
+    type: regular
+    task:
+      id: 8923c1cc-560d-50b1-b1dc-6b4b58bf3329
+      version: -1
+      name: Email could not be prepared or sent
+      type: regular
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+      scriptName: Print
+      description: Caught here so the calling playbook continues.
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    scriptarguments:
+      value:
+        simple: 'KB - Utility Email: the email step failed and was skipped. Last entries: ${lastCompletedTaskEntries}'
+    nexttasks:
+      '#none#':
+      - '14'
+    view: "{\n  \"position\": {\n    \"x\": 1100,\n    \"y\": 890\n  }\n}"
+  '14':
+    id: '14'
+    taskid: f838a4d0-fe6b-5c24-9767-5438fc328672
+    type: title
+    task:
+      id: f838a4d0-fe6b-5c24-9767-5438fc328672
+      version: -1
+      name: Done
+      type: title
+      iscommand: false
+      brand: ''
+      playbooktaskmissingcomponent: null
+      istaskmissingcomponenterrordismissed: false
+    separatecontext: false
+    continueonerrortype: ''
+    note: false
+    timertriggers: []
+    ignoreworker: false
+    skipunavailable: false
+    quietmode: 0
+    isoversize: false
+    isautoswitchedtoquietmode: false
+    nexttasks: {}
+    view: "{\n  \"position\": {\n    \"x\": 450,\n    \"y\": 2080\n  }\n}"
+view: "{\n  \"linkLabelsPosition\": {},\n  \"paper\": {\n    \"dimensions\": {\n      \"height\": 2250,\n      \"width\": 1300,\n      \"x\": 50,\n      \"y\": 50\n    }\n  }\n}"
