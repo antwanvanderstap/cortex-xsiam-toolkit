@@ -315,6 +315,27 @@ def alert_name(evidence: Evidence, issue: str) -> str:
     return "(job, no alert)" if not ISSUE_ID.match(str(issue)) else "(alert not in window)"
 
 
+def stamp_of(row: dict) -> int:
+    """The row's ``_time`` as epoch milliseconds; the tenant has sent it as a number and,
+    since November 2026, as text such as ``2026-11-04 18:33:38.539721 UTC``."""
+    raw = row.get("_time")
+    if raw in (None, ""):
+        return 0
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    text = str(raw).strip()
+    if text.isdigit():
+        return int(text)
+    text = re.sub(r"\s*UTC$", "", text)
+    try:
+        parsed = datetime.fromisoformat(text.replace(" ", "T"))
+    except ValueError:
+        return 0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return int(parsed.timestamp() * 1000)
+
+
 def groups_of(evidence: Evidence, names: dict[str, str] | None = None) -> list[Group]:
     """Task errors grouped by playbook, task, script and message, largest first."""
     names = names or playbook_names(evidence)
@@ -330,7 +351,7 @@ def groups_of(evidence: Evidence, names: dict[str, str] | None = None) -> list[G
             kind=str(row.get("type") or ""),
         )
         group = found.setdefault(group.key, group)
-        stamp = int(row.get("_time") or 0)
+        stamp = stamp_of(row)
         group.count += 1
         group.issues.add(str(row.get("entity_id")))
         group.first = min(group.first or stamp, stamp)
@@ -361,7 +382,7 @@ def timeline(evidence: Evidence) -> list[tuple[str, str, int]]:
     """(UTC day, task, errors), by day then by count."""
     counts: collections.Counter = collections.Counter()
     for row in evidence.errors:
-        day = datetime.fromtimestamp(int(row.get("_time") or 0) / 1000, UTC).strftime("%Y-%m-%d")
+        day = datetime.fromtimestamp(stamp_of(row) / 1000, UTC).strftime("%Y-%m-%d")
         counts[(day, str(row.get("task_name") or ""))] += 1
     return sorted(((d, t, n) for (d, t), n in counts.items()), key=lambda t: (t[0], -t[2]))
 
