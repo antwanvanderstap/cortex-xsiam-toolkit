@@ -38,6 +38,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`build_xsiam_dashboard.py`](build_xsiam_dashboard.py) | Turn the same report YAML into native XSIAM dashboard content | Offline (writes files) |
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
 | [`test_correlation.py`](test_correlation.py) | Test a correlation rule's query against example logs | Offline; tenant with `--live` (**writes events**) |
+| [`regression_report.py`](regression_report.py) | Regression-test one deployed or draft correlation rule on the tenant's own data and write a Markdown report with a PASS / REVIEW / FAIL verdict, for the requester and for triage | Tenant (read, **spends quota**); the report is written outside the repo |
 | [`clone_dataset.py`](clone_dataset.py) | Capture a dataset from PROD, replay it into DEV, diff a rule change over it | Two tenants: read one, **write the other with `--commit`** |
 | [`build_capability_map.py`](build_capability_map.py) | Build `docs/atlas.html`, the capability map, from `docs/atlas.yaml` and every tool's `--help` | Offline (runs each tool's `--help`; writes one file) |
 | [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
@@ -1205,6 +1206,83 @@ severity derivation and alert field mapping are the rest of a correlation rule,
 none of them are visible from here, and
 [`rule_creator/README.md` section 8](../rule_creator/README.md) is what still has
 to be checked on the tenant.
+
+---
+
+## `regression_report.py`
+
+The regression test of a correlation rule, as a report someone else can read.
+One rule, the tenant's own data, and a verdict with its evidence: for whoever
+asked for the rule, and for the team that will triage what it raises.
+
+```bash
+make regression-report RULE=1788                        # PROD, last 30 days
+make regression-report RULE=1788 ARGS="--days 30 90"
+make regression-report RULE=1788 ARGS=--plan            # the queries; nothing run
+make regression-report RULE=612 ARGS="--profile xsiam_dev"
+make regression-report RULE=1788 ARGS="--candidate ~/xsiam/new.xql"   # a proposed change
+python scripts/regression_report.py --candidate draft.xql --name "KB SIEM - New rule"
+```
+
+| Argument | Description |
+|---|---|
+| `--rule ID` | The rule on the tenant. |
+| `--candidate FILE` | An XQL file to test instead of the deployed query. With `--rule` it is a proposed change and the deployed query is retro-run beside it; without, it is a draft and only the query tests apply. |
+| `--name` | What to call a draft. |
+| `--days N [N …]` | Retro-run windows. The first also drives the funnel. Default 30. |
+| `--alert-days N` | How far back to read the rule's alerts. Default 90. |
+| `--expect fires\|quiet` | What the requester expects of the retro-run. Not met is a FAIL. |
+| `--max-per-day N` | Rows a day above which the volume is flagged for triage. Default 25. |
+| `--max-queries N` | Cap on XQL queries. Default 40; what was cut is named in the report. |
+| `--no-funnel` | Skip the per-stage and per-condition tests, which are most of the quota. |
+| `--names` | Name who changed the rule. The default is "console user A", for a report that leaves the team. |
+| `--plan` | Print the queries and stop. |
+| `--out PATH` | Report file. Default `~/xsiam/output/regression/<date>_rule-<id>-regression.md`. |
+
+### What it tests
+
+| Test | What it answers |
+|---|---|
+| Retro-run | How many rows the rule's exact query returns over each window. |
+| Funnel | The source's event count and the count after each `filter` stage: where a silent rule loses everything. |
+| Each condition alone | Every `and`-ed condition of a filter, run alone on the rows reaching that filter. One that matches nothing is why the rule is silent; one that keeps everything excludes nothing. |
+| Column ever filled | For a condition that matches nothing: does the column it reads hold a value on any row? Never is a wrong field name or path. |
+| Alert content | Each mapped column, `$token` of the alert description and suppression field: does it reach the end of the query, and how often is it filled on sampled rows. |
+| Alerts raised | The rule's alerts by status, alert name and day; how many predate its last edit; how many are still open; which playbooks ran on them. |
+| Change history | Edits, enables and disables from the management audit log (no quota). |
+
+### Reading the verdict
+
+- **FAIL** — the query errors, the source holds no events, a silent condition
+  reads a column that is never filled, or `--expect` was not met.
+- **REVIEW** — a condition matched nothing in the window, the volume is over
+  the threshold, or the alert would reach triage missing something: an empty
+  mapping, a column that does not survive the query, old alerts still open,
+  alerts with no playbook run.
+- **PASS** — none of those. A rule that returns nothing passes when every
+  condition matches data on its own: the conditions are live and their
+  combination did not occur.
+
+A condition that matched nothing is REVIEW and not FAIL on purpose. The script
+can show that nothing matched; whether the behaviour simply did not happen in
+thirty days is a judgement about the detection, and the report says so. Settle
+it by widening `--days`, by `--expect fires` once a known event exists, or by a
+controlled reproduction ([`test_correlation.py`](test_correlation.py),
+[`clone_dataset.py`](clone_dataset.py)).
+
+### Limits
+
+- A retro-run puts the whole window through the query at once. A scheduled rule
+  that aggregates sees one search window per run, so its row count here is
+  indicative; the report flags it and the alerts actually raised are the firmer
+  number.
+- Suppression is applied by the tenant after the query and is not simulated.
+- Ingestion lag against the search window is not measured: `_insert_time` is
+  not readable through the API.
+- Playbook runs are looked up for the 300 most recent alerts.
+
+Measured on PROD: rule 1788 took 10 queries and 5.4 quota units, rule 1775
+with two windows 10 queries and 7.2.
 
 ---
 

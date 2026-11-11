@@ -173,6 +173,11 @@ the queue is full means triaging noise you already knew was noise.
   against fields the events actually carry, which is the section 2 failure
   caught before it costs a tenant round trip. See
   [`fixtures/`](fixtures/) for the format.
+- Run [`regression_report.py`](../scripts/regression_report.py) on the rule
+  (`make regression-report RULE=<id>`, or `--candidate draft.xql` before it is
+  on the tenant). It does the retro-run and the baseline above, tests each
+  filter condition alone, checks what the alert would carry, and writes the
+  report that goes to the requester and to the team that triages the alerts.
 
 **Acceptance criteria** — write these as pass/fail, not aspirations:
 - A controlled reproduction of the behavior fires the rule within one cycle
