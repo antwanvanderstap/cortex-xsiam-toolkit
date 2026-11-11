@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check regression-report alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort \
@@ -186,6 +186,15 @@ rule-compare: ## Compare correlation rules PROD vs DEV as a browser page, outsid
 MAPPING_CHECK ?= $(HOME)/xsiam/output/mapping-check.html
 mapping-check: ## Are PROD-edited rules' alert fields mapped the same on DEV? make mapping-check ARGS="--by-hand"
 	$(PY) scripts/check_dev_mappings.py --html $(MAPPING_CHECK) $(ARGS)
+
+# One rule, tested against the tenant's own data: retro-run, a funnel through
+# its filters, each condition alone, what the alert carries, the alerts it
+# raised. Writes a Markdown report with a verdict, outside the repo. Read-only;
+# spends XQL quota — ARGS=--plan prints the queries and runs none.
+#   make regression-report RULE=1788 ARGS="--days 30 90"
+#   make regression-report RULE=1788 ARGS="--candidate ~/xsiam/new.xql"
+regression-report: ## Regression-test a correlation rule and write the report: make regression-report RULE=1788
+	$(PY) scripts/regression_report.py $(if $(RULE),--rule $(RULE)) $(ARGS)
 
 # The write path for the audit's "mandatory field … does not exist" warning.
 # A dry run until ARGS=--commit; only ever creates a field. The one change it

@@ -242,6 +242,14 @@ tools:
     call: make mapping-check ARGS="--by-hand"
     warn: Reads both tenants, writes neither. The page and CSV hold rule names, people and columns and are refused inside the repository.
 
+  - id: regression_report.py
+    script: scripts/regression_report.py
+    group: Rules and datasets
+    radius: read
+    purpose: Regression-test one correlation rule on the tenant's own data — retro-run, a funnel through its filters, each condition alone, what the alert would carry, the alerts it raised and the playbooks that ran — and write a Markdown report with a PASS / REVIEW / FAIL verdict for the requester and for triage.
+    call: make regression-report RULE=1788
+    warn: Read-only, and spends XQL quota (about 5 to 10 units a rule; --plan lists the queries first). The report holds the rule's query and alert data and is refused inside the repository.
+
   - id: create_alert_fields.py
     script: scripts/create_alert_fields.py
     group: Rules and datasets
