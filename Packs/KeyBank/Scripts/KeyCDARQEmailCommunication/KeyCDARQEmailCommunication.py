@@ -20,6 +20,7 @@ playbook branches on RQEmail.Found and asks the analyst instead.
 
 Author: Antwan van der Stap. FIELD TEST copy, 2026-11-03.
 """
+
 import re
 
 # No `import demistomock` / `from CommonServerPython import *` here: the XSIAM
@@ -61,7 +62,9 @@ def find_emails(node, skip=("ManagerDetails",)):
 
 
 def summary_of(details):
-    match = re.search(r"(?s)#+\s*SUMMARY:\s*_{5,}\s*(.*?)\s*#+\s*(?:ANALYSIS|RECOMMENDATION)", details or "")
+    match = re.search(
+        r"(?s)#+\s*SUMMARY:\s*_{5,}\s*(.*?)\s*#+\s*(?:ANALYSIS|RECOMMENDATION)", details or ""
+    )
     text = match.group(1) if match else (details or "")[:1500]
     text = text.replace("[dot]", ".").replace("hxxp", "http")
     return text.replace("\n", "<br>")
@@ -110,10 +113,21 @@ def main():
     ticket = first(parse.get("Ticket")) or (issue.get("name") or "").split(" - ")[0]
     rule = str(first(parse.get("Rule")) or issue.get("name") or "N/A")
     if ticket and rule.startswith(str(ticket)):  # issue names start with the ticket already
-        rule = rule[len(str(ticket)):].lstrip(" -") or rule
-    username = first(parse.get("PrimaryUser")) or first(parse.get("Username")) or (recipients[0].split("@")[0] if recipients else "N/A")
-    host = first(parse.get("PrimaryHost")) or first(parse.get("Host")) or first(parse.get("HostIP")) or "N/A"
-    detected = first(parse.get("Detected")) or issue.get("occurred") or issue.get("created") or "N/A"
+        rule = rule[len(str(ticket)) :].lstrip(" -") or rule
+    username = (
+        first(parse.get("PrimaryUser"))
+        or first(parse.get("Username"))
+        or (recipients[0].split("@")[0] if recipients else "N/A")
+    )
+    host = (
+        first(parse.get("PrimaryHost"))
+        or first(parse.get("Host"))
+        or first(parse.get("HostIP"))
+        or "N/A"
+    )
+    detected = (
+        first(parse.get("Detected")) or issue.get("occurred") or issue.get("created") or "N/A"
+    )
     details = issue.get("details") or custom.get("description") or ""
     outputs = {
         "Found": bool(recipients),
@@ -122,14 +136,20 @@ def main():
         "Ticket": ticket,
     }
     if not recipients:
-        return_results(CommandResults(
-            readable_output="RQ email: no recipient could be resolved (no Enrichment.User.Email_Recipients, RQ.Parse.UserEmail, or user mail in context).",
-            outputs_prefix="RQEmail", outputs=outputs,
-        ))
+        return_results(
+            CommandResults(
+                readable_output="RQ email: no recipient could be resolved (no "
+                "Enrichment.User.Email_Recipients, RQ.Parse.UserEmail, or user mail in context).",
+                outputs_prefix="RQEmail",
+                outputs=outputs,
+            )
+        )
         return
 
     task_id = str(args.get("collection_task_id") or "12")
-    link_reply = demisto.executeCommand("GetDataCollectionLink", {"task_id": task_id, "users": ",".join(recipients)})
+    link_reply = demisto.executeCommand(
+        "GetDataCollectionLink", {"task_id": task_id, "users": ",".join(recipients)}
+    )
     if is_error(link_reply):
         return_error(f"GetDataCollectionLink failed for task {task_id}: {get_error(link_reply)}")
     contents = link_reply[0].get("Contents")
@@ -137,7 +157,10 @@ def main():
         contents = contents[0] if contents else {}
     link = contents.get("url") if isinstance(contents, dict) else str(contents)
     if not link:
-        return_error(f"GetDataCollectionLink returned no url for task {task_id}: {link_reply[0].get('Contents')!r}")
+        return_error(
+            f"GetDataCollectionLink returned no url for task {task_id}: "
+            f"{link_reply[0].get('Contents')!r}"
+        )
 
     template_name = args.get("template_list") or DEFAULT_TEMPLATE
     template_reply = demisto.executeCommand("getList", {"listName": template_name})
@@ -175,10 +198,14 @@ def main():
         return_error(f"could not write the email fields: {last_error}")
 
     outputs.update({"Subject": subject, "Link": link, "SetWith": command})
-    return_results(CommandResults(
-        readable_output=f"RQ email prepared for {', '.join(recipients)} (cc {', '.join(cc) or 'none'}): {subject}",
-        outputs_prefix="RQEmail", outputs=outputs,
-    ))
+    return_results(
+        CommandResults(
+            readable_output=f"RQ email prepared for {', '.join(recipients)} (cc "
+            f"{', '.join(cc) or 'none'}): {subject}",
+            outputs_prefix="RQEmail",
+            outputs=outputs,
+        )
+    )
 
 
 if __name__ in ("__main__", "__builtin__", "builtins"):
