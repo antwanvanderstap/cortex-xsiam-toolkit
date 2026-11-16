@@ -383,6 +383,13 @@ def shown(path: Path) -> Path:
     return path.relative_to(REPO) if path.is_relative_to(REPO) else path
 
 
+def unlisted_scripts(sidecar: dict[str, Any], folder: Path = REPO / "scripts") -> list[str]:
+    """Scripts in scripts/ that no tool entry names: a tool nobody can find in the atlas."""
+    listed = {Path(tool.get("script") or tool["id"]).name for tool in sidecar["tools"]}
+    present = {path.name for path in folder.glob("*.py") if not path.name.startswith("_")}
+    return sorted(present - listed)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="build_capability_map",
@@ -405,6 +412,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         sidecar = load_sidecar()
+        missing = unlisted_scripts(sidecar)
+        if missing:
+            raise AtlasError(
+                f"{SIDECAR.name} has no entry for {', '.join(missing)}: add one under `tools:`"
+            )
         template = TEMPLATE.read_text(encoding="utf-8")
         data = assemble(sidecar, runner=lambda cmd: run_help(cmd, args.timeout))
         page = render(data, template)
