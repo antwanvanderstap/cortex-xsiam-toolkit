@@ -362,3 +362,20 @@ def test_help_is_asked_for_unwrapped(monkeypatch):
     monkeypatch.setattr(bcm.subprocess, "run", fake_run)
     assert bcm.run_help(["x"]) == "usage: x\n"
     assert int(seen["COLUMNS"]) >= 1000
+
+
+def test_a_script_without_an_entry_is_reported(tmp_path: Path) -> None:
+    for name in ("a.py", "by_id.py", "new_tool.py", "_private.py"):
+        (tmp_path / name).write_text("")
+    data = {
+        "tools": [
+            {"id": "a.py", "script": "scripts/a.py"},
+            {"id": "by_id.py"},
+            {"id": "pkg", "module": "pkg"},
+        ]
+    }
+    assert bcm.unlisted_scripts(data, tmp_path) == ["new_tool.py"]
+
+
+def test_every_script_in_the_repo_has_an_entry() -> None:
+    assert bcm.unlisted_scripts(bcm.load_sidecar()) == []

@@ -274,6 +274,38 @@ tools:
     call: make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/pb.pdf"
     warn: Reads playbook_runs, playbook_tasks and alerts by XQL (a little quota). Outputs hold alert and rule names and are refused inside the repository.
 
+  - id: document_playbooks.py
+    script: scripts/document_playbooks.py
+    group: Rules and datasets
+    radius: quota
+    purpose: Document every playbook that ran on the tenant in the window, as Markdown for Confluence — one page per playbook (the alerts that start it, inputs, task flow, dependencies, manual steps, errors) plus an index and a single-file version.
+    call: python scripts/document_playbooks.py --out ~/xsiam/output/playbook-docs
+    warn: Read-only. Reads playbook_runs, playbook_tasks and alerts by XQL (a little quota) and each playbook's YAML export. Pages show values as configured, mailbox addresses and list names included, so --out and --save-dir are refused inside the repository. --from-dir re-renders without the tenant.
+
+  - id: utility_email.py
+    script: scripts/utility_email.py
+    group: Rules and datasets
+    radius: write
+    purpose: Build the KB - Utility Email sub-playbook and its Key-CDA-UtilityEmail automation — email a user from any investigation and wait for their answer on a form — and deploy both to a tenant.
+    call: python scripts/utility_email.py --commit
+    warn: <b>--commit writes an automation and a playbook to the tenant</b> (DEV unless --profile default, which is PROD). Without --commit it only builds the YAML into Packs/. Each write is re-read and compared.
+
+  - id: rq_field_test.py
+    script: scripts/rq_field_test.py
+    group: Rules and datasets
+    radius: write
+    purpose: Build the FIELD TEST copy of the ReliaQuest playbook with the user-confirmation email added, together with its automation and email template list, and deploy them to a tenant.
+    call: python scripts/rq_field_test.py --commit --only playbook
+    warn: <b>The default profile is PROD.</b> --commit writes a list, an automation and a playbook there; --only limits it to one of them. Without --commit it only builds. The playbook is not wired to a trigger.
+
+  - id: siem_parameter_dashboard.py
+    script: scripts/siem_parameter_dashboard.py
+    group: Rules and datasets
+    radius: write
+    purpose: Build the Siem Alert Parameter Change Dashboard and its three script widgets, and deploy them to a tenant.
+    call: python scripts/siem_parameter_dashboard.py --commit
+    warn: <b>--commit writes three automations and a dashboard</b> (DEV unless --profile default, which is PROD). The tenant's dashboards are saved to ~/xsiam/output before the write. Never call the dashboards delete route with an empty body — it removes every dashboard.
+
   - id: trace_case.py
     script: scripts/trace_case.py
     group: Rules and datasets
@@ -483,6 +515,14 @@ tools:
     purpose: Two standalone HTML pages — ASM rule categories against ATT&CK techniques, XSIAM content and a proposed workflow per category; and which assets on ASM alerts have an owning team in the CMDB, with a fallback team for those that don't.
     call: make asm-pages ARGS="--out-dir ~/Downloads"
     warn: About 12–15 quota units for both pages over 90 days, most of it the CMDB relationship join. Writes to neither tenant. The pages and CSV name tenant hosts and are refused inside the repository. Workflows and techniques are authored in config/asm_categories.yaml and config/asm_techniques.yaml.
+
+  - id: build_capability_map.py
+    script: scripts/build_capability_map.py
+    group: Offline analysis
+    radius: offline
+    purpose: Build this page — docs/atlas.html from docs/atlas.yaml and each tool's own --help — and fail when the page is out of date or a script in scripts/ has no entry.
+    call: make ui
+    warn: Runs every listed tool with --help (never one marked help&#58; false) and writes one file. make ui-check and make check run it with --check, which writes nothing.
 
   - id: xql_creator
     module: xql_creator.agent
