@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check regression-report alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check regression-report go-live alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort \
@@ -195,6 +195,17 @@ mapping-check: ## Are PROD-edited rules' alert fields mapped the same on DEV? ma
 #   make regression-report RULE=1788 ARGS="--candidate ~/xsiam/new.xql"
 regression-report: ## Regression-test a correlation rule and write the report: make regression-report RULE=1788
 	$(PY) scripts/regression_report.py $(if $(RULE),--rule $(RULE)) $(ARGS)
+
+# The four things to know before a rule leaves test: who responds, the incident
+# type, the playbook that starts on its alerts, and the expected events over 90
+# days. One report for all the rules named, with each rule's open items and a
+# READY / NOT READY verdict, outside the repo. Read-only; the retro-run spends
+# the quota of the rule's own query — ARGS=--no-retro skips it, ARGS=--plan
+# prints the queries and runs none.
+#   make go-live RULES="690 694"
+#   make go-live RULES=694 ARGS="--no-retro"
+go-live: ## Go-live check for correlation rules (responder, type, playbook, expected events): make go-live RULES="690 694"
+	$(PY) scripts/go_live_check.py $(if $(RULES),--rule $(RULES)) $(ARGS)
 
 # The write path for the audit's "mandatory field … does not exist" warning.
 # A dry run until ARGS=--commit; only ever creates a field. The one change it

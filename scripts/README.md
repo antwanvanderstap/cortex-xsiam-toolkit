@@ -39,6 +39,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`new_modeling_rule.py`](new_modeling_rule.py) | Scaffold the files of a modeling rule under `Packs/` | Offline (writes files) |
 | [`test_correlation.py`](test_correlation.py) | Test a correlation rule's query against example logs | Offline; tenant with `--live` (**writes events**) |
 | [`regression_report.py`](regression_report.py) | Regression-test one deployed or draft correlation rule on the tenant's own data and write a Markdown report with a PASS / REVIEW / FAIL verdict, for the requester and for triage | Tenant (read, **spends quota**); the report is written outside the repo |
+| [`go_live_check.py`](go_live_check.py) | Before correlation rules leave test: who responds, the incident type, the playbook that starts on the rule's alerts and the expected events over 90 days, one Markdown report for all the rules named, each with its open items and a READY / NOT READY verdict | Tenant (read, **spends quota** unless `--no-retro`), and XSOAR for the incidents made from the rule's cases; the report is written outside the repo |
 | [`clone_dataset.py`](clone_dataset.py) | Capture a dataset from PROD, replay it into DEV, diff a rule change over it | Two tenants: read one, **write the other with `--commit`** |
 | [`build_capability_map.py`](build_capability_map.py) | Build `docs/atlas.html`, the capability map, from `docs/atlas.yaml` and every tool's `--help` | Offline (runs each tool's `--help`; writes one file) |
 | [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
@@ -1285,6 +1286,61 @@ Measured on PROD: rule 1788 took 10 queries and 5.4 quota units, rule 1775
 with two windows 10 queries and 7.2.
 
 ---
+
+
+## `go_live_check.py`
+
+What has to be known and written down before a correlation rule leaves test —
+its alert name loses `KB SIEM TEST` and its cases start reaching people. Four
+questions, answered from the tenant for one rule or several, in one report.
+
+```bash
+make go-live RULES="690 694"                 # PROD, last 90 days
+make go-live RULES=694 ARGS=--no-retro       # no retro-run, almost no quota
+make go-live RULES="690 694" ARGS=--plan     # the queries; nothing run
+make go-live RULES=612 ARGS="--profile xsiam_dev --no-xsoar"
+```
+
+| Question | Where the answer is read |
+|---|---|
+| Who responds | The tasks of the playbook that starts on the rule: the `queue` and team it hands its sub-playbooks, a ServiceNow ticket's assignment group, a star (the case is then fetched into XSOAR), whether it closes the issue itself. Beside it, who was assigned the rule's cases and who owns the XSOAR incidents made from them. |
+| Incident type | The use case type the playbook sets, `usecasetype` and the issue type on the rule's most recent issues, the rule's own alert type, and the type XSOAR gave the incidents. |
+| Playbook | `playbook_runs` for the rule's alerts: every top-level playbook, on how many alerts, and how many of those it started on within a day. Triggers are not readable through the API, so this is the observed wiring. A playbook that only ever ran more than a day after the alert was run by hand and is reported as not wired. |
+| Expected events | The deployed query over the window, counted as the rule alerts: one per suppression key per suppression period (per row when it does not suppress). By week, the busiest keys, the last 30 days on their own, and how many days of the window the source dataset holds. Beside it, the alerts the rule did raise, split at its last edit. |
+
+| Argument | Description |
+|---|---|
+| `--rule ID [ID …]` | The rules on the tenant. |
+| `--days N` | The window. Default 90. |
+| `--sample N` | Most recent issues per rule read for their type and fields. Default 50. |
+| `--max-per-day N` | Expected alerts a day above which the rule is not ready. Default 25. |
+| `--no-retro` | Skip the retro-run and the source's reach, which are most of the quota. |
+| `--xsoar-profile` / `--no-xsoar` | Where to look up the incidents made from the rule's cases. Default `xsoar-prod`. |
+| `--max-queries N` | Cap on XQL queries. Default 20. |
+| `--plan` | Print the queries and stop. |
+| `--out PATH` | Report file. Default `~/xsiam/output/go-live/<date>_rule-<ids>-go-live.md`. |
+
+### Reading the verdict
+
+A rule is **READY** when it has no open item, **NOT READY** otherwise; the exit
+status is 1 when any rule is not ready. The open items are: the rule is
+disabled; it raised nothing in the window, so nothing about its handling can be
+observed (raise one test alert and run again); no playbook started on its
+alerts, or the one that did routes the case nowhere or sets no use case type;
+a playbook ran on it by hand only; the alert name still carries `TEST`; the
+live alert name is not in `Key-CSDA-AlertTagging`; the source holds less than
+the window; the expected volume is over `--max-per-day`; old alerts are still
+unresolved.
+
+It does not replace [`regression_report.py`](regression_report.py): that one
+asks whether the query does what was asked, this one whether the tenant is
+ready for what the query raises. A ServiceNow assignment group is printed as
+the playbook holds it, usually a sys_id.
+
+Read-only. Quota: under one unit a rule for alerts and playbook runs, plus the
+rule's own query over the window (0 to tens of units; 694 over 90 days of
+Windows logons was 42). The report is refused inside the repository and
+written `0600`.
 
 ## `sample_call.py`
 
