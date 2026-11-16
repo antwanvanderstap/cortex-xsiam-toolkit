@@ -337,3 +337,28 @@ def test_a_docstring_passed_as_the_epilog_is_not_shown_as_a_closing_line():
     assert bcm.parse_help(head + "Dry run by default.\n").epilog == "Dry run by default."
     assert bcm.parse_help(head + "Uses ``--commit`` to send.\n").epilog == ""
     assert bcm.parse_help(head + "word " * 100 + "\n").epilog == ""
+
+
+def test_help_reads_the_same_on_every_machine():
+    """The page is committed and checked for drift, so a default under the home
+    directory must not name whoever built it — on either kind of path."""
+    mac = "default: /Users/someone/xsiam/output/rule-compare.html); refused"
+    win = 'default: C:\\Users\\someone\\xsiam\\output\\rule-compare.html); "C:\\Users\\other\\x"'
+    assert bcm.portable(mac, "/Users/someone") == (
+        "default: ~/xsiam/output/rule-compare.html); refused"
+    )
+    assert bcm.portable(win, "C:\\Users\\someone") == (
+        'default: ~/xsiam/output/rule-compare.html); "C:\\Users\\other\\x"'
+    )
+
+
+def test_help_is_asked_for_unwrapped(monkeypatch):
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(kwargs["env"])
+        return bcm.subprocess.CompletedProcess(command, 0, "usage: x\n", "")
+
+    monkeypatch.setattr(bcm.subprocess, "run", fake_run)
+    assert bcm.run_help(["x"]) == "usage: x\n"
+    assert int(seen["COLUMNS"]) >= 1000
