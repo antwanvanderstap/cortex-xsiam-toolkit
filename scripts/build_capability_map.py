@@ -177,6 +177,10 @@ def parse_help(text: str) -> ParsedHelp:
     return parsed
 
 
+# Wide enough that argparse never wraps a help text.
+HELP_COLUMNS = 10_000
+
+
 def run_help(command: list[str], timeout: int = HELP_TIMEOUT) -> str | None:
     """Run ``<command> --help`` and return its output, or None if it could not.
 
@@ -187,6 +191,14 @@ def run_help(command: list[str], timeout: int = HELP_TIMEOUT) -> str | None:
     env["PYTHONPATH"] = str(REPO / "src") + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
     )
+    # A help text is not the same on every machine unless it is made so. The
+    # width argparse wraps to follows the terminal, and a default under the
+    # home directory is as long as the name of whoever built the page, which
+    # moves every line break after it. So nothing is wrapped at all, and the
+    # home directory is written "~" afterwards (see ``portable``). Without
+    # both, the page differs on a second laptop and the drift gate blocks
+    # every commit made there.
+    env.update(COLUMNS=str(HELP_COLUMNS), LINES="24")
     try:
         result = subprocess.run(
             [*command, "--help"],
@@ -201,7 +213,14 @@ def run_help(command: list[str], timeout: int = HELP_TIMEOUT) -> str | None:
         return None
     if result.returncode != 0 or "usage:" not in result.stdout:
         return None
-    return result.stdout
+    return portable(result.stdout)
+
+
+def portable(text: str, home: str | None = None) -> str:
+    """``text`` with paths under the home directory written ``~/…``, forward slashes."""
+    home = home or str(Path.home())
+    under_home = re.compile(re.escape(home) + r"[^\s\"']*")
+    return under_home.sub(lambda m: "~" + m.group(0)[len(home) :].replace("\\", "/"), text)
 
 
 def command_for(tool: dict[str, Any]) -> list[str]:

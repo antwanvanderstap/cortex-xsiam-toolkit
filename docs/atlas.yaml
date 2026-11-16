@@ -250,6 +250,14 @@ tools:
     call: make regression-report RULE=1788
     warn: Read-only, and spends XQL quota (about 5 to 10 units a rule; --plan lists the queries first). The report holds the rule's query and alert data and is refused inside the repository.
 
+  - id: go_live_check.py
+    script: scripts/go_live_check.py
+    group: Rules and datasets
+    radius: read
+    purpose: Before correlation rules leave test, answer the four go-live questions from the tenant — who responds, the incident type, the playbook that starts on the rule's alerts, and the expected events over 90 days — and write one Markdown report with each rule's open items and a READY / NOT READY verdict.
+    call: make go-live RULES="690 694"
+    warn: Read-only. The retro-run spends the quota of the rule's own query over the window (--no-retro skips it; --plan lists the queries first). The report holds rule content, people and alert data and is refused inside the repository.
+
   - id: create_alert_fields.py
     script: scripts/create_alert_fields.py
     group: Rules and datasets
