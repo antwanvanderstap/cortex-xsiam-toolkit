@@ -31,6 +31,7 @@ Returns ``{"total": n, "data": [rows]}``, the shape a table widget takes.
 
 Ported to XSIAM by Antwan van der Stap, 2026-11-13.
 """
+
 import json
 from datetime import datetime, timedelta
 
@@ -38,7 +39,9 @@ from datetime import datetime, timedelta
 # both and the docker image has no demistomock module.
 
 FMT = "%Y-%m-%dT%H:%M:%S"
-DEFAULT_QUERY = 'name:"*KB SIEM - SIEM Alert Parameter Changes*" -name:"*Integrity Check*" status:closed'
+DEFAULT_QUERY = (
+    'name:"*KB SIEM - SIEM Alert Parameter Changes*" -name:"*Integrity Check*" status:closed'
+)
 QUESTIONNAIRE = "Please validate and explain your findings"
 INTERVALS = (("w", 604800), ("d", 86400), ("h", 3600), ("m", 60), ("s", 1))
 STATUS = {0: "Pending", 1: "Active", 2: "Closed", 3: "Archived"}
@@ -102,11 +105,18 @@ def ritm_of(alert):
 def main():
     args = demisto.args()
     start, end = window(args)
-    reply = demisto.executeCommand("GetIncidentsByQuery", {
-        "query": args.get("query") or DEFAULT_QUERY,
-        "fromDate": start, "toDate": end, "timeField": "created",
-        "limit": 1000, "includeContext": False, "outputFormat": "json",
-    })
+    reply = demisto.executeCommand(
+        "GetIncidentsByQuery",
+        {
+            "query": args.get("query") or DEFAULT_QUERY,
+            "fromDate": start,
+            "toDate": end,
+            "timeField": "created",
+            "limit": 1000,
+            "includeContext": False,
+            "outputFormat": "json",
+        },
+    )
     if is_error(reply):
         return_error(f"Alert search failed: {get_error(reply)}")
     contents = reply[0].get("Contents") or []
@@ -118,21 +128,31 @@ def main():
         if not isinstance(timer, dict):
             timer = {}
         status = alert.get("status")
-        rows.append({
-            "ID": alert.get("id"),
-            "Case": alert.get("parentXDRIncident") or "",
-            "Occurred": shown(alert.get("created")),
-            "Closed": shown(alert.get("closed")),
-            "SLA Start Time": shown(timer.get("startDate")),
-            "SLA End Time": shown(timer.get("endDate")),
-            "SLA Duration": display_time(timer.get("totalDuration")) if timer.get("endDate") else "",
-            "Status": STATUS.get(status, str(status)) if isinstance(status, int) else str(status or ""),
-            "Alert Description": field(alert, "details") or field(alert, "alertdescription") or "",
-            "Close Reason": alert.get("closeReason") or "",
-            "Close Notes": alert.get("closeNotes") or "",
-            "RITM": ritm_of(alert),
-            "SIR Ticket": field(alert, "servicenowticketnumber") or field(alert, "ticketnumber") or "",
-        })
+        rows.append(
+            {
+                "ID": alert.get("id"),
+                "Case": alert.get("parentXDRIncident") or "",
+                "Occurred": shown(alert.get("created")),
+                "Closed": shown(alert.get("closed")),
+                "SLA Start Time": shown(timer.get("startDate")),
+                "SLA End Time": shown(timer.get("endDate")),
+                "SLA Duration": display_time(timer.get("totalDuration"))
+                if timer.get("endDate")
+                else "",
+                "Status": STATUS.get(status, str(status))
+                if isinstance(status, int)
+                else str(status or ""),
+                "Alert Description": field(alert, "details")
+                or field(alert, "alertdescription")
+                or "",
+                "Close Reason": alert.get("closeReason") or "",
+                "Close Notes": alert.get("closeNotes") or "",
+                "RITM": ritm_of(alert),
+                "SIR Ticket": field(alert, "servicenowticketnumber")
+                or field(alert, "ticketnumber")
+                or "",
+            }
+        )
     demisto.results({"total": len(rows), "data": rows})
 
 

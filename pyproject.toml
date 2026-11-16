@@ -48,7 +48,7 @@ ignore = []
 # better at the call site and are referenced by name in the READMEs.
 # XSIAM automations must star-import CommonServerPython — the platform provides
 # those helpers, and content that imports them by name is rejected by review.
-"Packs/**/*.py" = ["F403", "F405"]
+"Packs/**/*.py" = ["F403", "F405", "F821"]
 "xql_creator/scrub.py" = ["E501", "N818"]
 "xql_creator/ocr.py" = ["N818"]
 "xql_creator/agent.py" = ["N818"]

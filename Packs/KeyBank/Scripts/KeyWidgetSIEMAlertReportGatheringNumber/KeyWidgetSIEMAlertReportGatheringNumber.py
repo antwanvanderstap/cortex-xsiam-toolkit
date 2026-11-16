@@ -13,6 +13,7 @@ and ``alert_text`` is accepted and ignored so the XSOAR parameters still apply.
 
 Ported to XSIAM by Antwan van der Stap, 2026-11-13.
 """
+
 import time
 from datetime import datetime, timedelta
 
@@ -37,10 +38,15 @@ def window(args):
 
 def run_xql(query, start, end):
     """Rows of one XQL query, polled to completion."""
-    reply = demisto.executeCommand("xdr-xql-generic-query", {
-        "query": query, "time_frame": f"between {start} and {end}",
-        "max_fields": "3", "query_name": "SIEMParameterChangeDashboard",
-    })
+    reply = demisto.executeCommand(
+        "xdr-xql-generic-query",
+        {
+            "query": query,
+            "time_frame": f"between {start} and {end}",
+            "max_fields": "3",
+            "query_name": "SIEMParameterChangeDashboard",
+        },
+    )
     if is_error(reply):
         raise DemistoException(f"XQL query failed: {get_error(reply)}")
     entry = reply[0]
@@ -48,7 +54,9 @@ def run_xql(query, start, end):
     if isinstance(contents, dict) and contents.get("status") == "SUCCESS":
         return contents.get("results") or []
     polling = (entry.get("Metadata") or {}).get("pollingArgs") or {}
-    query_id = polling.get("query_id") or (contents.get("execution_id") if isinstance(contents, dict) else None)
+    query_id = polling.get("query_id") or (
+        contents.get("execution_id") if isinstance(contents, dict) else None
+    )
     if not query_id:
         raise DemistoException(f"XQL query returned no query id: {str(contents)[:300]}")
     for _ in range(POLL_LIMIT):
@@ -69,8 +77,10 @@ def main():
         return_error("This widget was not configured properly, please supply an alert name.")
     start, end = window(args)
     rows = run_xql(
-        f'dataset = alerts | filter alert_name = "{alert_name}" | fields _time, alert_name, alert_id | limit 100000',
-        start, end,
+        f'dataset = alerts | filter alert_name = "{alert_name}" | fields _time, alert_name, '
+        "alert_id | limit 100000",
+        start,
+        end,
     )
     demisto.results(len(rows))
 

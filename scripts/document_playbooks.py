@@ -1,15 +1,20 @@
 """Document the playbooks that run on a Cortex XSIAM tenant, as Markdown pages for Confluence.
 
     # every playbook that ran on PROD in the last 90 days, one page each plus an index
-    python scripts/document_playbooks.py --out ~/Documents/work/keybank/reports/2026-11-09_prod-active-playbooks
+    python scripts/document_playbooks.py \
+        --out ~/Documents/work/keybank/reports/2026-11-09_prod-active-playbooks
 
     # keep what the tenant answered, and re-render from it without the tenant
-    python scripts/document_playbooks.py --save-dir ~/xsiam/output/playbook-docs-2026-11-09 --out ~/xsiam/output/docs
-    python scripts/document_playbooks.py --from-dir ~/xsiam/output/playbook-docs-2026-11-09 --out ~/xsiam/output/docs
+    python scripts/document_playbooks.py \
+        --save-dir ~/xsiam/output/playbook-docs-2026-11-09 --out ~/xsiam/output/docs
+    python scripts/document_playbooks.py \
+        --from-dir ~/xsiam/output/playbook-docs-2026-11-09 --out ~/xsiam/output/docs
 
     # with who last changed each playbook, from a management audit log export
-    python scripts/search_logs.py management --since 400d --type XSOAR --json --limit 30000 > ~/xsiam/output/audit-xsoar.json
-    python scripts/document_playbooks.py --from-dir ... --audit ~/xsiam/output/audit-xsoar.json --out ...
+    python scripts/search_logs.py management --since 400d --type XSOAR --json --limit 30000 \
+        > ~/xsiam/output/audit-xsoar.json
+    python scripts/document_playbooks.py \
+        --from-dir ... --audit ~/xsiam/output/audit-xsoar.json --out ...
 
 What "active" means here
 ------------------------
@@ -145,10 +150,18 @@ class Pull:
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         os.chmod(folder, 0o700)
-        meta = {k: getattr(self, k) for k in ("tenant", "profile", "pulled_at", "days", "unreadable", "notes")}
+        meta = {
+            k: getattr(self, k)
+            for k in ("tenant", "profile", "pulled_at", "days", "unreadable", "notes")
+        }
         for name, value in [
-            ("meta", meta), ("runs", self.runs), ("year", self.year), ("alerts", self.alerts),
-            ("scripts", self.scripts), ("errors", self.errors), ("listed", self.listed),
+            ("meta", meta),
+            ("runs", self.runs),
+            ("year", self.year),
+            ("alerts", self.alerts),
+            ("scripts", self.scripts),
+            ("errors", self.errors),
+            ("listed", self.listed),
             ("automations", self.automations),
         ]:
             path = folder / f"{name}.json"
@@ -206,7 +219,9 @@ class Tenant:
         return [r for r in rows or [] if isinstance(r, dict)]
 
     def playbook_yaml(self, playbook_id: str) -> str:
-        text = self._xsoar(f"/playbook/{urllib.parse.quote(playbook_id, safe='')}/yaml", "GET", response_type="str")
+        text = self._xsoar(
+            f"/playbook/{urllib.parse.quote(playbook_id, safe='')}/yaml", "GET", response_type="str"
+        )
         if isinstance(text, bytes):
             return text.decode("utf-8")
         if isinstance(text, str) and text[:2] in ("b'", 'b"'):
@@ -229,8 +244,12 @@ def sub_names(playbook: dict) -> set[str]:
 
 def collect(profile_name: str | None, days: int, timeout: int) -> Pull:
     tenant = Tenant(profile_name, timeout)
-    pull = Pull(tenant=tenant.profile.public_api_url, profile=tenant.profile.name, days=days,
-                pulled_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"))
+    pull = Pull(
+        tenant=tenant.profile.public_api_url,
+        profile=tenant.profile.name,
+        days=days,
+        pulled_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+    )
     print(f"tenant : {pull.tenant}\nprofile: {pull.profile}\n", file=sys.stderr)
     minutes = days * 1440
 
@@ -254,7 +273,9 @@ def collect(profile_name: str | None, days: int, timeout: int) -> Pull:
         name_to_id.setdefault(str(row.get("playbook_name")).strip(), str(row.get("playbook_id")))
     for item in pull.listed:
         name_to_id[str(item.get("name")).strip()] = str(item.get("id"))
-    known_ids = {str(item.get("id")) for item in pull.listed} | {str(r.get("playbook_id")) for r in pull.year}
+    known_ids = {str(item.get("id")) for item in pull.listed} | {
+        str(r.get("playbook_id")) for r in pull.year
+    }
 
     wanted = list(dict.fromkeys(str(r["playbook_id"]) for r in pull.runs if r.get("playbook_id")))
     queue: list[str] = list(wanted)
@@ -266,7 +287,9 @@ def collect(profile_name: str | None, days: int, timeout: int) -> Pull:
         seen.add(ref)
         pid = ref if ref in known_ids or ref in pull.playbooks else name_to_id.get(ref)
         if pid is None:
-            pull.unreadable[ref] = "named as a sub-playbook, but no playbook of that name is listed or ran in a year"
+            pull.unreadable[ref] = (
+                "named as a sub-playbook, but no playbook of that name is listed or ran in a year"
+            )
             continue
         if pid in pull.playbooks:
             continue
@@ -298,7 +321,9 @@ class Doc:
     slug: str
     roles: set[str] = field(default_factory=set)  # "top", "sub"
     runs: int = 0
-    runs_by_role: collections.Counter = field(default_factory=collections.Counter)  # top / sub / unknown
+    runs_by_role: collections.Counter = field(
+        default_factory=collections.Counter
+    )  # top / sub / unknown
     issues: int = 0
     status: collections.Counter = field(default_factory=collections.Counter)
     last_run: int = 0
@@ -336,7 +361,10 @@ class Doc:
         if not self.runs:
             return "none (referenced only)"
         if self.top_runs and self.sub_runs:
-            return f"{self.runs:,}: {self.top_runs:,} as the top-level playbook, {self.sub_runs:,} as a sub-playbook (one run per issue)"
+            return (
+                f"{self.runs:,}: {self.top_runs:,} as the top-level playbook, "
+                f"{self.sub_runs:,} as a sub-playbook (one run per issue)"
+            )
         return f"{self.runs:,} (one per issue)"
 
     @property
@@ -352,13 +380,18 @@ class Doc:
     @property
     def is_job(self) -> bool:
         """Runs without an alert: a scheduled job, or a playbook run by hand."""
-        if "job" in self.name.lower().split(" - ") or self.name.lower().startswith(("key - job", "kb - job")):
+        if "job" in self.name.lower().split(" - ") or self.name.lower().startswith(
+            ("key - job", "kb - job")
+        ):
             return True
         return "top" in self.roles and not self.named_alerts and self.unnamed_runs > 0
 
 
 def heading_anchor(name: str) -> str:
-    """The anchor GitHub-style renderers give a heading: lowercased, punctuation dropped, spaces to hyphens."""
+    """The anchor GitHub-style renderers give a heading.
+
+    Lowercased, punctuation dropped, spaces to hyphens.
+    """
     return re.sub(r"[^\w\- ]", "", name.strip().lower()).replace(" ", "-")
 
 
@@ -371,7 +404,10 @@ def slugify(name: str, taken: set[str], pid: str) -> str:
 
 
 def row_role(row: dict) -> str:
-    """The run row's own word on whether it was a sub-playbook; rows older than the column say nothing."""
+    """The run row's own word on whether it was a sub-playbook.
+
+    Rows older than the column say nothing.
+    """
     flag = str(row.get("is_sub_playbook")).lower()
     if flag in ("false", "0"):
         return "top"
@@ -427,15 +463,24 @@ def build(pull: Pull, audit: list[dict]) -> tuple[dict[str, Doc], dict[str, str]
             doc.roles.discard("unknown")
             if not doc.roles & {"top", "sub"}:
                 doc.roles.add("sub" if (doc.callers or doc.parents_seen) else "top")
-            # count the undated rows with whichever role the dated rows (or the callers) say is the usual one
-            usual = "sub" if doc.runs_by_role.get("sub", 0) >= doc.runs_by_role.get("top", 0) and "sub" in doc.roles else "top"
+            # count the undated rows with whichever role the dated rows (or the callers)
+            # say is the usual one
+            usual = (
+                "sub"
+                if doc.runs_by_role.get("sub", 0) >= doc.runs_by_role.get("top", 0)
+                and "sub" in doc.roles
+                else "top"
+            )
             doc.runs_by_role[usual] += doc.runs_by_role.pop("unknown", 0)
 
-    # who changed it, from the management audit log: "playbookName: <name>, ID: <id>" under entity XSOAR
+    # who changed it, from the management audit log:
+    # "playbookName: <name>, ID: <id>" under entity XSOAR
     changes: dict[str, list[dict]] = collections.defaultdict(list)
     oldest = 0
     for row in audit:
-        if str(row.get("AUDIT_ENTITY") or "") != "XSOAR" or "Playbook" not in str(row.get("AUDIT_ENTITY_SUBTYPE") or ""):
+        if str(row.get("AUDIT_ENTITY") or "") != "XSOAR" or "Playbook" not in str(
+            row.get("AUDIT_ENTITY_SUBTYPE") or ""
+        ):
             continue
         text = str(row.get("AUDIT_DESCRIPTION") or "")
         m = re.search(r"playbookName:\s*(.*?),\s*ID:\s*(\S+)", text)
@@ -446,12 +491,22 @@ def build(pull: Pull, audit: list[dict]) -> tuple[dict[str, Doc], dict[str, str]
         pid = m.group(2)
         doc = docs.get(pid) or docs.get(names.get(m.group(1).strip(), ""))
         if doc is not None:
-            changes[doc.pid].append({"when": when, "who": row.get("AUDIT_OWNER_EMAIL") or row.get("AUDIT_OWNER_NAME"),
-                                     "what": row.get("AUDIT_ENTITY_SUBTYPE")})
+            changes[doc.pid].append(
+                {
+                    "when": when,
+                    "who": row.get("AUDIT_OWNER_EMAIL") or row.get("AUDIT_OWNER_NAME"),
+                    "what": row.get("AUDIT_ENTITY_SUBTYPE"),
+                }
+            )
     for doc in docs.values():
         rows = sorted(changes.get(doc.pid, []), key=lambda c: -c["when"])
         if rows:
-            doc.changed = {"last": rows[0], "count": len(rows), "who": sorted({str(c["who"]) for c in rows}), "since": oldest}
+            doc.changed = {
+                "last": rows[0],
+                "count": len(rows),
+                "who": sorted({str(c["who"]) for c in rows}),
+                "since": oldest,
+            }
         elif oldest:
             doc.changed = {"last": None, "count": 0, "who": [], "since": oldest}
     return docs, names
@@ -461,7 +516,10 @@ def build(pull: Pull, audit: list[dict]) -> tuple[dict[str, Doc], dict[str, str]
 
 
 def fix_text(value) -> str:
-    """Repair UTF-8 that was read as Mac Roman or cp1252: rule names with emoji reach the alerts dataset that way."""
+    """Repair UTF-8 that was read as Mac Roman or cp1252.
+
+    Rule names with emoji reach the alerts dataset that way.
+    """
     text = str(value if value is not None else "")
     if any(ord(ch) > 127 for ch in text):
         for codec in ("mac_roman", "cp1252"):
@@ -502,8 +560,12 @@ def value_text(value) -> str:
             return value_text(value["simple"])
         if "complex" in value and isinstance(value["complex"], dict):
             c = value["complex"]
-            path = ".".join(p for p in (str(c.get("root") or ""), str(c.get("accessor") or "")) if p)
-            ops = [str(t.get("operator")) for t in c.get("transformers") or [] if isinstance(t, dict)]
+            path = ".".join(
+                p for p in (str(c.get("root") or ""), str(c.get("accessor") or "")) if p
+            )
+            ops = [
+                str(t.get("operator")) for t in c.get("transformers") or [] if isinstance(t, dict)
+            ]
             filters = c.get("filters") or []
             text = "${" + path + "}"
             if filters:
@@ -534,7 +596,9 @@ def condition_text(task: dict) -> str:
                 ands.append(f"{left} {op} {right}".strip())
             if ands:
                 clauses.append(" AND ".join(ands))
-        parts.append(f"**{label}** when " + (" OR ".join(clauses) if clauses else "(script decides)"))
+        parts.append(
+            f"**{label}** when " + (" OR ".join(clauses) if clauses else "(script decides)")
+        )
     if not parts and (task.get("task") or {}).get("scriptName"):
         parts.append(f"decided by `{task['task']['scriptName']}`")
     return "; ".join(parts) if parts else "manual decision"
@@ -551,18 +615,31 @@ def what_it_calls(task: dict, docs_by_name: dict[str, Doc], automations: dict[st
     inner = task.get("task") or {}
     kind = task.get("type")
     if kind == "playbook":
-        ref = str(inner.get("playbookId") or inner.get("playbookName") or inner.get("name") or "").strip()
+        ref = str(
+            inner.get("playbookId") or inner.get("playbookName") or inner.get("name") or ""
+        ).strip()
         doc = docs_by_name.get(ref)
-        return f"Sub-playbook [{ref}]({doc.slug}.md)" if doc else f"Sub-playbook **{ref}** (not on the tenant)"
+        return (
+            f"Sub-playbook [{ref}]({doc.slug}.md)"
+            if doc
+            else f"Sub-playbook **{ref}** (not on the tenant)"
+        )
     if kind == "condition":
         return condition_text(task)
     if kind == "collection":
         msg = task.get("message") or {}
-        qs = [value_text(q.get("labelarg") or q.get("label")) for q in (task.get("form") or {}).get("questions") or []]
+        qs = [
+            value_text(q.get("labelarg") or q.get("label"))
+            for q in (task.get("form") or {}).get("questions") or []
+        ]
         to = value_text(msg.get("to"))
         sla = task.get("sla") or {}
         sla_text = ", ".join(f"{v} {k}" for k, v in sla.items() if v) or "none"
-        return f"Asks {to or 'the analyst'}: " + "; ".join(shorten(q, 60) for q in qs if q) + f" (SLA {sla_text})"
+        return (
+            f"Asks {to or 'the analyst'}: "
+            + "; ".join(shorten(q, 60) for q in qs if q)
+            + f" (SLA {sla_text})"
+        )
     if kind == "title":
         return "_section_"
     if kind == "start":
@@ -573,7 +650,9 @@ def what_it_calls(task: dict, docs_by_name: dict[str, Doc], automations: dict[st
     if inner.get("iscommand") and "|||" in script:
         brand, command = script.split("|||", 1)
         brand = brand or inner.get("brand") or ""
-        call = f"`!{command}`" + (f" via {brand}" if brand and brand != "Builtin" else " (built-in)")
+        call = f"`!{command}`" + (
+            f" via {brand}" if brand and brand != "Builtin" else " (built-in)"
+        )
     else:
         name = inner.get("scriptName") or script or inner.get("name")
         auto = automations.get(str(name)) or automations.get(str(script))
@@ -650,8 +729,15 @@ def fields_set(data: dict) -> list[str]:
     out: set[str] = set()
     for task in (data.get("tasks") or {}).values():
         script = str((task.get("task") or {}).get("script") or "")
-        if script.split("|||")[-1] in ("setIncident", "setAlert", "setIssue", "setParentIncidentFields"):
-            out |= {k for k in (task.get("scriptarguments") or {}) if k not in ("id", "customFields")}
+        if script.split("|||")[-1] in (
+            "setIncident",
+            "setAlert",
+            "setIssue",
+            "setParentIncidentFields",
+        ):
+            out |= {
+                k for k in (task.get("scriptarguments") or {}) if k not in ("id", "customFields")
+            }
         for fm in task.get("fieldMapping") or []:
             if fm.get("incidentfield"):
                 out.add(str(fm["incidentfield"]))
@@ -686,7 +772,11 @@ def automations_used(data: dict, automations: dict[str, dict]) -> list[tuple[str
             continue
         auto = automations.get(name)
         if auto is None:
-            note = "tenant-made; not readable by this key's role" if name.startswith(("Key", "KB")) else "not found on the tenant by this key"
+            note = (
+                "tenant-made; not readable by this key's role"
+                if name.startswith(("Key", "KB"))
+                else "not found on the tenant by this key"
+            )
         elif auto.get("system"):
             note = "system script"
         else:
@@ -700,14 +790,19 @@ def automations_used(data: dict, automations: dict[str, dict]) -> list[tuple[str
 # --------------------------------------------------------------------------- render
 
 
-def render_playbook(doc: Doc, docs: dict[str, Doc], docs_by_name: dict[str, Doc],
-                    automations: dict[str, dict], pull: Pull) -> str:
+def render_playbook(
+    doc: Doc,
+    docs: dict[str, Doc],
+    docs_by_name: dict[str, Doc],
+    automations: dict[str, dict],
+    pull: Pull,
+) -> str:
     data = doc.data
     text = pull.playbooks[doc.pid]
-    L: list[str] = []
-    L.append(f"# {doc.name}\n")
+    md: list[str] = []
+    md.append(f"# {doc.name}\n")
     desc = " ".join(str(data.get("description") or "").split())
-    L.append((desc or "_No description in the playbook._") + "\n")
+    md.append((desc or "_No description in the playbook._") + "\n")
 
     completed = doc.status.get("completed", 0)
     rate = f"{100 * completed / doc.runs:.0f}%" if doc.runs else "–"
@@ -719,64 +814,118 @@ def render_playbook(doc: Doc, docs: dict[str, Doc], docs_by_name: dict[str, Doc]
         [f"Runs, last {pull.days} days", doc.runs_text],
         ["Final status", ", ".join(f"{k} {v:,}" for k, v in doc.status.most_common()) or "–"],
         ["Completed", rate],
-        ["First / last run in window", f"{day(doc.first_run)} / {stamp(doc.last_run)}" if doc.runs else "–"],
+        [
+            "First / last run in window",
+            f"{day(doc.first_run)} / {stamp(doc.last_run)}" if doc.runs else "–",
+        ],
     ]
     if doc.changed:
         since = day(doc.changed["since"])
         if doc.changed["last"]:
             last = doc.changed["last"]
-            meta.append([f"Changes since {since} (audit log)",
-                         f"{doc.changed['count']} by {', '.join(doc.changed['who'])}; last {stamp(last['when'])} by {last['who']} ({last['what']})"])
+            meta.append(
+                [
+                    f"Changes since {since} (audit log)",
+                    f"{doc.changed['count']} by {', '.join(doc.changed['who'])}; last "
+                    f"{stamp(last['when'])} by {last['who']} ({last['what']})",
+                ]
+            )
         else:
             meta.append([f"Changes since {since} (audit log)", "none recorded"])
-    L.append(table(["", ""], meta))
+    md.append(table(["", ""], meta))
 
     # what starts it
-    L.append("## What starts it\n")
+    md.append("## What starts it\n")
     if "top" in doc.roles:
         named = doc.named_alerts
-        rows = [[a.get("alert_name"), a.get("alert_source"), a.get("severity"), f"{int(a.get('issues') or 0):,}"] for a in named[:TOP_ALERTS]]
+        rows = [
+            [
+                a.get("alert_name"),
+                a.get("alert_source"),
+                a.get("severity"),
+                f"{int(a.get('issues') or 0):,}",
+            ]
+            for a in named[:TOP_ALERTS]
+        ]
         if len(named) > TOP_ALERTS:
             rest = sum(int(a.get("issues") or 0) for a in named[TOP_ALERTS:])
             rows.append([f"… {len(named) - TOP_ALERTS} more alert names", "", "", f"{rest:,}"])
         if rows:
-            L.append(f"Alerts this playbook ran on as the top-level playbook, last {pull.days} days "
-                     "(the playbook trigger itself is not readable through the API; this is the observed wiring):\n")
-            L.append(table(["Alert name", "Source", "Severity", "Issues"], rows))
+            md.append(
+                f"Alerts this playbook ran on as the top-level playbook, last {pull.days} days "
+                "(the playbook trigger itself is not readable through the API; this is the "
+                "observed wiring):\n"
+            )
+            md.append(table(["Alert name", "Source", "Severity", "Issues"], rows))
         if doc.is_job and not rows:
-            L.append(f"Runs without an alert: a scheduled job, or started by hand. {doc.unnamed_runs:,} such runs in the window.\n")
+            md.append(
+                f"Runs without an alert: a scheduled job, or started by hand. "
+                f"{doc.unnamed_runs:,} such runs in the window.\n"
+            )
         elif doc.unnamed_runs:
-            L.append(f"_{doc.unnamed_runs:,} further runs were not on an alert in the window (a job run, a manual run, or an alert older than the window)._\n")
+            md.append(
+                f"_{doc.unnamed_runs:,} further runs were not on an alert in the window (a job "
+                "run, a manual run, or an alert older than the window)._\n"
+            )
         if not rows and not doc.unnamed_runs:
-            L.append("_Ran as a top-level playbook, but no alert rows were found for its issues._\n")
+            md.append(
+                "_Ran as a top-level playbook, but no alert rows were found for its issues._\n"
+            )
     if doc.callers or doc.parents_seen or "sub" in doc.roles:
         callers = sorted({docs[c].name for c in doc.callers})
         links = [f"[{n}]({docs_by_name[n].slug}.md)" for n in callers]
         if not links:
-            L.append("Called as a sub-playbook by: _(no documented parent names it; see run history)_\n")
+            md.append(
+                "Called as a sub-playbook by: _(no documented parent names it; see run history)_\n"
+            )
         elif len(links) <= 5:
-            L.append("Called as a sub-playbook by: " + ", ".join(links) + "\n")
+            md.append("Called as a sub-playbook by: " + ", ".join(links) + "\n")
         else:
-            L.append(f"Called as a sub-playbook by {len(links)} playbooks:\n\n" + "\n".join(f"- {l}" for l in links) + "\n")
+            md.append(
+                f"Called as a sub-playbook by {len(links)} playbooks:\n\n"
+                + "\n".join(f"- {link}" for link in links)
+                + "\n"
+            )
         extra = sorted(doc.parents_seen - set(callers))
         if extra:
-            L.append("Also seen as parent in run history: " + ", ".join(f"`{p}`" for p in extra) + "\n")
+            md.append(
+                "Also seen as parent in run history: " + ", ".join(f"`{p}`" for p in extra) + "\n"
+            )
 
     # inputs and outputs
     inputs = data.get("inputs") or []
     if inputs:
-        L.append("## Inputs\n")
-        L.append(table(["Input", "Default / source", "Required", "Description"],
-                       [[i.get("key"), shorten(value_text(i.get("value")), 80), "yes" if i.get("required") else "", i.get("description")] for i in inputs]))
+        md.append("## Inputs\n")
+        md.append(
+            table(
+                ["Input", "Default / source", "Required", "Description"],
+                [
+                    [
+                        i.get("key"),
+                        shorten(value_text(i.get("value")), 80),
+                        "yes" if i.get("required") else "",
+                        i.get("description"),
+                    ]
+                    for i in inputs
+                ],
+            )
+        )
     outputs = data.get("outputs") or []
     if outputs:
-        L.append("## Outputs\n")
-        L.append(table(["Context path", "Type", "Description"],
-                       [[o.get("contextPath"), o.get("type"), o.get("description")] for o in outputs]))
+        md.append("## Outputs\n")
+        md.append(
+            table(
+                ["Context path", "Type", "Description"],
+                [[o.get("contextPath"), o.get("type"), o.get("description")] for o in outputs],
+            )
+        )
 
     # flow
-    L.append("## Flow\n")
-    L.append("Tasks in execution order from the start task. *Next* names task numbers; a label before the arrow is the condition branch taken.\n")
+    md.append("## Flow\n")
+    md.append(
+        "Tasks in execution order from the start task. *Next* names task numbers; a label before "
+        "the arrow is the condition branch taken.\n"
+    )
     rows = []
     for tid, task in ordered_tasks(data):
         inner = task.get("task") or {}
@@ -792,82 +941,159 @@ def render_playbook(doc: Doc, docs: dict[str, Doc], docs_by_name: dict[str, Doc]
         if loop and (loop.get("iscommand") or loop.get("exitCondition") or loop.get("forEach")):
             does += " _(loops)_"
         tdesc = " ".join(str(inner.get("description") or "").split())
-        if tdesc and kind not in ("playbook",) and tdesc != name and not tdesc.startswith("commands.local."):
+        if (
+            tdesc
+            and kind not in ("playbook",)
+            and tdesc != name
+            and not tdesc.startswith("commands.local.")
+        ):
             does += f" · _{shorten(tdesc, 160)}_"
-        rows.append([tid, name, kind, does, on_error(task) if kind in ("regular", "playbook", "aiTask") else "", next_text(task)])
-    L.append(table(["#", "Task", "Type", "What it does", "On error", "Next"], rows))
+        rows.append(
+            [
+                tid,
+                name,
+                kind,
+                does,
+                on_error(task) if kind in ("regular", "playbook", "aiTask") else "",
+                next_text(task),
+            ]
+        )
+    md.append(table(["#", "Task", "Type", "What it does", "On error", "Next"], rows))
 
     # dependencies
-    L.append("## Dependencies\n")
+    md.append("## Dependencies\n")
     subs = sorted(sub_names(data))
     if subs:
         items = []
         for ref in subs:
             d = docs_by_name.get(ref) or docs.get(ref)
-            items.append(f"- [{ref}]({d.slug}.md)" if d else f"- **{ref}** — not on the tenant (the task will fail or be skipped)")
-        L.append("**Sub-playbooks**\n\n" + "\n".join(items) + "\n")
+            items.append(
+                f"- [{ref}]({d.slug}.md)"
+                if d
+                else f"- **{ref}** — not on the tenant (the task will fail or be skipped)"
+            )
+        md.append("**Sub-playbooks**\n\n" + "\n".join(items) + "\n")
     autos = automations_used(data, automations)
     if autos:
-        L.append("**Automations**\n\n" + "\n".join(f"- `{n}` — {note}" for n, note in autos) + "\n")
+        md.append(
+            "**Automations**\n\n" + "\n".join(f"- `{n}` — {note}" for n, note in autos) + "\n"
+        )
     ints = integrations(data)
     if ints:
-        L.append("**Integration commands**\n\n" + "\n".join(f"- {i}" for i in ints) + "\n")
+        md.append("**Integration commands**\n\n" + "\n".join(f"- {i}" for i in ints) + "\n")
     lists = lists_used(data, text)
     if lists:
-        L.append("**Lists**\n\n" + "\n".join(f"- {n}" for n in lists) + "\n")
+        md.append("**Lists**\n\n" + "\n".join(f"- {n}" for n in lists) + "\n")
     read = fields_read(text)
     if read:
-        L.append("**Alert fields read** (`issue.*` / `alert.*` / `incident.*`): " + ", ".join(f"`{f}`" for f in read) + "\n")
+        md.append(
+            "**Alert fields read** (`issue.*` / `alert.*` / `incident.*`): "
+            + ", ".join(f"`{f}`" for f in read)
+            + "\n"
+        )
     written = fields_set(data)
     if written:
-        L.append("**Fields set**: " + ", ".join(f"`{f}`" for f in written) + "\n")
+        md.append("**Fields set**: " + ", ".join(f"`{f}`" for f in written) + "\n")
     if not (subs or autos or ints or lists or read or written):
-        L.append("_None beyond built-in commands._\n")
+        md.append("_None beyond built-in commands._\n")
 
     # manual steps
-    manual = [(tid, t) for tid, t in ordered_tasks(data) if t.get("type") == "collection"
-              or (t.get("type") == "regular" and not (t.get("task") or {}).get("scriptName")
-                  and not (t.get("task") or {}).get("script"))]
+    manual = [
+        (tid, t)
+        for tid, t in ordered_tasks(data)
+        if t.get("type") == "collection"
+        or (
+            t.get("type") == "regular"
+            and not (t.get("task") or {}).get("scriptName")
+            and not (t.get("task") or {}).get("script")
+        )
+    ]
     if manual:
-        L.append("## Manual steps\n")
-        L.append(table(["#", "Task", "Kind", "Detail"],
-                       [[tid, (t.get("task") or {}).get("name"), "data collection" if t.get("type") == "collection" else "manual task",
-                         what_it_calls(t, docs_by_name, automations) if t.get("type") == "collection" else shorten((t.get("task") or {}).get("description") or "", 160)]
-                        for tid, t in manual]))
+        md.append("## Manual steps\n")
+        md.append(
+            table(
+                ["#", "Task", "Kind", "Detail"],
+                [
+                    [
+                        tid,
+                        (t.get("task") or {}).get("name"),
+                        "data collection" if t.get("type") == "collection" else "manual task",
+                        what_it_calls(t, docs_by_name, automations)
+                        if t.get("type") == "collection"
+                        else shorten((t.get("task") or {}).get("description") or "", 160),
+                    ]
+                    for tid, t in manual
+                ],
+            )
+        )
 
     # errors
-    L.append(f"## Error points, last {pull.days} days\n")
+    md.append(f"## Error points, last {pull.days} days\n")
     errs = sorted(doc.errors, key=lambda e: -int(e.get("errors") or 0))
     if errs:
-        L.append("Tasks of this playbook that ended in Error, from the task history. A script error usually carries no message; the alerts it fails on say why (see `audit_playbook_failures.py`).\n")
-        L.append(table(["Task", "Script", "Errors", "Issues", "Last"],
-                       [[e.get("task_name"), e.get("script_name") or "", f"{int(e.get('errors') or 0):,}", f"{int(e.get('issues') or 0):,}", stamp(e.get("last"))] for e in errs[:15]]))
+        md.append(
+            "Tasks of this playbook that ended in Error, from the task history. A script error "
+            "usually carries no message; the alerts it fails on say why (see "
+            "`audit_playbook_failures.py`).\n"
+        )
+        md.append(
+            table(
+                ["Task", "Script", "Errors", "Issues", "Last"],
+                [
+                    [
+                        e.get("task_name"),
+                        e.get("script_name") or "",
+                        f"{int(e.get('errors') or 0):,}",
+                        f"{int(e.get('issues') or 0):,}",
+                        stamp(e.get("last")),
+                    ]
+                    for e in errs[:15]
+                ],
+            )
+        )
     else:
-        L.append("_No task of this playbook ended in Error in the window._\n")
+        md.append("_No task of this playbook ended in Error in the window._\n")
 
-    L.append(f"\n---\n_Generated from {pull.tenant} on {pull.pulled_at} by `scripts/document_playbooks.py`; "
-             f"playbook export v{data.get('version', '')}._\n")
-    return "\n".join(L)
+    md.append(
+        f"\n---\n_Generated from {pull.tenant} on {pull.pulled_at} by "
+        "`scripts/document_playbooks.py`; "
+        f"playbook export v{data.get('version', '')}._\n"
+    )
+    return "\n".join(md)
 
 
-def render_index(docs: dict[str, Doc], pull: Pull, names: dict[str, str], automations: dict[str, dict]) -> str:
-    L: list[str] = []
-    L.append("# XSIAM PROD playbooks: what runs, and what each one does\n")
-    L.append(f"Tenant {pull.tenant}, read {pull.pulled_at}. Window: the last {pull.days} days of playbook runs.\n")
+def render_index(
+    docs: dict[str, Doc], pull: Pull, names: dict[str, str], automations: dict[str, dict]
+) -> str:
+    md: list[str] = []
+    md.append("# XSIAM PROD playbooks: what runs, and what each one does\n")
+    md.append(
+        f"Tenant {pull.tenant}, read {pull.pulled_at}. Window: the last {pull.days} days of "
+        "playbook runs.\n"
+    )
     tops = sorted([d for d in docs.values() if "top" in d.roles], key=lambda d: -d.top_runs)
-    subs = sorted([d for d in docs.values() if "top" not in d.roles or "sub" in d.roles], key=lambda d: (-d.sub_runs, d.name))
+    subs = sorted(
+        [d for d in docs.values() if "top" not in d.roles or "sub" in d.roles],
+        key=lambda d: (-d.sub_runs, d.name),
+    )
     both = [d for d in tops if d in subs]
     total_runs = sum(d.runs for d in docs.values())
-    L.append("## Scope\n")
-    L.append(
-        f"- **{len(tops)} top-level playbooks** ran on issues in the window ({total_runs:,} runs in all, sub-playbook runs included).\n"
-        f"- **{len(subs)} sub-playbooks** are documented with them: {sum(1 for d in subs if d.sub_runs)} ran as sub-playbooks, "
+    md.append("## Scope\n")
+    md.append(
+        f"- **{len(tops)} top-level playbooks** ran on issues in the window ({total_runs:,} runs "
+        "in all, sub-playbook runs included).\n"
+        f"- **{len(subs)} sub-playbooks** are documented with them: "
+        f"{sum(1 for d in subs if d.sub_runs)} ran as sub-playbooks, "
         f"{sum(1 for d in subs if not d.runs)} are named by a parent but did not run"
         + (f"; {len(both)} appear in both tables because they ran both ways.\n" if both else ".\n")
-        + "- Each playbook has its own page under `playbooks/`, with the alerts that start it, inputs, the task flow, what it depends on, manual steps and its recent error points.\n"
-        + "- XSIAM's playbook triggers (Settings → Automation → Playbook Triggers) are not readable through the API, so *what starts it* is the observed wiring: the alert names each top-level playbook ran on. A playbook that is wired but had no alert in the window is not here.\n"
+        + "- Each playbook has its own page under `playbooks/`, with the alerts that start it, "
+        "inputs, the task flow, what it depends on, manual steps and its recent error points.\n"
+        + "- XSIAM's playbook triggers (Settings → Automation → Playbook Triggers) are not "
+        "readable through the API, so *what starts it* is the observed wiring: the alert names "
+        "each top-level playbook ran on. A playbook that is wired but had no alert in the window "
+        "is not here.\n"
     )
-    L.append("## Top-level playbooks\n")
+    md.append("## Top-level playbooks\n")
     rows = []
     for d in tops:
         named = d.named_alerts
@@ -877,24 +1103,56 @@ def render_index(docs: dict[str, Doc], pull: Pull, names: dict[str, str], automa
         if d.is_job and not named:
             trig = "no alert: scheduled job or run by hand"
         completed = d.status.get("completed", 0)
-        rows.append([f"[{d.name}](playbooks/{d.slug}.md)", f"{d.top_runs:,}",
-                     f"{100 * completed / d.runs:.0f}%" if d.runs else "", f"{d.status.get('failed', 0):,}", f"{d.status.get('waiting', 0):,}",
-                     day(d.last_run), trig or "–"])
-    L.append("One run is one (issue, playbook) pair; *Runs* counts the runs where this was the top-level playbook. "
-             "*Completed*, *Failed* and *Waiting* are over all its runs; *Waiting* is a run paused at a manual or data-collection task.\n")
-    L.append(table(["Playbook", "Runs", "Completed", "Failed", "Waiting", "Last run", "Started by (top alert names)"], rows))
-    L.append("## Sub-playbooks\n")
+        rows.append(
+            [
+                f"[{d.name}](playbooks/{d.slug}.md)",
+                f"{d.top_runs:,}",
+                f"{100 * completed / d.runs:.0f}%" if d.runs else "",
+                f"{d.status.get('failed', 0):,}",
+                f"{d.status.get('waiting', 0):,}",
+                day(d.last_run),
+                trig or "–",
+            ]
+        )
+    md.append(
+        "One run is one (issue, playbook) pair; *Runs* counts the runs where this was the "
+        "top-level playbook. "
+        "*Completed*, *Failed* and *Waiting* are over all its runs; *Waiting* is a run paused at "
+        "a manual or data-collection task.\n"
+    )
+    md.append(
+        table(
+            [
+                "Playbook",
+                "Runs",
+                "Completed",
+                "Failed",
+                "Waiting",
+                "Last run",
+                "Started by (top alert names)",
+            ],
+            rows,
+        )
+    )
+    md.append("## Sub-playbooks\n")
     rows = []
     for d in subs:
         callers = sorted({docs[c].name for c in d.callers})
-        rows.append([f"[{d.name}](playbooks/{d.slug}.md)", f"{d.sub_runs:,}" if d.sub_runs else "0",
-                     f"{100 * d.status.get('completed', 0) / d.runs:.0f}%" if d.runs else "", day(d.last_run) if d.runs else "",
-                     "; ".join(shorten(c, 50) for c in callers[:3]) + (f" (+{len(callers) - 3})" if len(callers) > 3 else "")])
-    L.append("*Runs* counts the runs where this was called as a sub-playbook.\n")
-    L.append(table(["Playbook", "Runs", "Completed", "Last run", "Called by"], rows))
+        rows.append(
+            [
+                f"[{d.name}](playbooks/{d.slug}.md)",
+                f"{d.sub_runs:,}" if d.sub_runs else "0",
+                f"{100 * d.status.get('completed', 0) / d.runs:.0f}%" if d.runs else "",
+                day(d.last_run) if d.runs else "",
+                "; ".join(shorten(c, 50) for c in callers[:3])
+                + (f" (+{len(callers) - 3})" if len(callers) > 3 else ""),
+            ]
+        )
+    md.append("*Runs* counts the runs where this was called as a sub-playbook.\n")
+    md.append(table(["Playbook", "Runs", "Completed", "Last run", "Called by"], rows))
 
     # gaps
-    L.append("## Gaps the export shows\n")
+    md.append("## Gaps the export shows\n")
     gaps: list[str] = []
     missing_subs: dict[str, set[str]] = collections.defaultdict(set)
     missing_autos: dict[str, set[str]] = collections.defaultdict(set)
@@ -907,39 +1165,73 @@ def render_index(docs: dict[str, Doc], pull: Pull, names: dict[str, str], automa
             if "not found" in note:
                 missing_autos[name].add(d.name)
     if missing_subs:
-        gaps.append("**Sub-playbooks named by a task but not on the tenant** (the task errors or is skipped when reached):\n\n" +
-                    "\n".join(f"- `{ref}` — in {', '.join(sorted(ps))}" for ref, ps in sorted(missing_subs.items())))
+        gaps.append(
+            "**Sub-playbooks named by a task but not on the tenant** (the task errors or is "
+            "skipped when reached):\n\n"
+            + "\n".join(
+                f"- `{ref}` — in {', '.join(sorted(ps))}"
+                for ref, ps in sorted(missing_subs.items())
+            )
+        )
     if missing_autos:
-        gaps.append("**Automations named by a task that this key could not find on the tenant** (pack scripts not installed, or renamed):\n\n" +
-                    "\n".join(f"- `{ref}` — in {', '.join(sorted(ps))}" for ref, ps in sorted(missing_autos.items())))
-    gone = [(pid, why) for pid, why in pull.unreadable.items() if "Item not found" in why or "500" in why]
+        gaps.append(
+            "**Automations named by a task that this key could not find on the tenant** (pack "
+            "scripts not installed, or renamed):\n\n"
+            + "\n".join(
+                f"- `{ref}` — in {', '.join(sorted(ps))}"
+                for ref, ps in sorted(missing_autos.items())
+            )
+        )
+    gone = [
+        (pid, why)
+        for pid, why in pull.unreadable.items()
+        if "Item not found" in why or "500" in why
+    ]
     if gone:
-        gaps.append("**Playbooks that ran in the window but no longer exist on the tenant**:\n\n" +
-                    "\n".join(f"- `{pid}` — {why.split(':')[0]}" for pid, why in gone))
-    unresolved = [(ref, why) for ref, why in pull.unreadable.items() if "no playbook of that name" in why]
+        gaps.append(
+            "**Playbooks that ran in the window but no longer exist on the tenant**:\n\n"
+            + "\n".join(f"- `{pid}` — {why.split(':')[0]}" for pid, why in gone)
+        )
+    unresolved = [
+        (ref, why) for ref, why in pull.unreadable.items() if "no playbook of that name" in why
+    ]
     if unresolved and not missing_subs:
-        gaps.append("**Names that could not be resolved to a playbook**:\n\n" + "\n".join(f"- `{r}`" for r, _ in unresolved))
-    L.append("\n\n".join(gaps) + "\n" if gaps else "_None._\n")
+        gaps.append(
+            "**Names that could not be resolved to a playbook**:\n\n"
+            + "\n".join(f"- `{r}`" for r, _ in unresolved)
+        )
+    md.append("\n\n".join(gaps) + "\n" if gaps else "_None._\n")
 
-    L.append("## How to read the pages\n")
-    L.append(
-        "- *Runs* count (issue, playbook) pairs: a playbook that ran twice on one issue is one run. *Issues* is the distinct issues.\n"
-        "- *Completed / failed / waiting* is the run's final status in the window; *waiting* means paused at a manual or data-collection task, not crashed.\n"
-        "- The *Flow* table is the playbook's tasks in execution order; `${...}` is a context or alert-field reference as the editor shows it, and `→ op` a transformer applied to it.\n"
-        "- *Dependencies* list sub-playbooks, automations, integration commands and lists the tasks name, and the alert fields the YAML reads or sets.\n"
+    md.append("## How to read the pages\n")
+    md.append(
+        "- *Runs* count (issue, playbook) pairs: a playbook that ran twice on one issue is one "
+        "run. *Issues* is the distinct issues.\n"
+        "- *Completed / failed / waiting* is the run's final status in the window; *waiting* "
+        "means paused at a manual or data-collection task, not crashed.\n"
+        "- The *Flow* table is the playbook's tasks in execution order; `${...}` is a context or "
+        "alert-field reference as the editor shows it, and `→ op` a transformer applied to it.\n"
+        "- *Dependencies* list sub-playbooks, automations, integration commands and lists the "
+        "tasks name, and the alert fields the YAML reads or sets.\n"
         "- *Error points* come from the task history, not from the playbook definition.\n"
     )
-    L.append("## Method and limits\n")
-    L.append(
-        f"- Source: the console's YAML export of each playbook (`GET /xsoar/playbook/<id>/yaml`), the `playbook_runs`, `playbook_tasks` and `alerts` datasets over {pull.days} days, and the automation listing.\n"
-        "- The API key's role cannot read about half of the house playbooks through the JSON routes or load their automations, so automation descriptions are missing for those; the YAML export is complete for every playbook here.\n"
-        "- Playbook triggers, the trigger order and their alert filters are console-only; the alert-name tables are a substitute, not the configuration.\n"
-        "- Values shown are as configured, including mailbox addresses and list names; this document is for internal use.\n"
-        f"- Regenerate: `python scripts/document_playbooks.py --days {pull.days} --out <folder>` in the cortex-xsiam-toolkit.\n"
+    md.append("## Method and limits\n")
+    md.append(
+        f"- Source: the console's YAML export of each playbook (`GET /xsoar/playbook/<id>/yaml`), "
+        f"the `playbook_runs`, `playbook_tasks` and `alerts` datasets over {pull.days} days, and "
+        "the automation listing.\n"
+        "- The API key's role cannot read about half of the house playbooks through the JSON "
+        "routes or load their automations, so automation descriptions are missing for those; the "
+        "YAML export is complete for every playbook here.\n"
+        "- Playbook triggers, the trigger order and their alert filters are console-only; the "
+        "alert-name tables are a substitute, not the configuration.\n"
+        "- Values shown are as configured, including mailbox addresses and list names; this "
+        "document is for internal use.\n"
+        f"- Regenerate: `python scripts/document_playbooks.py --days {pull.days} --out <folder>` "
+        "in the cortex-xsiam-toolkit.\n"
     )
     if pull.notes:
-        L.append("\n".join(f"- {n}" for n in pull.notes) + "\n")
-    return "\n".join(L)
+        md.append("\n".join(f"- {n}" for n in pull.notes) + "\n")
+    return "\n".join(md)
 
 
 def render(pull: Pull, out: Path, audit: list[dict]) -> None:
@@ -950,26 +1242,40 @@ def render(pull: Pull, out: Path, audit: list[dict]) -> None:
         automations[str(a.get("name"))] = a
         automations[str(a.get("id"))] = a
     for row in pull.scripts:
-        automations.setdefault(str(row.get("script_name")), {"name": row.get("script_name"), "id": row.get("script_id"), "system": False})
+        automations.setdefault(
+            str(row.get("script_name")),
+            {"name": row.get("script_name"), "id": row.get("script_id"), "system": False},
+        )
     out.mkdir(parents=True, exist_ok=True)
     pb_dir = out / "playbooks"
     pb_dir.mkdir(exist_ok=True)
     for stale in pb_dir.glob("*.md"):
         stale.unlink()
     for doc in docs.values():
-        (pb_dir / f"{doc.slug}.md").write_text(render_playbook(doc, docs, docs_by_name, automations, pull))
+        (pb_dir / f"{doc.slug}.md").write_text(
+            render_playbook(doc, docs, docs_by_name, automations, pull)
+        )
     (out / "README.md").write_text(render_index(docs, pull, names, automations))
-    # one file with everything, for a single Confluence page or a search; links become heading anchors
+
+    # one file with everything, for a single Confluence page or a search;
+    # links become heading anchors
     def anchored(text: str) -> str:
         for d in docs.values():
-            text = text.replace(f"(playbooks/{d.slug}.md)", f"(#{heading_anchor(d.name)})").replace(f"({d.slug}.md)", f"(#{heading_anchor(d.name)})")
+            text = text.replace(f"(playbooks/{d.slug}.md)", f"(#{heading_anchor(d.name)})").replace(
+                f"({d.slug}.md)", f"(#{heading_anchor(d.name)})"
+            )
         return text
 
     parts = [anchored(render_index(docs, pull, names, automations))]
-    for d in sorted(docs.values(), key=lambda d: (not d.top_runs, -d.top_runs, -d.sub_runs, d.name)):
+    for d in sorted(
+        docs.values(), key=lambda d: (not d.top_runs, -d.top_runs, -d.sub_runs, d.name)
+    ):
         parts.append(anchored(render_playbook(d, docs, docs_by_name, automations, pull)))
     (out / "ALL_PLAYBOOKS.md").write_text("\n\n---\n\n".join(parts))
-    print(f"wrote {len(docs)} playbook pages, README.md and ALL_PLAYBOOKS.md to {out}", file=sys.stderr)
+    print(
+        f"wrote {len(docs)} playbook pages, README.md and ALL_PLAYBOOKS.md to {out}",
+        file=sys.stderr,
+    )
 
 
 def load_audit(path: Path | None) -> list[dict]:
@@ -984,13 +1290,28 @@ def load_audit(path: Path | None) -> list[dict]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Document the playbooks that run on a Cortex XSIAM tenant, as Markdown for Confluence.")
+    p = argparse.ArgumentParser(
+        description="Document the playbooks that run on a Cortex XSIAM tenant, as Markdown for "
+        "Confluence."
+    )
     p.add_argument("--profile", help="credentials.yaml profile (default: default)")
-    p.add_argument("--days", type=int, default=90, help="run window that defines 'active' (default 90)")
-    p.add_argument("--out", required=True, help="folder for README.md, ALL_PLAYBOOKS.md and playbooks/*.md; outside the repository")
-    p.add_argument("--save-dir", help="keep the tenant's answers here, for --from-dir later; outside the repository")
+    p.add_argument(
+        "--days", type=int, default=90, help="run window that defines 'active' (default 90)"
+    )
+    p.add_argument(
+        "--out",
+        required=True,
+        help="folder for README.md, ALL_PLAYBOOKS.md and playbooks/*.md; outside the repository",
+    )
+    p.add_argument(
+        "--save-dir",
+        help="keep the tenant's answers here, for --from-dir later; outside the repository",
+    )
     p.add_argument("--from-dir", help="render from a --save-dir instead of reading the tenant")
-    p.add_argument("--audit", help="a search_logs.py management --json export; adds who last changed each playbook")
+    p.add_argument(
+        "--audit",
+        help="a search_logs.py management --json export; adds who last changed each playbook",
+    )
     p.add_argument("--timeout", type=int, default=120, help="seconds per API call (default 120)")
     return p
 
