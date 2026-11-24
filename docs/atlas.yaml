@@ -302,7 +302,7 @@ tools:
     script: scripts/siem_parameter_dashboard.py
     group: Rules and datasets
     radius: write
-    purpose: Build the Siem Alert Parameter Change Dashboard and its three script widgets, and deploy them to a tenant.
+    purpose: Build the Siem Alert Parameter Change Dashboard or, with --dashboard integrity, the SIEM Alert Parameter Change Integrity Check Dashboard, each with its three script widgets, and deploy them to a tenant.
     call: python scripts/siem_parameter_dashboard.py --commit
     warn: <b>--commit writes three automations and a dashboard</b> (DEV unless --profile default, which is PROD). The tenant's dashboards are saved to ~/xsiam/output before the write. Never call the dashboards delete route with an empty body — it removes every dashboard.
 

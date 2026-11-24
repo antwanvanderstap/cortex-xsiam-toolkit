@@ -1,20 +1,29 @@
-"""Build and deploy the ``Siem Alert Parameter Change Dashboard`` and its three script widgets.
+"""Build and deploy the two SIEM Alert Parameter Change dashboards and their script widgets.
 
     python scripts/siem_parameter_dashboard.py                       # build only, DEV shapes
     python scripts/siem_parameter_dashboard.py --commit              # write to DEV
     python scripts/siem_parameter_dashboard.py --profile default --commit      # write to PROD
     python scripts/siem_parameter_dashboard.py --only automations --commit
+    python scripts/siem_parameter_dashboard.py --dashboard integrity --commit
 
-The dashboard is the XSIAM home of XSOAR's "XSIAM SIEM Parameter Change Dashboard": the
-secondary review of every change to a correlation rule. Its three widgets are script
-widgets, ports of the XSOAR automations of the same name, kept under ``Packs/KeyBank/Scripts``:
+``--dashboard change`` (the default) is the ``Siem Alert Parameter Change Dashboard``, the
+XSIAM home of XSOAR's "XSIAM SIEM Parameter Change Dashboard": the secondary review of
+every change to a correlation rule, over the last 24 hours.
 
-* ``Key-Widget-SIEMAlertReportGatheringNumber``  how many change alerts in the window
-* ``Key-Widget-SIEMAlertReportGathering``        those alerts, one row each
-* ``Key-Widget-SIEMAlertParameterChangeTable``   the closed ones in review detail
+``--dashboard integrity`` is the ``SIEM Alert Parameter Change Integrity Check Dashboard``
+(CSCD-2057), the home of XSOAR's "XSIAM SIEM Parameter Change Integrity Check Dashboard":
+the same review for the Integrity Check rule's alerts, over the last 7 days.
 
-Ids are derived from fixed names, so a second run updates the same three automations
-and the same dashboard and never makes a namesake.
+Each has three script widgets, ports of the XSOAR automations of the same name, kept
+under ``Packs/KeyBank/Scripts``. The first two are shared and take the rule as a parameter:
+
+* ``Key-Widget-SIEMAlertReportGatheringNumber``           how many alerts in the window
+* ``Key-Widget-SIEMAlertReportGathering``                 those alerts, one row each
+* ``Key-Widget-SIEMAlertParameterChangeTable``            change: the closed ones in detail
+* ``Key-Widget-SIEMAlertParameterChangeIntegrityTable``   integrity: the closed ones in detail
+
+Ids are derived from fixed names, so a second run updates the same automations and the
+same dashboard and never makes a namesake.
 
 Routes
 ------
@@ -61,16 +70,13 @@ NS = uuid.UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")  # uuid.NAMESPACE_URL
 OUTPUT_DIR = Path("~/xsiam/output").expanduser()
 TAGS = ["widget", "SIEM", "CDA"]
 
-DASHBOARD_NAME = "Siem Alert Parameter Change Dashboard"
-DASHBOARD_ID = uuid.uuid5(NS, "keybank/xsiam/siem-alert-parameter-change/dashboard").hex
 RULE_NAME = "KB SIEM - SIEM Alert Parameter Changes"
-CREATION_TIME = 1794528000000  # 2026-11-13T00:00:00Z, fixed so a rebuild is identical
+INTEGRITY_RULE_NAME = "KB SIEM - SIEM Alert Parameter Changes Integrity Check"
 
 WINDOW_ARGS = [
     {
         "name": "days",
         "description": "Window in days when the dashboard passes no from/to",
-        "defaultValue": "1",
     },
     {"name": "from", "description": "Window start, passed by a dashboard with a time range"},
     {"name": "to", "description": "Window end, passed by a dashboard with a time range"},
@@ -80,45 +86,25 @@ ALERT_NAME_ARG = {
     "description": "Alert (correlation rule) name to look for",
     "required": True,
 }
+ALERT_TEXT_ARG = {
+    "name": "alert_text",
+    "description": "Kept for the XSOAR parameters; the widget title shows it",
+}
 
-# key, automation name, folder, extra arguments, widget title, view type, widget params, height
-WIDGETS = [
-    {
-        "key": "scr_1794528000001",
-        "name": "Key-Widget-SIEMAlertReportGatheringNumber",
+# One entry per automation: folder under Packs/KeyBank/Scripts, its own arguments, and
+# the window it takes when the dashboard passes none.
+AUTOMATIONS = {
+    "Key-Widget-SIEMAlertReportGatheringNumber": {
         "folder": "KeyWidgetSIEMAlertReportGatheringNumber",
-        "arguments": [
-            ALERT_NAME_ARG,
-            {
-                "name": "alert_text",
-                "description": "Kept for the XSOAR parameters; the widget title shows it",
-            },
-        ],
-        "title": "SIEM Alert Parameter Change Alerts",
-        "description": "Number of KB SIEM - SIEM Alert Parameter Changes alerts in the last 24 "
-        "hours",
-        "view": "single",
-        "params": {
-            "alertName": RULE_NAME,
-            "alert_text": "SIEM Alert Parameter Change Alerts",
-            "days": "1",
-        },
-        "height": 200,
+        "arguments": [ALERT_NAME_ARG, ALERT_TEXT_ARG],
+        "days": "1",
     },
-    {
-        "key": "scr_1794528000002",
-        "name": "Key-Widget-SIEMAlertReportGathering",
+    "Key-Widget-SIEMAlertReportGathering": {
         "folder": "KeyWidgetSIEMAlertReportGathering",
         "arguments": [ALERT_NAME_ARG],
-        "title": "Table 1: All SIEM Secondary Review Alerts",
-        "description": "Every KB SIEM - SIEM Alert Parameter Changes alert of the last 24 hours",
-        "view": "table",
-        "params": {"alertName": RULE_NAME, "days": "1"},
-        "height": 400,
+        "days": "1",
     },
-    {
-        "key": "scr_1794528000003",
-        "name": "Key-Widget-SIEMAlertParameterChangeTable",
+    "Key-Widget-SIEMAlertParameterChangeTable": {
         "folder": "KeyWidgetSIEMAlertParameterChangeTable",
         "arguments": [
             {
@@ -127,27 +113,130 @@ WIDGETS = [
                 "Integrity Check and TEST",
             }
         ],
-        "title": "SIEM Rule Changes Detailed Review",
-        "description": "Closed SIEM Alert Parameter Changes alerts of the last 24 hours with SLA "
-        "timer, close notes, RITM and SIR ticket",
-        "view": "table",
-        "params": {"days": "1"},
-        "height": 500,
+        "days": "1",
     },
-]
+    "Key-Widget-SIEMAlertParameterChangeIntegrityTable": {
+        "folder": "KeyWidgetSIEMAlertParameterChangeIntegrityTable",
+        "arguments": [
+            {
+                "name": "query",
+                "description": "Alert search; empty: the closed alerts of the Integrity Check rule",
+            }
+        ],
+        "days": "7",
+    },
+}
+
+# Per dashboard: name, id seed, description, creation time (fixed so a rebuild is
+# identical) and its widgets: key, automation name, title, view type, params, height.
+DASHBOARDS = {
+    "change": {
+        "name": "Siem Alert Parameter Change Dashboard",
+        "id": uuid.uuid5(NS, "keybank/xsiam/siem-alert-parameter-change/dashboard").hex,
+        "description": (
+            "Secondary review of correlation rule changes: the KB SIEM - SIEM Alert Parameter "
+            "Changes "
+            "alerts of the last 24 hours, counted, listed, and the closed ones in review detail. "
+            "Successor of XSOAR's XSIAM SIEM Parameter Change Dashboard."
+        ),
+        "creation_time": 1794528000000,  # 2026-11-13T00:00:00Z
+        "widgets": [
+            {
+                "key": "scr_1794528000001",
+                "name": "Key-Widget-SIEMAlertReportGatheringNumber",
+                "title": "SIEM Alert Parameter Change Alerts",
+                "description": "Number of KB SIEM - SIEM Alert Parameter Changes alerts in the "
+                "last 24 hours",
+                "view": "single",
+                "params": {
+                    "alertName": RULE_NAME,
+                    "alert_text": "SIEM Alert Parameter Change Alerts",
+                    "days": "1",
+                },
+                "height": 200,
+            },
+            {
+                "key": "scr_1794528000002",
+                "name": "Key-Widget-SIEMAlertReportGathering",
+                "title": "Table 1: All SIEM Secondary Review Alerts",
+                "description": "Every KB SIEM - SIEM Alert Parameter Changes alert of the last "
+                "24 hours",
+                "view": "table",
+                "params": {"alertName": RULE_NAME, "days": "1"},
+                "height": 400,
+            },
+            {
+                "key": "scr_1794528000003",
+                "name": "Key-Widget-SIEMAlertParameterChangeTable",
+                "title": "SIEM Rule Changes Detailed Review",
+                "description": "Closed SIEM Alert Parameter Changes alerts of the last 24 hours "
+                "with SLA timer, close notes, RITM and SIR ticket",
+                "view": "table",
+                "params": {"days": "1"},
+                "height": 500,
+            },
+        ],
+    },
+    "integrity": {
+        "name": "SIEM Alert Parameter Change Integrity Check Dashboard",
+        "id": uuid.uuid5(NS, "keybank/xsiam/siem-alert-parameter-change-integrity/dashboard").hex,
+        "description": (
+            "Secondary review of the correlation rule integrity check: the KB SIEM - SIEM "
+            "Alert Parameter Changes Integrity Check alerts of the last 7 days, counted, "
+            "listed, and the closed ones in review detail. Successor of XSOAR's XSIAM SIEM "
+            "Parameter Change Integrity Check Dashboard (CSCD-2057)."
+        ),
+        "creation_time": 1795478400000,  # 2026-11-24T00:00:00Z
+        "widgets": [
+            {
+                "key": "scr_1795478400001",
+                "name": "Key-Widget-SIEMAlertReportGatheringNumber",
+                "title": "SIEM Alert Parameter Change Integrity Alerts",
+                "description": "Number of KB SIEM - SIEM Alert Parameter Changes Integrity "
+                "Check alerts in the last 7 days",
+                "view": "single",
+                "params": {
+                    "alertName": INTEGRITY_RULE_NAME,
+                    "alert_text": "SIEM Alert Parameter Changes Integrity Alerts",
+                    "days": "7",
+                },
+                "height": 200,
+            },
+            {
+                "key": "scr_1795478400002",
+                "name": "Key-Widget-SIEMAlertReportGathering",
+                "title": "Table 1: All SIEM Integrity Check Alerts",
+                "description": "Every KB SIEM - SIEM Alert Parameter Changes Integrity Check "
+                "alert of the last 7 days",
+                "view": "table",
+                "params": {"alertName": INTEGRITY_RULE_NAME, "days": "7"},
+                "height": 400,
+            },
+            {
+                "key": "scr_1795478400003",
+                "name": "Key-Widget-SIEMAlertParameterChangeIntegrityTable",
+                "title": "SIEM Integrity Check Detailed Review",
+                "description": "Closed SIEM Alert Parameter Changes Integrity Check alerts of "
+                "the last 7 days with SLA timer, close notes, RITM and SIR ticket",
+                "view": "table",
+                "params": {"days": "7"},
+                "height": 500,
+            },
+        ],
+    },
+}
 
 
-def automation_id(widget: dict) -> str:
-    return str(uuid.uuid5(NS, f"keybank/xsiam/siem-alert-parameter-change/{widget['name']}"))
+def automation_id(name: str) -> str:
+    return str(uuid.uuid5(NS, f"keybank/xsiam/siem-alert-parameter-change/{name}"))
 
 
-def build_automation(shape: dict, widget: dict) -> dict:
+def build_automation(shape: dict, name: str) -> dict:
+    spec = AUTOMATIONS[name]
     body = body_of(shape)
     for key in (
         "script",
-        "scriptTarget",
         "sortValues",
-        "searchableName",
         "propagationLabels",
         "prevName",
         "shouldCommit",
@@ -163,27 +252,36 @@ def build_automation(shape: dict, widget: dict) -> dict:
         "vcShouldIgnore",
         "vcShouldKeepItemLegacyProdMachine",
         "outputs",
-        "rawTags",
+        "hidden",
     ):
         body.pop(key, None)
-    text = (PACK / "Scripts" / widget["folder"] / f"{widget['folder']}.py").read_text()
+    text = (PACK / "Scripts" / spec["folder"] / f"{spec['folder']}.py").read_text()
+    window_args = [
+        {**argument, "defaultValue": spec["days"]} if argument["name"] == "days" else argument
+        for argument in WINDOW_ARGS
+    ]
+    # The shape the tenant gives an argument back in, so the re-read compares equal.
+    blank = {"default": False, "deprecated": False, "hidden": False}
     arguments = [
-        {"required": False, "isArray": False, "secret": False, **argument}
-        for argument in widget["arguments"] + WINDOW_ARGS
+        {**blank, "required": False, "secret": False, **argument}
+        for argument in spec["arguments"] + window_args
     ]
     body.update(
         {
-            "id": automation_id(widget),
-            "name": widget["name"],
+            "id": automation_id(name),
+            "name": name,
             "version": -1,
             "script": text,
             "comment": text.split('"""')[1].strip(),
             "tags": TAGS,
+            # as the tenant gives them back, so the re-read compares equal
+            "rawTags": TAGS,
+            "searchableName": name,
+            "scriptTarget": 0,
             "arguments": arguments,
             "enabled": True,
             "system": False,
             "locked": False,
-            "hidden": False,
         }
     )
     return body
@@ -192,12 +290,12 @@ def build_automation(shape: dict, widget: dict) -> dict:
 def widget_data(widget: dict) -> dict:
     return {
         "params": widget["params"],
-        "scriptId": automation_id(widget),
+        "scriptId": automation_id(widget["name"]),
         "viewOptions": {"type": widget["view"], "commands": []},
     }
 
 
-def build_dashboard() -> dict:
+def build_dashboard(spec: dict) -> dict:
     """One object of the shape ``dashboards/get`` returns and ``dashboards/insert`` takes."""
     layout = [
         {
@@ -214,13 +312,13 @@ def build_dashboard() -> dict:
                 }
             ],
         }
-        for number, widget in enumerate(WIDGETS, 1)
+        for number, widget in enumerate(spec["widgets"], 1)
     ]
     widgets = [
         {
             "widget_key": widget["key"],
             "title": widget["title"],
-            "creation_time": CREATION_TIME,
+            "creation_time": spec["creation_time"],
             "description": widget["description"],
             "data": widget_data(widget),
             "support_time_range": False,
@@ -228,20 +326,15 @@ def build_dashboard() -> dict:
             "is_public": True,
             "is_predefined": False,
         }
-        for widget in WIDGETS
+        for widget in spec["widgets"]
     ]
     dashboard = {
-        "name": DASHBOARD_NAME,
-        "description": (
-            "Secondary review of correlation rule changes: the KB SIEM - SIEM Alert Parameter "
-            "Changes "
-            "alerts of the last 24 hours, counted, listed, and the closed ones in review detail. "
-            "Successor of XSOAR's XSIAM SIEM Parameter Change Dashboard."
-        ),
+        "name": spec["name"],
+        "description": spec["description"],
         "status": "ENABLED",
         "layout": layout,
         "default_dashboard_id": None,
-        "global_id": DASHBOARD_ID,
+        "global_id": spec["id"],
         "metadata": {"params": []},
         "dynamic_layout": None,
     }
@@ -254,6 +347,7 @@ def dashboards(client: CortexClient) -> list[dict]:
 
 def put_dashboard(client: CortexClient, profile_name: str, wanted: dict) -> bool:
     """Back up, upsert by global_id, re-read and compare."""
+    name, dashboard_id = (wanted["dashboards_data"][0][key] for key in ("name", "global_id"))
     before = dashboards(client)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
@@ -265,11 +359,11 @@ def put_dashboard(client: CortexClient, profile_name: str, wanted: dict) -> bool
         d["global_id"]
         for o in before
         for d in o["dashboards_data"]
-        if d.get("name") == DASHBOARD_NAME and d.get("global_id") != DASHBOARD_ID
+        if d.get("name") == name and d.get("global_id") != dashboard_id
     ]
     if namesakes:
         print(
-            f"  refused: {profile_name} already has a '{DASHBOARD_NAME}' under another id: "
+            f"  refused: {profile_name} already has a '{name}' under another id: "
             f"{', '.join(namesakes)}"
         )
         return False
@@ -281,20 +375,18 @@ def put_dashboard(client: CortexClient, profile_name: str, wanted: dict) -> bool
 
     after = dashboards(client)
     held = next(
-        (o for o in after if o["dashboards_data"][0].get("global_id") == DASHBOARD_ID), None
+        (o for o in after if o["dashboards_data"][0].get("global_id") == dashboard_id), None
     )
     if held is None:
         print(f"  NOT VERIFIED: {profile_name} does not return the dashboard")
         return False
     want_dash, have_dash = wanted["dashboards_data"][0], held["dashboards_data"][0]
-    same_layout = (
-        have_dash.get("layout") == want_dash["layout"] and have_dash.get("name") == DASHBOARD_NAME
-    )
+    same_layout = have_dash.get("layout") == want_dash["layout"] and have_dash.get("name") == name
     # insert stores the layout, where each cell carries its script id, params and view.
     # It does not add script widgets to the widget library (DEV, 2026-11-13: widgets_data
     # comes back empty for them), so the library is reported, not required.
     library = len(held.get("widgets_data") or [])
-    kept = [o for o in before if o["dashboards_data"][0].get("global_id") != DASHBOARD_ID]
+    kept = [o for o in before if o["dashboards_data"][0].get("global_id") != dashboard_id]
     others = len(after) - 1 == len(kept)
     print(
         f"  re-read: layout {'same' if same_layout else 'DIFFERS'}, {library} of "
@@ -312,6 +404,12 @@ def main() -> int:
         help="target tenant profile (default: xsiam_dev; 'default' = PROD)",
     )
     parser.add_argument(
+        "--dashboard",
+        choices=sorted(DASHBOARDS),
+        default="change",
+        help="which dashboard, with the automations it uses (default: change)",
+    )
+    parser.add_argument(
         "--commit", action="store_true", help="write to the tenant (otherwise build only)"
     )
     parser.add_argument(
@@ -326,16 +424,15 @@ def main() -> int:
     shape = Tenant(SHAPE_AUTOMATION[0], timeout=args.timeout).call(
         f"/automation/load/{SHAPE_AUTOMATION[1]}", {}
     )
-    automations = [build_automation(shape, widget) for widget in WIDGETS]
+    spec = DASHBOARDS[args.dashboard]
+    automations = [build_automation(shape, widget["name"]) for widget in spec["widgets"]]
     for automation in automations:
         print(
             f"automation {automation['id']}  '{automation['name']}'  {len(automation['script'])} "
             "chars"
         )
-    dashboard = build_dashboard()
-    print(
-        f"dashboard  {DASHBOARD_ID}  '{DASHBOARD_NAME}'  {len(dashboard['widgets_data'])} widgets"
-    )
+    dashboard = build_dashboard(spec)
+    print(f"dashboard  {spec['id']}  '{spec['name']}'  {len(dashboard['widgets_data'])} widgets")
 
     if not args.commit:
         print("\nbuild only; add --commit to write to the tenant")
