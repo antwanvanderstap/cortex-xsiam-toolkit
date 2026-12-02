@@ -274,6 +274,14 @@ tools:
     call: make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/pb.pdf"
     warn: Reads playbook_runs, playbook_tasks and alerts by XQL (a little quota). Outputs hold alert and rule names and are refused inside the repository.
 
+  - id: audit_context_size.py
+    script: scripts/audit_context_size.py
+    group: Rules and datasets
+    radius: quota
+    purpose: How big the context each playbook builds is, and what it is made of — the size distribution, the largest issues, playbooks ranked by median size with their heaviest keys, and the nested path where an outlier's bulk sits.
+    call: make context-size ARGS="--days 7 --sample 500"
+    warn: Read-only. Lists issues from playbook_runs by XQL (a little quota), then reads each issue's whole context, one request per issue (a week on PROD is about ten thousand; --sample reads a subset). Only sizes and key names are kept. --csv and --save-dir are refused inside the repository.
+
   - id: document_playbooks.py
     script: scripts/document_playbooks.py
     group: Rules and datasets
