@@ -32,7 +32,7 @@ PDF ?= alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check regression-report go-live alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check regression-report go-live alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures context-size trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort \
@@ -246,6 +246,12 @@ xdm-coverage: ## Which datasets are modelled into XDM, and which universal field
 # three datasets by XQL (a little quota); --pdf/--csv write outside the repo.
 playbook-failures: ## Why playbooks fail on XSIAM: make playbook-failures ARGS="--days 14 --pdf ~/xsiam/output/pb.pdf"
 	$(PY) scripts/audit_playbook_failures.py $(ARGS)
+
+# How big is the context each playbook builds, and what is it made of? Lists
+# the issues by XQL (a little quota), then reads each issue's context: one
+# request per issue, so --sample on a long window. --csv writes outside the repo.
+context-size: ## Context size per issue and playbook: make context-size ARGS="--days 7 --sample 500"
+	$(PY) scripts/audit_context_size.py $(ARGS)
 
 # A case that never became a XSOAR incident: its issues, the playbooks on them,
 # the star, each XDR fetch instance's window and the pre-process rules that

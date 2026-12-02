@@ -26,6 +26,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`create_alert_fields.py`](create_alert_fields.py) | Create the alert fields the convention's `mandatory:` list names and the tenant lacks; only ever new fields, verified by re-reading the catalog. `--rename OLD=NEW` changes the name the console shows for a field, and nothing else about it | Tenant (**writes** with `--commit`; dry run by default); a record of what was sent goes outside the repo |
 | [`document_playbooks.py`](document_playbooks.py) | Document every playbook that ran on a tenant in a window, one Markdown page each plus an index, for Confluence: what alerts start it, inputs, the task flow, sub-playbooks, automations, commands, lists and fields it touches, manual steps, recent error points; reads the console's YAML export, which the key's role allows where the JSON routes do not | Tenant (read, **a little quota**); `--out`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`audit_playbook_failures.py`](audit_playbook_failures.py) | Why playbooks fail on XSIAM: runs by final status, task errors grouped by playbook, task and message, and the alerts behind them, with where the same task completed instead; text, CSV or PDF | Tenant (read, **spends a little quota**); outputs write outside the repo; offline with `--from-dir` |
+| [`audit_context_size.py`](audit_context_size.py) | How big the context each playbook builds is, and what it is made of: the size distribution, the largest issues, playbooks by median size with their heaviest keys, and the nested path where an outlier's bulk sits | Tenant (read, **a little quota**, and **one request per issue**); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`trace_case.py`](trace_case.py) | Why a XSIAM case never became a XSOAR incident: the playbooks on its issues, the star, each XDR fetch instance's window, the pre-process rules that drop it, and a verdict; one case or `--sweep` | Tenants (read XSIAM with **a little quota**, and XSOAR); `--csv` writes outside the repo |
 | [`trap_gap.py`](trap_gap.py) | Proofpoint TRAP incidents that reached XSIAM and never XSOAR: both `Proofpoint Threat Response` fetch instances' settings, XSOAR's quiet stretches, and the TRAP ids XSIAM has an issue for and XSOAR no Key-Trap incident | Tenants (read XSIAM with **a little quota**, and XSOAR); `--csv` writes outside the repo |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
@@ -616,6 +617,59 @@ names and are refused inside the repository.
 
 Datasets read: `playbook_runs`, `playbook_tasks`, `alerts`, by XQL (a week
 costs well under one unit of quota).
+
+---
+
+
+## `audit_context_size.py`
+
+How big is the context each playbook builds, and what is it made of? Every task
+output a playbook keeps lands in the issue's context, and the console shows no
+size for it. This lists the issues that ran a playbook in a window, reads each
+one's context, and measures it.
+
+```bash
+make context-size                                         # last 3 days, every issue
+make context-size ARGS="--days 7 --sample 500 --workers 8"
+make context-size ARGS="--issue 205498891"                # one issue, with where its bulk sits
+make context-size ARGS="--csv ~/xsiam/output/context-size.csv --save-dir ~/xsiam/output/ctx"
+make context-size ARGS="--from-dir ~/xsiam/output/ctx"    # again, without the tenant
+```
+
+| Flag | Meaning |
+|---|---|
+| `--days N` | How far back (default 3). |
+| `--issue ID` | Measure this issue instead of a window; repeatable. |
+| `--sample N`, `--seed` | Read a random N of the window's issues instead of all; a seed makes the choice repeatable. |
+| `--workers N` | Contexts read at a time (default 4). |
+| `--top N` | Rows in the largest-issues and heaviest-keys lists (default 20). |
+| `--drill N` | Show where the bulk sits inside the N largest issues (default 5; 0 off). |
+| `--csv PATH` | One row per issue. |
+| `--json` | The measurements as JSON. |
+| `--save-dir DIR` / `--from-dir DIR` | Keep the measurements; rerun from them without the tenant. |
+| `--profile`, `--timeout` | As elsewhere. |
+
+- **Size is the context as compact JSON, in bytes.** The tenant's own storage
+  figure is not exposed; this ranks issues and keys the same way.
+- **One request per issue.** The listing is XQL over `playbook_runs` (a little
+  quota); each context is then a `POST /investigation/<id>/context` with
+  `{"query": "${.}"}`. Three days on PROD was 2,864 requests; use `--sample` for
+  a long window.
+- **No issue is dropped by the listing.** The window is read in six-hour
+  slices, and a slice that matches more rows than one fetch brings is halved
+  until it fits.
+- **The bulk is followed down.** A path is shown when it holds a tenth or more
+  of the issue's context, so an outlier reads
+  `subplaybook-40.PaloAltoNetworksXQL.GenericQuery[6].results (list[10000])`
+  rather than only `subplaybook-40`.
+- **`subplaybook-N` is a sub-playbook's private context**, numbered by task
+  within its parent; the same number under two playbooks is two different
+  things.
+- **The context is attributed to the top-level playbook that ran**, though
+  every sub-playbook and analyst command on the issue adds to it.
+
+Only sizes and key names are kept, never values. Outputs still hold playbook
+and context key names and are refused inside the repository.
 
 ---
 
