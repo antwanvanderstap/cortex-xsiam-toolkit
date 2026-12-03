@@ -1,0 +1,427 @@
+<!doctype html>
+<!-- The page scripts/workflow_app.py serves. It loads nothing from the network
+     and talks only to the server that sent it. Ticket text, rule content and
+     page bodies are tenant data and are untrusted as markup: everything is put
+     on the page as text nodes, never as HTML. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XSIAM Workflows</title>
+<style>
+  :root {
+    --ground: #F2F3F7; --surface: #FFFFFF; --surface-2: #EAECF3;
+    --ink: #12141C; --ink-2: #333849; --muted: #5A5F72;
+    --rule: #DBDEE8; --accent: #3340B8; --accent-soft: #E6E8FA; --accent-ink: #2A35A0;
+    --r-offline: #5F6675; --r-offline-bg: #E9EBEF;
+    --r-read: #35597D; --r-read-bg: #E2EAF2;
+    --r-quota: #85560A; --r-quota-bg: #F7EBD5;
+    --r-write: #A93520; --r-write-bg: #F8E3DE;
+    --ok: #1F6B45; --ok-bg: #DDF0E5; --add-bg: #E3F3E8; --del-bg: #FBE6E2;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ground: #0E0F14; --surface: #171922; --surface-2: #1E2130;
+      --ink: #ECEEF5; --ink-2: #C9CDDC; --muted: #9499AD;
+      --rule: #2A2E3F; --accent: #8E99F5; --accent-soft: #23274A; --accent-ink: #B4BCFA;
+      --r-offline: #A9AFBD; --r-offline-bg: #262A36;
+      --r-read: #8FB6DC; --r-read-bg: #1C2B3A;
+      --r-quota: #E0B25C; --r-quota-bg: #3A2D12;
+      --r-write: #F08C78; --r-write-bg: #45201A;
+      --ok: #7FD1A4; --ok-bg: #173526; --add-bg: #173526; --del-bg: #45201A;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.5 var(--sans); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px;
+    padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--rule); }
+  header h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .01em; }
+  .tenants { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-left: auto;
+    font-size: 12.5px; color: var(--muted); }
+  .tenants b { color: var(--ink-2); font-weight: 600; }
+  .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); min-height: calc(100vh - 50px); }
+  nav { padding: 20px 16px; border-right: 1px solid var(--rule); }
+  nav h2 { margin: 18px 8px 6px; font-size: 11.5px; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  nav h2:first-child { margin-top: 0; }
+  nav button.item { display: block; width: 100%; text-align: left; padding: 7px 8px; border: 0;
+    border-radius: 6px; background: none; color: var(--ink-2); font: inherit; cursor: pointer; }
+  nav button.item:hover { background: var(--surface-2); }
+  nav button.item.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+  nav button.item small { display: block; color: var(--muted); font-weight: 400;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  main { padding: 24px 32px 80px; max-width: 980px; min-width: 0; }
+  main > h2 { margin: 0 0 4px; font-size: 22px; text-wrap: balance; }
+  .why { margin: 0 0 20px; color: var(--muted); max-width: 68ch; }
+  .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
+    padding: 14px 18px; margin-bottom: 12px; }
+  .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .num { font: 600 13px var(--mono); color: var(--muted); min-width: 1.6em; }
+  .head h3 { margin: 0; font-size: 15.5px; font-weight: 620; }
+  .what { margin: 2px 0 10px 2.35em; color: var(--muted); font-size: 13.5px; }
+  .body { margin-left: 2.35em; }
+  .badge { font: 600 11px var(--sans); letter-spacing: .04em; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 999px; }
+  .badge.offline { color: var(--r-offline); background: var(--r-offline-bg); }
+  .badge.read { color: var(--r-read); background: var(--r-read-bg); }
+  .badge.quota { color: var(--r-quota); background: var(--r-quota-bg); }
+  .badge.write { color: var(--r-write); background: var(--r-write-bg); }
+  .status { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  .status.done { color: var(--ok); }
+  .status.error { color: var(--r-write); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+  label { font-size: 13px; color: var(--ink-2); }
+  input, select, textarea { font: inherit; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--rule); border-radius: 6px; padding: 5px 9px; }
+  input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px; }
+  textarea { width: 100%; min-height: 150px; font: 13px/1.5 var(--mono); }
+  button.act { font: 600 13.5px var(--sans); padding: 6px 13px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+  @media (prefers-color-scheme: dark) { button.act { color: #0E0F14; } }
+  button.act.quiet { background: none; color: var(--accent-ink); border-color: var(--rule); }
+  button.act.danger { background: var(--r-write); border-color: var(--r-write); }
+  button.act:disabled { opacity: .45; cursor: default; }
+  .err { margin: 8px 0 0; padding: 8px 11px; border-radius: 6px; background: var(--r-write-bg);
+    color: var(--r-write); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .note { margin: 8px 0 0; padding: 8px 11px; border-radius: 6px; background: var(--r-quota-bg);
+    color: var(--r-quota); font-size: 13.5px; }
+  .good { margin: 8px 0 0; padding: 8px 11px; border-radius: 6px; background: var(--ok-bg);
+    color: var(--ok); font-size: 13.5px; }
+  pre { margin: 8px 0 0; padding: 10px 12px; background: var(--surface-2); border-radius: 6px;
+    font: 12.5px/1.5 var(--mono); overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+    max-height: 420px; overflow-y: auto; }
+  pre .add { display: block; background: var(--add-bg); }
+  pre .del { display: block; background: var(--del-bg); }
+  code { font: 12.5px var(--mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; font-size: 13.5px; color: var(--accent-ink); }
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 8px 0 0;
+    font-size: 13.5px; }
+  dl.kv dt { color: var(--muted); }
+  dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+  table { border-collapse: collapse; margin-top: 8px; font-size: 13.5px; }
+  td, th { padding: 3px 14px 3px 0; text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 9px; border-radius: 2px; background: var(--accent); min-width: 1px; }
+  .option { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 14px; margin-top: 10px; }
+  .option.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .option h4 { margin: 0 0 4px; font-size: 14.5px; }
+  .option p, .option ul { margin: 6px 0; font-size: 14px; max-width: 72ch; }
+  .muted { color: var(--muted); font-size: 13.5px; }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { border-right: 0; border-bottom: 1px solid var(--rule); }
+    main { padding: 18px 14px 60px; }
+    .what, .body { margin-left: 0; }
+  }
+</style>
+<header>
+  <h1>XSIAM Workflows</h1>
+  <div class="tenants" id="tenants"></div>
+</header>
+<div class="layout">
+  <nav id="nav"></nav>
+  <main id="main"><p class="muted">Loading…</p></main>
+</div>
+<script>
+"use strict";
+const TOKEN = "__TOKEN__";
+const S = { state: null, wf: "tune-rule", key: null, cas: null, busy: null, err: {}, R: {}, F: {} };
+
+// h("div", {class: "x", onclick: fn}, child, "text", [more]) — text is always a text node.
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v;
+    else if (v === true) el.setAttribute(k, "");
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+async function call(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", "X-App-Token": TOKEN },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res.json();
+}
+
+async function loadState() {
+  const st = await call("/api/state");
+  if (!st.ok) throw new Error(st.error);
+  S.state = st;
+}
+
+// Run one step. `slot` is the card the error is shown on.
+async function run(slot, action, args) {
+  S.busy = action; S.busySlot = slot; delete S.err[slot]; render();
+  let res;
+  try { res = await call("/api/run", { action, case: S.key, args: args || {} }); }
+  catch (e) { res = { ok: false, error: "The server did not answer. Is it still running? (" + e.message + ")" }; }
+  S.busy = null;
+  if (res.ok) { S.R[action] = res.result; S.cas = res.case; }
+  else {
+    S.err[slot] = res.error;
+    if (S.key) { const again = await call("/api/run", { action: "open", case: S.key, args: {} }); if (again.ok) S.cas = again.case; }
+  }
+  render();
+  return res;
+}
+
+async function openCase(key, workflow) {
+  S.err = {}; S.R = {}; S.F = {};
+  const res = await call("/api/run", { action: "open", case: key, args: { workflow } });
+  if (!res.ok) { S.err.open = res.error; render(); return; }
+  S.cas = res.case; S.key = res.case.key; S.wf = res.case.workflow;
+  const snap = res.result;
+  S.dir = snap.dir;
+  if (snap.ticket) S.R.ticket = snap.ticket;
+  if (snap.rule) S.R.rule = { rule: snap.rule, dev_rule: snap.dev_rule, profile: S.cas.rule_profile,
+    dev_same_query: !!snap.dev_rule && snap.dev_rule.xql_query.trim() === snap.rule.xql_query.trim(), note: "" };
+  if (snap.volume) S.R.volume = snap.volume;
+  if (snap.ads) S.R.ads = snap.ads;
+  if (snap.dryrun && S.cas.dryrun_args) S.R.dryrun = { ok: true, output: snap.dryrun };
+  S.F.rule_id = S.cas.rule_id || ""; S.F.page_id = S.cas.ads_page_id || "";
+  await loadState();
+  render();
+}
+
+// ---- small renderers ------------------------------------------------------
+
+const field = (name, attrs) => h("input", { ...attrs, value: S.F[name] ?? attrs.value ?? "",
+  oninput: e => { S.F[name] = e.target.value; } });
+const val = (name, fallback) => (S.F[name] ?? fallback ?? "").toString().trim();
+const act = (label, onclick, cls) => h("button", { class: "act " + (cls || ""), onclick, disabled: !!S.busy }, label);
+const pre = text => h("pre", {}, text);
+const kv = pairs => h("dl", { class: "kv" }, pairs.filter(p => p[1] != null && p[1] !== "")
+  .map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+const fold = (label, ...kids) => h("details", {}, h("summary", {}, label), kids);
+
+function copyable(text) {
+  const b = h("button", { class: "act quiet", onclick: async () => {
+    await navigator.clipboard.writeText(text); b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500);
+  } }, "Copy");
+  return h("div", {}, pre(text), h("div", { class: "row" }, b));
+}
+
+function diffBlock(text) {
+  if (!text) return h("p", { class: "muted" }, "No difference in the page's text.");
+  return h("pre", {}, text.split("\n").map(line => {
+    const cls = line.startsWith("+") && !line.startsWith("+++") ? "add"
+      : line.startsWith("-") && !line.startsWith("---") ? "del" : null;
+    return cls ? h("span", { class: cls }, line) : line + "\n";
+  }));
+}
+
+// **bold** and `code` only; everything else stays text.
+function inline(text) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map(part =>
+    part.startsWith("**") && part.endsWith("**") && part.length > 4 ? h("b", {}, part.slice(2, -2))
+    : part.startsWith("`") && part.endsWith("`") && part.length > 2 ? h("code", {}, part.slice(1, -1))
+    : part);
+}
+
+function markdown(text) {
+  const out = []; let para = [], list = [], code = null;
+  const flush = () => {
+    if (para.length) out.push(h("p", {}, inline(para.join(" ")))); para = [];
+    if (list.length) out.push(h("ul", {}, list.map(i => h("li", {}, inline(i))))); list = [];
+  };
+  for (const line of text.split("\n")) {
+    if (code) { if (line.startsWith("```")) { out.push(pre(code.join("\n"))); code = null; } else code.push(line); continue; }
+    if (line.startsWith("```")) { flush(); code = []; continue; }
+    if (/^\s*[-*] /.test(line)) { if (para.length) flush(); list.push(line.replace(/^\s*[-*] /, "")); continue; }
+    if (/^#{3,} /.test(line)) { flush(); out.push(h("p", {}, h("b", {}, line.replace(/^#+ /, "")))); continue; }
+    if (line.startsWith("|")) { flush(); out.push(pre(line)); continue; }
+    if (!line.trim()) { flush(); continue; }
+    if (list.length) flush();
+    para.push(line.trim());
+  }
+  if (code) out.push(pre(code.join("\n")));
+  flush();
+  return out;
+}
+
+function ruleBlock(r, label) {
+  return [kv([[label, `${r.rule_id} · ${r.name}`], ["Severity", r.severity], ["Enabled", String(r.is_enabled)],
+    ["Suppression", r.suppression_fields ? `${[].concat(r.suppression_fields).join(", ")} for ${r.suppression_duration}` : null],
+    ["Mappings", Object.keys(r.alert_fields || {}).length + " alert fields"]]),
+    fold("Query", pre(r.xql_query))];
+}
+
+// ---- the steps of Tune a rule ---------------------------------------------
+
+const BODY = {
+  ticket() {
+    const t = S.R.ticket;
+    return [h("div", { class: "row" }, act(`Read ${S.key}`, () => run("ticket", "ticket"))),
+      t && [kv([["Summary", t.summary], ["Status", t.status], ["Type", t.type], ["Priority", t.priority],
+        ["Reporter", t.reporter], ["Assignee", t.assignee], ["Updated", t.updated]]),
+        fold("Description", pre(t.description || "(empty)")),
+        fold(`Comments (${t.comments.length})`, t.comments.map(c => [h("p", { class: "muted" }, `${c.author}, ${c.created}`), pre(c.body)]))]];
+  },
+  rule() {
+    const t = S.state.tenants, r = S.R.rule;
+    const pick = h("select", { onchange: e => { S.F.profile = e.target.value; } },
+      [t.prod, t.dev].map(p => h("option", { value: p.profile, selected: val("profile", t.prod.profile) === p.profile }, `${p.profile} — ${p.host}`)));
+    return [h("div", { class: "row" }, h("label", {}, "Rule id"), field("rule_id", { size: 8, inputmode: "numeric" }),
+      h("label", {}, "on"), pick,
+      act("Read the rule", () => run("rule", "rule", { rule_id: val("rule_id"), profile: val("profile", t.prod.profile) }))),
+      r && [ruleBlock(r.rule, `Rule on ${r.profile}`),
+        r.dev_rule ? [ruleBlock(r.dev_rule, `On ${t.dev.profile}`),
+          h("p", { class: r.dev_same_query ? "good" : "note" }, r.dev_same_query
+            ? `The query on ${t.dev.profile} is identical.`
+            : `The query on ${t.dev.profile} differs from the one read above. A dry run there shows a diff against DEV's copy.`)] : null,
+        r.note && h("p", { class: "note" }, r.note)]];
+  },
+  volume() {
+    const v = S.R.volume, plan = S.R.volume_plan;
+    const max = v ? Math.max(1, ...Object.values(v.by_day)) : 1;
+    return [h("div", { class: "row" }, h("label", {}, "Last"), field("days", { size: 3, value: "7", inputmode: "numeric" }), h("label", {}, "days"),
+      act("Show the query", () => run("volume", "volume_plan"), "quiet"),
+      act("Run it (spends quota)", () => run("volume", "volume", { days: val("days", "7") }))),
+      plan && !v && pre(plan.query),
+      v && [h("p", {}, h("b", {}, v.total.toLocaleString()), ` alerts in ${v.days} days on ${v.profile}`,
+        v.cost != null ? ` · query cost ${v.cost}` : ""),
+        h("table", {}, Object.entries(v.by_day).map(([d, n]) => h("tr", {}, h("td", {}, d), h("td", { class: "n" }, n.toLocaleString()),
+          h("td", {}, h("div", { class: "bar", style: `width:${Math.round(220 * n / max)}px` }))))),
+        h("table", {}, h("tr", {}, h("th", {}, "Resolution"), h("th", {}, "Alerts")),
+          Object.entries(v.by_resolution).map(([k, n]) => h("tr", {}, h("td", {}, k), h("td", { class: "n" }, n.toLocaleString())))),
+        fold("Query", pre(v.query))]];
+  },
+  ads() {
+    const a = S.R.ads;
+    return [h("div", { class: "row" }, h("label", {}, "Confluence page id"), field("page_id", { size: 12, inputmode: "numeric" }),
+      act("Read the page", () => run("ads", "ads", { page_id: val("page_id") }))),
+      a && [kv([["Page", `${a.id} · ${a.title}`], ["Version", a.version]]),
+        a.text && fold("Page text", pre(a.text.join("\n")))]];
+  },
+  pack() {
+    const p = S.R.pack;
+    return [h("div", { class: "row" }, act("Write evidence.md and brief.md", () => run("pack", "pack"))),
+      p && [h("p", { class: "muted" }, "Written to ", h("code", {}, p.dir), ". Write proposals.md, ads_draft.xhtml and jira_comment.md there yourself, or give a coding agent this:"),
+        copyable(p.prompt)]];
+  },
+  proposals() {
+    const p = S.R.select || S.R.proposals, chosen = (S.cas.selected || {}).index;
+    return [h("div", { class: "row" }, act("Load proposals.md", () => { delete S.R.select; return run("proposals", "proposals"); })),
+      p && p.options.map(o => h("div", { class: "option" + (o.index === chosen ? " on" : "") },
+        h("h4", {}, o.title), markdown(o.body),
+        o.change ? pre(JSON.stringify(o.change, null, 2)) : !o.error && h("p", { class: "muted" }, "No rule change."),
+        o.error && h("p", { class: "err" }, o.error),
+        h("div", { class: "row" }, o.index === chosen ? h("span", { class: "status done" }, "Chosen")
+          : act("Choose this", () => { delete S.R.dryrun; return run("proposals", "select", { index: o.index }); }, "quiet"))))];
+  },
+  dryrun() {
+    const d = S.R.dryrun, t = S.state.tenants.dev;
+    return [h("div", { class: "row" }, act(`Dry run on ${t.profile}`, () => run("dryrun", "dryrun")),
+      h("span", { class: "muted" }, t.host)),
+      d && [d.command && pre(d.command), d.ok === false && h("p", { class: "err" }, `update_correlation.py refused (exit ${d.exit}).`), pre(d.output)]];
+  },
+  commit() {
+    const c = S.R.commit, t = S.state.tenants.dev;
+    return [h("p", { class: "muted" }, `Writes the rule on ${t.host}. Type the profile name to send.`),
+      h("div", { class: "row" }, field("confirm_commit", { size: 14, placeholder: t.profile, autocomplete: "off" }),
+        act(`Commit to ${t.profile}`, () => run("commit", "commit", { confirm: val("confirm_commit") }), "danger")),
+      c && [h("p", { class: c.ok ? "good" : "err" }, c.ok ? `Committed on ${c.tenant}. The rule as re-read from the tenant is below.` : `The commit did not complete (exit ${c.exit}). Read the output.`),
+        pre(c.output), c.now_holds && fold(`What ${t.profile} now holds`, ruleBlock(c.now_holds, "Rule"))]];
+  },
+  promote() {
+    const p = S.R.promote;
+    return [h("div", { class: "row" }, act("Show the PROD command", () => run("promote", "promote"), "quiet")),
+      p && [h("p", { class: "note" }, `This page does not write to PROD (${p.tenant}). Run these in a terminal`
+        + (p.committed_on_dev ? "." : " — the change has not been committed on DEV from this case yet.")),
+        h("p", { class: "muted" }, "Dry run:"), copyable(p.dry_run), h("p", { class: "muted" }, "Then, to write (asks for the rule id):"), copyable(p.commit)]];
+  },
+  ads_update() {
+    const p = S.R.ads_preview, u = S.R.ads_update;
+    return [h("div", { class: "row" }, act("Show the diff", () => { delete S.R.ads_update; return run("ads_update", "ads_preview"); }, "quiet")),
+      p && !u && [kv([["Page", `${p.id} · ${p.title}`], ["Draft made against", "version " + p.version]]), diffBlock(p.diff),
+        p.same_markup ? h("p", { class: "muted" }, "The draft is the page as it is; there is nothing to send.")
+        : [h("p", { class: "muted" }, "Writes the page as the integration's service account. Type the page id to send."),
+          h("div", { class: "row" }, field("confirm_ads", { size: 14, placeholder: p.id, autocomplete: "off" }),
+            act("Update the page", () => run("ads_update", "ads_update", { confirm: val("confirm_ads") }), "danger"))]],
+      u && [h("p", { class: u.matches_draft ? "good" : "err" }, u.matches_draft
+        ? `Page ${u.id} is now at version ${u.version} (was ${u.was}) and its text matches the draft.`
+        : `Page ${u.id} is at version ${u.version}, but its text differs from the draft:`), !u.matches_draft && diffBlock(u.diff)]];
+  },
+  comment() {
+    const p = S.R.comment_preview, c = S.R.comment;
+    if (p && S.F.comment_text == null) S.F.comment_text = p.text;
+    return [h("div", { class: "row" }, act("Load jira_comment.md", async () => { delete S.F.comment_text; await run("comment", "comment_preview"); }, "quiet")),
+      h("textarea", { placeholder: "The comment, in plain text", oninput: e => { S.F.comment_text = e.target.value; } }, S.F.comment_text || ""),
+      h("p", { class: "muted" }, `Posted to ${S.key} as the integration's service account. Type the ticket key to send.`),
+      h("div", { class: "row" }, field("confirm_comment", { size: 14, placeholder: S.key, autocomplete: "off" }),
+        act("Post the comment", () => run("comment", "comment", { confirm: val("confirm_comment"), text: S.F.comment_text || "" }), "danger")),
+      c && [h("p", { class: c.landed ? "good" : "err" }, c.landed ? `Posted. ${S.key} now has ${c.count} comments; the last one:` : `Sent, but the ticket's comment count did not go up by one (${c.count} now).`),
+        c.last && pre(`${c.last.author}, ${c.last.created}\n\n${c.last.body}`)]];
+  },
+};
+
+// ---- page -------------------------------------------------------------------
+
+function card(step, i, body) {
+  const st = S.cas && (S.cas.steps || {})[step.id];
+  const running = S.busy && S.busySlot === step.id;
+  return h("section", { class: "card" },
+    h("div", { class: "head" }, h("span", { class: "num" }, i + 1), h("h3", {}, step.title),
+      h("span", { class: "badge " + step.radius }, S.state.radii[step.radius]),
+      running ? h("span", { class: "status" }, "Running…")
+        : st && h("span", { class: "status " + st.status }, (st.status === "done" ? "Done" : "Failed") + (st.note ? " · " + st.note : ""))),
+    h("p", { class: "what" }, step.what),
+    h("div", { class: "body" }, body, S.err[step.id] && h("p", { class: "err" }, S.err[step.id])));
+}
+
+function render() {
+  const st = S.state, t = st.tenants;
+  document.getElementById("tenants").replaceChildren(
+    h("span", {}, "PROD ", h("b", {}, t.prod.profile), " · " + t.prod.host),
+    h("span", {}, "DEV ", h("b", {}, t.dev.profile), " · " + t.dev.host),
+    h("span", {}, "Jira and Confluence through ", h("b", {}, t.integration.profile), ", issue " + t.integration.investigation));
+
+  document.getElementById("nav").replaceChildren(
+    h("h2", {}, "Workflows"),
+    st.workflows.map(w => h("button", { class: "item" + (!S.key && S.wf === w.id ? " on" : ""),
+      onclick: () => { S.key = null; S.cas = null; S.wf = w.id; S.err = {}; render(); } }, w.title)),
+    h("h2", {}, "Cases"),
+    st.cases.length ? st.cases.map(c => h("button", { class: "item" + (S.key === c.key ? " on" : ""), onclick: () => openCase(c.key) },
+      c.key, h("small", {}, c.title || st.workflows.find(w => w.id === c.workflow)?.title || "")))
+      : h("p", { class: "muted", style: "margin: 0 8px" }, "None yet."));
+
+  const wf = st.workflows.find(w => w.id === S.wf);
+  const main = document.getElementById("main");
+  if (S.key && S.cas) {
+    main.replaceChildren(h("h2", {}, `${S.key} — ${S.cas.title || wf.title}`),
+      h("p", { class: "why" }, wf.title + ". Case folder: ", h("code", {}, S.dir || "")),
+      wf.steps.map((s, i) => card(s, i, BODY[s.id] ? BODY[s.id]() : null)));
+    return;
+  }
+  main.replaceChildren(h("h2", {}, wf.title), h("p", { class: "why" }, wf.why),
+    wf.runnable ? h("section", { class: "card" },
+      h("div", { class: "row" }, h("label", {}, "Jira ticket"), field("new_key", { size: 14, placeholder: "CSCD-1234",
+        onkeydown: e => { if (e.key === "Enter") openCase(val("new_key"), wf.id); } }),
+        act("Open the case", () => openCase(val("new_key"), wf.id))),
+      h("p", { class: "muted" }, "Opening a case reads nothing yet. It makes a folder for the ticket under ", h("code", {}, st.cases_root), "."),
+      S.err.open && h("p", { class: "err" }, S.err.open))
+    : h("p", { class: "note" }, "These steps are not run from this page yet. Each one shows the command to run in a terminal."),
+    wf.steps.map((s, i) => card(s, i, s.command ? copyable(s.command) : null)));
+}
+
+loadState().then(render).catch(e => {
+  document.getElementById("main").replaceChildren(h("p", { class: "err" }, "Could not load: " + e.message));
+});
+</script>
+</html>

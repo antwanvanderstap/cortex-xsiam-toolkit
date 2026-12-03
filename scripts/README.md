@@ -33,6 +33,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`trap_gap.py`](trap_gap.py) | Proofpoint TRAP incidents that reached XSIAM and never XSOAR: both `Proofpoint Threat Response` fetch instances' settings, XSOAR's quiet stretches, and the TRAP ids XSIAM has an issue for and XSOAR no Key-Trap incident | Tenants (read XSIAM with **a little quota**, and XSOAR); `--csv` writes outside the repo |
 | [`audit_field_consumers.py`](audit_field_consumers.py) | Which alert fields tenant-made playbooks and automations read or set, on one tenant or several, against what enabled correlation rules fill — aliases and native columns folded into one value; flags rules mapping two aliases of one field to different columns | Tenants (read, no quota; one request per automation); `--csv`/`--save-dir` write outside the repo; offline with `--from-dir` |
 | [`audit_field_demand.py`](audit_field_demand.py) | Which alert fields the playbooks that ran on each rule's issues read, over a window, and whether the rule maps them; the mandatory list is the floor, this is the demand. A review CSV in the mapping audit's shape | Tenant (read, **a little quota**) |
+| [`workflow_app.py`](workflow_app.py) | Serve a local page that walks a Jira ticket through *tune a rule*: ticket, deployed rule, alert volume and ADS page are read into a case folder, an evidence pack is written, one of the proposals is chosen, dry run and committed on DEV, and the ADS page and the ticket are updated | Tenants (read; **alert volume spends a little quota**); **writes a DEV rule** through `update_correlation.py`, **a Confluence page and a Jira comment** through the XSIAM DEV integrations (every call leaves a war room entry on DEV issue 9701), each only after its target is typed back; never writes PROD; cases outside the repo |
 | [`copy_issue.py`](copy_issue.py) | Recreate an issue from one tenant on another through the create-issue route; custom fields translated to the target's names, everything left behind named, the copy verified | Two tenants: read one, **write the other with `--commit`** (dry run by default) |
 | [`field_rosetta.py`](field_rosetta.py) | Every name an alert field goes by, in one row: machine name, the name the console shows, the name key, the key a correlation rule writes, its aliases and the convention's spelling; `--field` for one, `--csv` for all, a column per extra tenant | Tenant (read, no quota); the CSV holds field names only |
 | [`run_xql.py`](run_xql.py) | Run an XQL query; check whether a dataset is modelled into XDM | Tenant (read, **spends quota**) |
@@ -44,7 +45,7 @@ thing you want to know and the last thing you want to infer from a `--help`.
 | [`regression_report.py`](regression_report.py) | Regression-test one deployed or draft correlation rule on the tenant's own data and write a Markdown report with a PASS / REVIEW / FAIL verdict, for the requester and for triage | Tenant (read, **spends quota**); the report is written outside the repo |
 | [`go_live_check.py`](go_live_check.py) | Before correlation rules leave test: who responds, the incident type, the playbook that starts on the rule's alerts and the expected events over 90 days, one Markdown report for all the rules named, each with its open items and a READY / NOT READY verdict | Tenant (read, **spends quota** unless `--no-retro`), and XSOAR for the incidents made from the rule's cases; the report is written outside the repo |
 | [`clone_dataset.py`](clone_dataset.py) | Capture a dataset from PROD, replay it into DEV, diff a rule change over it | Two tenants: read one, **write the other with `--commit`** |
-| [`build_capability_map.py`](build_capability_map.py) | Build `docs/atlas.html`, the capability map, from `docs/atlas.yaml` and every tool's `--help` | Offline (runs each tool's `--help`; writes one file) |
+| [`build_capability_map.py`](build_capability_map.py) | Build the capability map (`~/xsiam/output/atlas.html`), from `docs/atlas.yaml` and every tool's `--help` | Offline (runs each tool's `--help`; writes one file) |
 | [`sample_call.py`](sample_call.py) | Call any endpoint with any payload and print the raw reply | Tenant — **whatever the endpoint does** |
 | [`trace_request.py`](trace_request.py) | Show every layer of one API call: CONNECT, TLS, request, reply | Tenant (read) |
 | [`example_list_alerts.py`](example_list_alerts.py) | Template showing the `request_data` shape and paging | Tenant (read) |
@@ -817,6 +818,53 @@ make field-demand ARGS="--from-dir ~/xsiam/output/demand-2026-09-23 --rule 290"
   --commit`, `update_correlation.py --profile xsiam_dev --csv`: DEV first,
   the same three steps.
 
+## `workflow_app.py`
+
+A page for the work that starts with a ticket. `make app` starts a server on
+127.0.0.1 and opens the page; a *case* is one Jira ticket going through one
+workflow, and each step is a card with its blast radius and a button.
+
+```bash
+make app                                   # http://127.0.0.1:8787/
+make app ARGS="--port 8790 --no-browser"
+```
+
+- **Tune a rule** runs end to end: read the ticket and its comments, the
+  deployed rule and the rule of the same name on DEV, the rule's alert volume
+  (one XQL query, shown before it is run), and the ADS page; write the evidence
+  pack; choose a solution; dry run and commit on DEV; update the ADS page;
+  comment on the ticket. *Create a rule* and *Create a report* are listed with
+  their commands, to run in a terminal.
+- **The case folder** is `~/xsiam/output/cases/<TICKET>/` (`--cases` to move
+  it, refused inside the repository). Every step leaves what it read there, so
+  a case can be closed and reopened.
+- **The app does not write the solutions.** The evidence pack is `evidence.md`
+  plus `brief.md`, which asks for three files back in the same folder:
+  `proposals.md`, `ads_draft.xhtml` and `jira_comment.md`. Write them, or hand
+  the brief to a coding agent; the page shows the line to paste. An option in
+  `proposals.md` is a `##` heading, its reasoning, and at most one fenced
+  `change` block of JSON whose keys name `update_correlation.py` flags
+  (`add_filter`, `comment`, `expires`, `set_severity`, …; `brief.md` lists
+  them). A key outside that list, a profile, a route or `commit` makes the
+  option unusable, and it says why.
+- **Rule writes go to DEV only.** The commit is the command the dry run ran,
+  plus `--commit`; choosing another option or re-reading the rule voids the
+  dry run. `update_correlation.py` backs up and verifies as always, and the
+  page shows the rule as re-read afterwards. `--dev-profile` must look like a
+  test tenant. For PROD the page prints the dry-run and commit commands.
+- **Every write is typed back**: the DEV profile name, the Confluence page id,
+  the ticket key.
+- **An ADS update is refused if the page moved.** The page is read again
+  before the write, and a version other than the one the draft was made
+  against stops it. After the write the page is read back and its text
+  compared with the draft.
+- **Jira and Confluence** are reached through the integrations of
+  `--integration-profile` (DEV), in the war room of `--investigation`; comments
+  and page edits are authored by the integrations' service account.
+- **The server** checks the Host header and a token made at start-up on every
+  call, and the page loads nothing from the network. Ticket text and page
+  bodies are put on the page as text, never as markup.
+
 ## `copy_issue.py`
 
 Recreate an issue from one tenant on another. The platform's create-issue
@@ -1523,15 +1571,15 @@ Lookup contents are asset inventories, user lists and exception tables.
 
 ## `build_capability_map.py`
 
-Builds [`docs/atlas.html`](../docs/atlas.html) — a page that answers, for every
+Builds the atlas, `~/xsiam/output/atlas.html` — a page that answers, for every
 command in this toolkit, the question you ask first: *what will this touch?*
 Open it in a browser. It has task-first workflows, a searchable index with
 every tool's real flags, and the four blast radii (offline / reads / spends
 quota / writes) as the organising axis.
 
 ```bash
-make ui          # rebuild the page
-make ui-check    # exit 1 if the committed page is out of date
+make ui          # build the page, to ~/xsiam/output/atlas.html
+make ui-check    # build in memory, write nothing; exit 1 if it cannot be built
 ```
 
 Two sources, and the split is the point:
@@ -1544,12 +1592,13 @@ Two sources, and the split is the point:
   [`docs/atlas.yaml`](../docs/atlas.yaml), hand-written.
 
 Presentation is [`docs/atlas.template.html`](../docs/atlas.template.html).
-The generated `atlas.html` is committed and carries no timestamp, so an
-unchanged build is byte-identical and `make ui-check` is a real drift gate.
-It is part of the standard: `make check` runs it, and the pre-commit guard
-runs it whenever a tool, its help, the sidecar or the template is staged, so
-a commit that would leave the page stale is blocked with the two commands
-that fix it (`make ui && git add docs/atlas.html`).
+The generated page is not kept in the repository — like every file a tool
+here produces it lands under `~/xsiam/output`, and an `--out` inside the
+repository is refused. Flags are read from the tools each time it is built, so
+there is no stored copy to go stale. `make ui-check` builds it in memory and
+fails on a malformed sidecar or a script without an entry; `make check` runs
+it, and so does the pre-commit guard whenever a tool, the sidecar or the
+template is staged.
 
 Adding a tool is one entry in `atlas.yaml`. Give it `script:` or `module:` so
 its `--help` can be read, or `help: false` plus `flags:` for a tool with no

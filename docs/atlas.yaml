@@ -80,6 +80,17 @@ workflows:
       - text: Send it.
         command: make correlation-edit ARGS="--rule 227 --add-filter '…' --expires 2026-12-31 --commit"
 
+  - title: Tune a rule from a Jira ticket, on one page
+    why: The same steps as above with the ticket, the evidence, the choice and the paperwork kept together — and the ADS page and the ticket updated at the end instead of forgotten.
+    radius: write
+    steps:
+      - text: Start the page. Open a case by ticket key, then read the ticket, the rule, its alert volume and its ADS page; each lands in ~/xsiam/output/cases/<TICKET>/. Then write the evidence pack.
+        command: make app
+      - text: brief.md in the case folder says which three files are wanted back — proposals.md, ads_draft.xhtml, jira_comment.md. Write them, or hand the brief to a coding agent.
+        command: $EDITOR ~/xsiam/output/cases/<TICKET>/proposals.md
+      - text: Back on the page — choose an option, dry run it on DEV, commit it there by typing the profile name, then send the ADS diff and the comment by typing the page id and the ticket key. PROD is never written from the page; it prints this command with the chosen change filled in.
+        command: make correlation-edit ARGS="--rule <id> --add-filter '…' --expires <date> --commit"
+
   - title: Fill in missing alert-field mappings
     why: Rules compute the TLA, owner and environment on every run and drop them on every alert — and every alert has to carry the mandatory fields. The CSV is the approval, not the script. Nothing here changes a query, and the change is made in DEV before PROD.
     radius: write
@@ -297,6 +308,14 @@ tools:
     purpose: Check the tenant's custom playbooks against the Confluence pages under one parent page — missing, current or stale by the playbook version each page records — and publish the missing ones from document_playbooks.py's rendering.
     call: python scripts/publish_playbook_docs.py --parent <page id> --from-dir ~/xsiam/output/playbook-docs
     warn: <b>--apply creates Confluence pages</b>, and --update rewrites the stale ones this script made (hand-made pages only with --force); each write is read back. Without --apply it only reads and prints the plan. Confluence is reached through the XSIAM DEV integration, so every call, reads included, leaves an entry in the war room of DEV issue 9701. --preview and --save-dir are refused inside the repository.
+
+  - id: workflow_app.py
+    script: scripts/workflow_app.py
+    group: Rules and datasets
+    radius: write
+    purpose: Serve a local page that walks a Jira ticket through "tune a rule" — read the ticket, the deployed rule, its alert volume and its ADS page, write an evidence pack, choose one of the proposals written from it, dry run and commit the change on DEV, then update the ADS page and comment on the ticket.
+    call: make app
+    warn: <b>The page can write a DEV rule, a Confluence page and a Jira comment</b>, each only after its target is typed back; the rule commit is the dry run it follows plus --commit, through update_correlation.py, and never reaches PROD (the page shows that command instead). The alert-volume step spends a little quota. Jira and Confluence go through the XSIAM DEV integrations, so every call leaves an entry in the war room of DEV issue 9701. Binds 127.0.0.1 only; cases hold ticket and rule content and are refused inside the repository.
 
   - id: utility_email.py
     script: scripts/utility_email.py
@@ -544,9 +563,9 @@ tools:
     script: scripts/build_capability_map.py
     group: Offline analysis
     radius: offline
-    purpose: Build this page — docs/atlas.html from docs/atlas.yaml and each tool's own --help — and fail when the page is out of date or a script in scripts/ has no entry.
+    purpose: Build this page — ~/xsiam/output/atlas.html, from docs/atlas.yaml and each tool's own --help — and fail when it cannot be built or a script in scripts/ has no entry.
     call: make ui
-    warn: Runs every listed tool with --help (never one marked help&#58; false) and writes one file. make ui-check and make check run it with --check, which writes nothing.
+    warn: Runs every listed tool with --help (never one marked help&#58; false) and writes one file, outside the repository (an --out inside it is refused). make ui-check and make check run it with --check, which writes nothing.
 
   - id: xql_creator
     module: xql_creator.agent

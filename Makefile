@@ -28,11 +28,11 @@ FILE ?= alert_analyzer/sample_alerts.tsv
 # The correlation-rule fixture, or a directory of them, to test.
 FIXTURE ?= rule_creator/fixtures
 # Where `make report` writes its PDF.
-PDF ?= alert_profile.pdf
+PDF ?= $(HOME)/xsiam/output/alert_profile.pdf
 # The capture (.ndjson) that `make replay` / `make rule-diff` act on.
 CAPTURE ?=
 
-.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check regression-report go-live alert-fields field-consumers field-demand field-rosetta copy-issue xdm-coverage playbook-failures context-size trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
+.PHONY: help venv bootstrap hooks whoami test diagnose-proxy compare-hosts lookups dataset-update lists search xql review-page rule-compare mapping-check regression-report go-live alert-fields field-consumers field-demand field-rosetta copy-issue app xdm-coverage playbook-failures context-size trace-case trap-gap logs xql-report dashboard sigma new-modeling-rule correlation correlation-edit correlation-mappings correlation-sync content-sync capture replay rule-diff analyze report asm-rules asm-alerts asm-report asm-watch pytest lint format check validate sdk-lint lock clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort \
@@ -126,9 +126,11 @@ xql: ## Run XQL: make xql ARGS='-q "dataset = xdr_data | limit 5"'
 analyze: ## Profile an alert export offline: make analyze FILE=alerts.tsv
 	$(PY) -m alert_analyzer $(FILE) $(ARGS)
 
-# The PDF carries the same hostnames the export does, so PDF is git-ignored and
-# blocked by the pre-commit guard. Treat the output like the input.
-report: ## Profile to PDF: make report FILE=alerts.csv PDF=report.pdf
+# The PDF carries the same hostnames the export does, so it is written outside
+# the repository by default (and is git-ignored and blocked by the pre-commit
+# guard if it is pointed back in). Treat the output like the input.
+report: ## Profile to PDF, outside the repo: make report FILE=alerts.csv PDF=~/xsiam/output/report.pdf
+	@mkdir -p $(dir $(PDF))
 	$(PY) -m alert_analyzer $(FILE) --pdf $(PDF) $(ARGS)
 
 # Attack Surface Management. `asm-rules` is a free REST call; `asm-alerts` runs
@@ -238,6 +240,12 @@ field-rosetta: ## Every name an alert field goes by, side by side: make field-ro
 copy-issue: ## Recreate an issue on another tenant: make copy-issue ARGS="--from xsiam_dev --to default --issue 6056"
 	$(PY) scripts/copy_issue.py $(ARGS)
 
+# The workflow page: a ticket walked through "tune a rule" step by step, on
+# 127.0.0.1 only. Rule writes go to DEV and are typed back on the page; cases
+# are kept under ~/xsiam/output/cases. Ctrl-C stops it.
+app: ## Serve the workflow page (tune a rule from a Jira ticket): make app
+	$(PY) scripts/workflow_app.py $(ARGS)
+
 xdm-coverage: ## Which datasets are modelled into XDM, and which universal fields fill (spends quota)
 	$(PY) scripts/xdm_coverage.py --convention config/correlation_convention.yaml $(ARGS)
 
@@ -334,14 +342,15 @@ replay: ## Replay a capture into DEV (dry run; add ARGS=--commit): make replay C
 rule-diff: ## Diff a rule change over replayed events: make rule-diff CAPTURE=path ARGS="--before a.xql --after b.xql"
 	$(PY) scripts/clone_dataset.py compare $(CAPTURE) $(ARGS)
 
-# The capability atlas: docs/atlas.html, built from docs/atlas.yaml plus each
-# tool's own --help. The page is committed so that `ui-check` can fail a pull
-# request that renamed a flag without rebuilding it. Never edit atlas.html.
+# The capability atlas: ~/xsiam/output/atlas.html, built from docs/atlas.yaml plus each
+# tool's own --help. The page is generated, so it is not kept in the
+# repository; `ui-check` builds it in memory and fails on a malformed sidecar
+# or a script without an entry.
 .PHONY: ui ui-check
-ui: ## Rebuild docs/atlas.html from docs/atlas.yaml and every tool's --help
+ui: ## Build the atlas page to ~/xsiam/output/atlas.html from docs/atlas.yaml and every tool's --help
 	$(PY) scripts/build_capability_map.py
 
-ui-check: ## Fail if docs/atlas.html is out of date (drift gate)
+ui-check: ## Fail if the atlas cannot be built, or a script has no entry (writes nothing)
 	$(PY) scripts/build_capability_map.py --check
 
 # Packs/ sits at the repository root because that is where demisto-sdk expects

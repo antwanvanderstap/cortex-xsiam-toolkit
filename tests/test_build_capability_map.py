@@ -255,7 +255,7 @@ TEMPLATE = "<title>T</title><script>const ATLAS = __ATLAS_DATA__;</script>"
 
 
 def test_build_is_deterministic(tmp_path: Path) -> None:
-    """Same inputs, byte-identical page — or --check fails on every run."""
+    """Same inputs, byte-identical page."""
     data = bcm.load_sidecar(sidecar(tmp_path, GOOD))
     one = bcm.build(data, TEMPLATE, runner=lambda _c: EDIT_LIST_HELP, make_targets=3)
     two = bcm.build(data, TEMPLATE, runner=lambda _c: EDIT_LIST_HELP, make_targets=3)
@@ -340,8 +340,8 @@ def test_a_docstring_passed_as_the_epilog_is_not_shown_as_a_closing_line():
 
 
 def test_help_reads_the_same_on_every_machine():
-    """The page is committed and checked for drift, so a default under the home
-    directory must not name whoever built it — on either kind of path."""
+    """A default under the home directory must not name whoever built the
+    page — on either kind of path."""
     mac = "default: /Users/someone/xsiam/output/rule-compare.html); refused"
     win = 'default: C:\\Users\\someone\\xsiam\\output\\rule-compare.html); "C:\\Users\\other\\x"'
     assert bcm.portable(mac, "/Users/someone") == (
@@ -379,3 +379,10 @@ def test_a_script_without_an_entry_is_reported(tmp_path: Path) -> None:
 
 def test_every_script_in_the_repo_has_an_entry() -> None:
     assert bcm.unlisted_scripts(bcm.load_sidecar()) == []
+
+
+def test_the_page_is_never_written_inside_the_repository(capsys):
+    assert not bcm.OUTPUT.is_relative_to(bcm.REPO)
+    assert bcm.main(["--out", str(bcm.REPO / "docs" / "atlas.html")]) == 1
+    assert "refusing" in capsys.readouterr().out
+    assert not (bcm.REPO / "docs" / "atlas.html").exists()

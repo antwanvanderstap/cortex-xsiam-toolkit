@@ -86,3 +86,6 @@ Thumbs.db
 *.swp
 
 # Lab tenant certificates — generated, never committed
+
+# Generated; `make ui` writes it to ~/xsiam/output/atlas.html, never here.
+docs/atlas.html
