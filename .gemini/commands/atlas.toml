@@ -1,0 +1,11 @@
+description = "Find the toolkit tool or workflow for a task, with its blast radius and dry-run command."
+prompt = """
+Using the capability atlas below, answer this task: {{args}}
+
+Return: the tool or workflow, the exact dry-run command with the profile
+spelled out, its radius (offline, read, quota, write), its warning, and the
+flag a write would need. Do not run anything. If the atlas does not cover the
+task, say so and name the closest tool.
+
+@{docs/atlas.yaml}
+"""
