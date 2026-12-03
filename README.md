@@ -62,7 +62,7 @@ client or `xql_creator`, any Python ≥ 3.11 will do and you can drop
 │   ├── find_references.py             # where a string appears across tenant content
 │   ├── test_correlation.py            # correlation rules vs example logs
 │   ├── clone_dataset.py               # PROD dataset -> DEV; diff a rule change over it
-│   ├── build_capability_map.py        # docs/atlas.html from each tool's --help (make ui)
+│   ├── build_capability_map.py        # the atlas page from each tool's --help (make ui)
 │   └── example_list_alerts.py         # copy-me sample
 ├── Packs/            # demisto-sdk content packs, where the SDK expects them
 │   └── <Pack>/ModelingRules/          # raw dataset → XDM mappings (.xif)
@@ -230,8 +230,8 @@ most likely thing in this workflow to end up somewhere it should not be.
   one deliberate exception.
 - [`.githooks/pre-commit`](.githooks/pre-commit) blocks a force-added export, a
   credential file, and secret-shaped strings in staged diffs, and a commit that
-  would leave [docs/atlas.html](docs/atlas.html) stale (`make ui` rebuilds it;
-  `make check` runs the same drift gate). Enable it per clone with
+  the atlas can no longer be built from (`make ui` writes the page to
+  `~/xsiam/output/atlas.html`; `make check` runs the same build check). Enable it per clone with
   `make hooks`; bypass a false positive with `git commit --no-verify`.
 - Keep exports outside the repo when you can — `make analyze FILE=~/exports/x.csv`
   works fine and removes the question entirely.

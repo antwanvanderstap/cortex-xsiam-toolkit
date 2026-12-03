@@ -1,8 +1,8 @@
-"""Build docs/atlas.html — the toolkit's capability map — from the tools themselves.
+"""Build the atlas page — the toolkit's capability map — from the tools themselves.
 
-    python scripts/build_capability_map.py            # writes docs/atlas.html
-    python scripts/build_capability_map.py --check    # exit 1 if it would change
-    python scripts/build_capability_map.py --out /tmp/atlas.html
+    python scripts/build_capability_map.py            # writes ~/xsiam/output/atlas.html
+    python scripts/build_capability_map.py --check    # exit 1 if it cannot be built
+    python scripts/build_capability_map.py --out ~/Desktop/atlas.html
 
 What this is for
 ----------------
@@ -21,12 +21,14 @@ the split between them is the point:
   lives in ``docs/atlas.yaml``, hand-written, because a tool cannot classify
   its own consequences.
 
-``docs/atlas.html`` is generated and committed. Committing a generated file is
-deliberate: ``make ui-check`` regenerates it and fails if the result differs,
-so a pull request that renames a flag without rebuilding the page fails on
-drift instead of shipping a page that lies. The output carries no timestamp
-for the same reason — an unchanged build must produce a byte-identical file,
-or every regeneration is a diff and the real diffs hide among them.
+The page is generated and is **not** kept in the repository: like every other
+file a tool here produces, it is written under ``~/xsiam/output`` and an
+``--out`` inside the repository is refused. The repository holds the sources
+(``docs/atlas.yaml``, ``docs/atlas.template.html``, the tools); the page is
+rebuilt from them on any machine with ``make ui``. ``make ui-check`` builds it
+in memory and writes nothing: it fails when the YAML is malformed, a workflow
+step lacks a command, or a script in ``scripts/`` has no entry. The output
+carries no timestamp, so the same sources always give the same page.
 
 What it will not run
 --------------------
@@ -58,7 +60,7 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 SIDECAR = REPO / "docs" / "atlas.yaml"
 TEMPLATE = REPO / "docs" / "atlas.template.html"
-OUTPUT = REPO / "docs" / "atlas.html"
+OUTPUT = Path.home() / "xsiam" / "output" / "atlas.html"
 TOKEN = "__ATLAS_DATA__"
 
 RADII = ("offline", "read", "quota", "write")
@@ -378,11 +380,6 @@ def build(
     return render(assemble(sidecar, runner, make_targets), template)
 
 
-def shown(path: Path) -> Path:
-    """A path relative to the repo when it is inside it, for shorter messages."""
-    return path.relative_to(REPO) if path.is_relative_to(REPO) else path
-
-
 def unlisted_scripts(sidecar: dict[str, Any], folder: Path = REPO / "scripts") -> list[str]:
     """Scripts in scripts/ that no tool entry names: a tool nobody can find in the atlas."""
     listed = {Path(tool.get("script") or tool["id"]).name for tool in sidecar["tools"]}
@@ -393,22 +390,30 @@ def unlisted_scripts(sidecar: dict[str, Any], folder: Path = REPO / "scripts") -
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="build_capability_map",
-        description="Build docs/atlas.html from docs/atlas.yaml and each tool's own --help.",
+        description="Build the atlas page, outside the repository, from docs/atlas.yaml and "
+        "each tool's own --help.",
         epilog="Runs each tool with --help (never one marked help: false); writes one file.",
     )
     parser.add_argument(
         "--out",
         type=Path,
         default=OUTPUT,
-        help=f"where to write (default {OUTPUT.relative_to(REPO)})",
+        help="where to write; refused inside the repository (default ~/xsiam/output/atlas.html)",
     )
     parser.add_argument(
-        "--check", action="store_true", help="build to memory and exit 1 if --out would change"
+        "--check", action="store_true", help="build to memory, write nothing; exit 1 if it fails"
     )
     parser.add_argument(
         "--timeout", type=int, default=HELP_TIMEOUT, metavar="SECS", help="per --help run"
     )
     args = parser.parse_args(argv)
+    out = args.out.expanduser().resolve()
+    if not args.check and out.is_relative_to(REPO):
+        print(
+            f"✗ refusing to write the page inside the repository ({out}).\n"
+            "  Generated files live outside it; a bare run writes ~/xsiam/output/atlas.html"
+        )
+        return 1
 
     try:
         sidecar = load_sidecar()
@@ -437,16 +442,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  {len(skipped)} never run by design (help: false)")
 
     if args.check:
-        current = args.out.read_text(encoding="utf-8") if args.out.exists() else ""
-        if current == page:
-            print(f"✓ {shown(args.out)} is up to date")
-            return 0
-        print(f"✗ {args.out} is out of date — run `make ui` and commit the result")
-        return 1
+        print(f"✓ the atlas builds ({len(page):,} bytes); nothing written")
+        return 0
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(page, encoding="utf-8")
-    print(f"✓ wrote {shown(args.out)}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page, encoding="utf-8")
+    print(f"✓ wrote {out}")
     return 0
 
 

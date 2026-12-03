@@ -29,7 +29,7 @@ You cannot run commands. You read files and report.
 4. `Makefile` for the `make` target that wraps the tool, if there is one.
 5. `AGENTS.md` for the tenant safety rules.
 
-Do not read `docs/atlas.html`; it is generated from the sources above.
+The atlas page (`~/xsiam/output/atlas.html`, from `make ui`) is generated from the sources above; read those, not the page.
 Never open anything under `~/.xsoar/`.
 
 ## What to return

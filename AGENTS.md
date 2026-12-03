@@ -25,10 +25,15 @@ tenants, so the first question about any command is what it can change.
 
 `docs/atlas.yaml` holds what a tool's `--help` cannot say. Flags are not in it:
 get them from `.venv/bin/python scripts/<name>.py --help`, which is offline and
-always safe to run. `docs/atlas.html` is generated from both; never edit it by
-hand. After changing `docs/atlas.yaml`, a script's flags, or adding a script,
-run `make ui`. `make ui-check` fails when the page is stale, and every script
-must have an entry in `docs/atlas.yaml`.
+always safe to run. The atlas page is generated from both by `make ui`, into
+`~/xsiam/output/atlas.html`; it is not kept in the repository. After changing
+`docs/atlas.yaml` or adding a script, run `make ui-check`: it writes nothing and
+fails when the atlas cannot be built or a script has no entry in
+`docs/atlas.yaml`.
+
+Generated files never go in the repository. Pages, reports, PDFs, exports and
+case folders are written under `~/xsiam/output/`; a tool that produces a file
+defaults there and refuses an output path inside the repository.
 
 ## Blast radius
 
