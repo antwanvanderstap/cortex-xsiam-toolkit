@@ -392,6 +392,118 @@
           803
         ]
       }
+    },
+    {
+      "field": "action_local_ip",
+      "column": "caller_ip",
+      "decided": "2026-11-24",
+      "reason": "flag",
+      "rules": {
+        "xsiam_dev": [
+          56
+        ]
+      }
+    },
+    {
+      "field": "gcpmethodname",
+      "column": "methodName",
+      "decided": "2026-11-24",
+      "reason": "flag",
+      "rules": {
+        "xsiam_dev": [
+          56,
+          944
+        ]
+      }
+    },
+    {
+      "field": "gcpprincipalemail",
+      "column": "principalEmail",
+      "decided": "2026-11-24",
+      "reason": "flag",
+      "rules": {
+        "xsiam_dev": [
+          56,
+          944
+        ]
+      }
+    },
+    {
+      "field": "fw_email_subject",
+      "column": "Subject",
+      "decided": "2026-12-02",
+      "reason": "flag",
+      "rules": {
+        "default": [
+          1811
+        ]
+      }
+    },
+    {
+      "field": "fw_email_sender",
+      "column": "From",
+      "decided": "2026-12-02",
+      "reason": "flag",
+      "rules": {
+        "default": [
+          1811
+        ]
+      }
+    },
+    {
+      "field": "emailhtml",
+      "column": "Body",
+      "decided": "2026-12-02",
+      "reason": "flag",
+      "rules": {
+        "default": [
+          1811
+        ]
+      }
+    },
+    {
+      "field": "fw_email_recipient",
+      "column": "To",
+      "decided": "2026-12-02",
+      "reason": "flag",
+      "rules": {
+        "default": [
+          1811
+        ]
+      }
+    },
+    {
+      "field": "emailcc",
+      "column": "Cc",
+      "decided": "2026-12-02",
+      "reason": "flag",
+      "rules": {
+        "default": [
+          1811
+        ]
+      }
+    },
+    {
+      "field": "emailmessageid",
+      "column": "ID",
+      "decided": "2026-12-02",
+      "reason": "flag",
+      "rules": {
+        "default": [
+          1811
+        ]
+      }
+    },
+    {
+      "field": "emaillatestmessage",
+      "column": "ID",
+      "decided": "2026-12-02",
+      "reason": "flag",
+      "rules": {
+        "default": [
+          1811
+        ]
+      }
     }
   ]
 }

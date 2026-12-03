@@ -177,3 +177,27 @@ three `new_*.xql` rules, which need no source gate.
   the rework replaces the query, so re-check after DEV.
 - The hour-long follow-on window is a choice. Attackers who wait longer than an hour
   are caught by the three standalone rules, which have no window.
+
+## Review of all four rules (2026-11-25)
+
+Measured on PROD over 7 and 30 days. Nothing was written to a tenant. The proposed
+queries are in this folder; `apply_2026-11-25.sh` is a dry run of all four changes unless
+called with `--commit` (`PROFILE=xsiam_dev` uses the DEV ids 764/765/766/767).
+
+| Rule | What is wrong today | Proposed | 30-day baseline of the proposal |
+|---|---|---|---|
+| 690 Cisco ISE | Raising false alerts since 2026-11-17: 124 in 8 days. The scan started logging on to four Linux-based devices (`adclab55a11`, `adclab55a12`, `adcwan55081`, `rdcwan55081`) and runs `enable-pam`, `disable-pam`, `bash -c 'cat /tmp/nessus.<n>'`, `rmdir /tmp/nessus.<n>` and a `satadm` probe there, none of which is in the scan vocabulary. Each temp-file number is a new `sign`, so suppression never groups them. `destinationhostname` is not mapped and `destinationtla` carries the constant `TEN`. | `690_ise_tenable_followon.xql`: the five command shapes added to the vocabulary; suppression on `signKey` (the command with numbers removed); the two mappings fixed. | 0 |
+| 689 Unix | Blind to exactly the case it exists for. `sourceTLA = if(...)` is written as a filter, so a logon from an address the hardware list does not know is dropped. Only `keyboard-interactive` is read: 51k of the account's 69k logons in 7 days are `password`. The alert text names the source as the resource accessed. | `689_unix_tenable_plain.xql`: the Windows rule's logic for sshd. | 8 alerts, all on 2026-11-18: `TENS01P` from `10.241.129.7`, `.8` and `10.243.129.26`, `.27` on four GCP hosts (`GCPMIRAPPA01X`, `GCPKMXAPPA01X`, `GCPDGZSDPA01X`, `GCPDGZSDTA01X`). The addresses are not in the hardware list. |
+| 691 ESXi | Cannot fire. No Tenable account exists on the hosts: `TENAPP2` is refused as an illegal user about 200 times a week, and the scan logs on as `root` through the host API. The account test is also written as `= """TENS*"""`. | `691_esxi_tenable_plain.xql`: `root` (or a Tenable account) accepted from a source that is not TEN, CYB or VMW. | 0. Root came only from 7 TEN scanners, 2 CYB hosts and 1 VMW management server. |
+| 694 Windows | Working: 4.6M Tenable logons in 7 days, all from TEN, CYB or the two excluded addresses. The hardware list holds a second, nameless row without a TLA for some addresses, which would turn a scanner into an unlisted source if it happened to one. 375 alerts from the old logic are still open. | `694_windows_tenable_plain.xql`: lookups collapsed to one row per address; nothing else. | 0 |
+
+Open before any of them leaves test:
+
+- Who owns `10.241.129.7`, `.8` and `10.243.129.26`, `.27`. If they are Tenable's GCP
+  scanners they belong in the hardware list as TEN; until then 689 alerts on each scan.
+- Whether `root` is the intended ESXi scan credential. If the control is meant to cover
+  only named Tenable accounts, 691 has nothing to watch and should be disabled instead.
+- The 375 open 694 alerts (360 under investigation, 15 new) predate the
+  2026-10-28 query and all describe the CyberArk hosts; close them in bulk.
+- All four still alert as `KB SIEM TEST - …`, and none of the live names is in
+  `Key-CSDA-AlertTagging`.

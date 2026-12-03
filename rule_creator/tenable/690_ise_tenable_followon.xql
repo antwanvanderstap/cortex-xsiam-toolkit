@@ -27,18 +27,27 @@ dataset = cisco_ise_raw
 // WHAT A CREDENTIALED SCAN RUNS ON A NETWORK DEVICE, AND NOTHING ELSE
 | filter not (verb in ("show", "enable", "disable")
               or lowercase(command) in ("exit", "debug", "verify-config -a", "dump overview", "get system status")
-              or command ~= "^rmdir bootflash:/tmp/nessus\.\d+$"
+              or command ~= "^rmdir (bootflash:)?/tmp/nessus\.\d+$"
               or command ~= "^scp -f bootflash:/[A-Za-z0-9_\-]+$"
-              or (command = "end" and commandStatus = "DENIED"))
+              or (command = "end" and commandStatus = "DENIED")
+              // Since 2026-11-17 the scan also logs on to four Linux-based devices
+              // (adclab55a11/12, adcwan55081, rdcwan55081) and runs the Unix plugin set there:
+              // 469 records in 8 days, every one from a TEN scanner at privilege 0.
+              or lowercase(command) in ("enable-pam", "disable-pam")
+              or command ~= "^bash -c 'cat /tmp/nessus\.\d+'$"
+              or command ~= "^bash -c 'if \[ -f /opt/sun/xvmoc/bin/satadm")
 | alter sign = concat("command '", command, "' at privilege ", coalesce(privilege, "?"), if(commandStatus != null, concat(" (", commandStatus, ")"), ""))
+// suppression key: the command with run-specific numbers removed, so one command repeated
+// with a new temp-file number each time is one alert an hour and not one per run
+| alter signKey = replex(command, "\d{4,}", "N")
 // SOURCE (THE SCANNER, OR WHATEVER IS HOLDING THE CREDENTIAL) ENRICHMENT
-| join type = left conflict_strategy = left (dataset = ServiceNow_All_Hardware_List | fields name, ip_address, tla, ApplicationName, OwnerRACF, OperationalStatus, environment) as src_ip_lu remote_ip = src_ip_lu.ip_address
-| alter sourceHostname = name, sourceTLA = tla, sourceAPP = ApplicationName, sourceOwner = OwnerRACF, sourceStatus = OperationalStatus, sourceENV = environment
-| fields - name, ip_address, tla, ApplicationName, OwnerRACF, OperationalStatus, environment
+| join type = left conflict_strategy = left (dataset = ServiceNow_All_Hardware_List | filter ip_address not in (null, "") | comp max(name) as name, max(tla) as tla, max(ApplicationName) as ApplicationName, max(OwnerRACF) as OwnerRACF, max(environment) as environment by ip_address) as src_ip_lu remote_ip = src_ip_lu.ip_address
+| alter sourceHostname = name, sourceTLA = tla, sourceAPP = ApplicationName, sourceOwner = OwnerRACF, sourceENV = environment
+| fields - name, ip_address, tla, ApplicationName, OwnerRACF, environment
 // DESTINATION (THE NETWORK DEVICE) ENRICHMENT
-| join type = left conflict_strategy = left (dataset = ServiceNow_All_Hardware_List | fields name, ip_address, tla, ApplicationName, OwnerRACF, OperationalStatus, environment) as dst_ip_lu device_ip = dst_ip_lu.ip_address
-| alter destinationIP = device_ip, destinationTLA = tla, destinationAPP = ApplicationName, destinationOwner = OwnerRACF, destinationStatus = OperationalStatus, destinationENV = environment
-| fields - name, ip_address, tla, ApplicationName, OwnerRACF, OperationalStatus, environment
+| join type = left conflict_strategy = left (dataset = ServiceNow_All_Hardware_List | filter ip_address not in (null, "") | comp max(name) as name, max(tla) as tla, max(ApplicationName) as ApplicationName, max(OwnerRACF) as OwnerRACF, max(environment) as environment by ip_address) as dst_ip_lu device_ip = dst_ip_lu.ip_address
+| alter destinationIP = device_ip, destinationTLA = tla, destinationAPP = ApplicationName, destinationOwner = OwnerRACF, destinationENV = environment
+| fields - name, ip_address, tla, ApplicationName, OwnerRACF, environment
 // IS THE ACCOUNT A NHID (context only). The NHID list holds TENAPP2 under CSE/ACI/PAN and
 // TENS15P under TEN and CAG, several rows each, so the TLA is fixed to TEN here and the
 // lookup is collapsed to one row per account to keep the join from multiplying alerts.
@@ -47,4 +56,4 @@ dataset = cisco_ise_raw
 | alter is_nhid = if(nhid in (null, """"""), "False", "True")
 | alter TLA_Match = if(sourceTLA = NHID_TLA, "True", "False")
 | fields _time, sourceAccount, nhid, NHID_TLA, is_nhid, remote_ip, sourceHostname, sourceTLA, sourceAPP, sourceOwner, sourceENV, TLA_Match,
-         destinationHostname, device_ip, destinationIP, destinationTLA, destinationAPP, destinationOwner, destinationENV, privilege, sessionId, verb, command, commandStatus, sign
+         destinationHostname, device_ip, destinationIP, destinationTLA, destinationAPP, destinationOwner, destinationENV, privilege, sessionId, verb, command, commandStatus, sign, signKey
