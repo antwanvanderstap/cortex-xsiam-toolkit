@@ -1234,9 +1234,8 @@ def render_index(
     return "\n".join(md)
 
 
-def render(pull: Pull, out: Path, audit: list[dict]) -> None:
-    docs, names = build(pull, audit)
-    docs_by_name = {d.name: d for d in docs.values()}
+def automation_index(pull: Pull) -> dict[str, dict]:
+    """Automations by name and by id, with the task history filling in the unreadable ones."""
     automations: dict[str, dict] = {}
     for a in pull.automations:
         automations[str(a.get("name"))] = a
@@ -1246,6 +1245,13 @@ def render(pull: Pull, out: Path, audit: list[dict]) -> None:
             str(row.get("script_name")),
             {"name": row.get("script_name"), "id": row.get("script_id"), "system": False},
         )
+    return automations
+
+
+def render(pull: Pull, out: Path, audit: list[dict]) -> None:
+    docs, names = build(pull, audit)
+    docs_by_name = {d.name: d for d in docs.values()}
+    automations = automation_index(pull)
     out.mkdir(parents=True, exist_ok=True)
     pb_dir = out / "playbooks"
     pb_dir.mkdir(exist_ok=True)

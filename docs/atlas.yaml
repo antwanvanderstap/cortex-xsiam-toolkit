@@ -290,6 +290,14 @@ tools:
     call: python scripts/document_playbooks.py --out ~/xsiam/output/playbook-docs
     warn: Read-only. Reads playbook_runs, playbook_tasks and alerts by XQL (a little quota) and each playbook's YAML export. Pages show values as configured, mailbox addresses and list names included, so --out and --save-dir are refused inside the repository. --from-dir re-renders without the tenant.
 
+  - id: publish_playbook_docs.py
+    script: scripts/publish_playbook_docs.py
+    group: Rules and datasets
+    radius: write
+    purpose: Check the tenant's custom playbooks against the Confluence pages under one parent page — missing, current or stale by the playbook version each page records — and publish the missing ones from document_playbooks.py's rendering.
+    call: python scripts/publish_playbook_docs.py --parent <page id> --from-dir ~/xsiam/output/playbook-docs
+    warn: <b>--apply creates Confluence pages</b>, and --update rewrites the stale ones this script made (hand-made pages only with --force); each write is read back. Without --apply it only reads and prints the plan. Confluence is reached through the XSIAM DEV integration, so every call, reads included, leaves an entry in the war room of DEV issue 9701. --preview and --save-dir are refused inside the repository.
+
   - id: utility_email.py
     script: scripts/utility_email.py
     group: Rules and datasets
@@ -313,6 +321,14 @@ tools:
     purpose: Build the Siem Alert Parameter Change Dashboard or, with --dashboard integrity, the SIEM Alert Parameter Change Integrity Check Dashboard, each with its three script widgets, and deploy them to a tenant.
     call: python scripts/siem_parameter_dashboard.py --commit
     warn: <b>--commit writes three automations and a dashboard</b> (DEV unless --profile default, which is PROD). The tenant's dashboards are saved to ~/xsiam/output before the write. Never call the dashboards delete route with an empty body — it removes every dashboard.
+
+  - id: playbook_load_dashboard.py
+    script: scripts/playbook_load_dashboard.py
+    group: Rules and datasets
+    radius: write
+    purpose: Build the KB CDA - Playbook Context and Long Tasks dashboard — over-size task outputs, the tasks and issues that keep the most data, endpoint scan timeouts, and the slowest tasks and playbooks over seven days — and deploy it to a tenant.
+    call: python scripts/playbook_load_dashboard.py --check --commit
+    warn: <b>--commit writes a dashboard</b> (DEV unless --profile default, which is PROD). Twelve plain XQL widgets, no automation. --check runs each query once (about 0.02 quota units). The tenant's dashboards are saved to ~/xsiam/output before the write. Never call the dashboards delete route with an empty body — it removes every dashboard.
 
   - id: trace_case.py
     script: scripts/trace_case.py
